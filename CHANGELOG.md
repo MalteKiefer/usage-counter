@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.1.0] 2026-12-11
+
 ### Added
 
 - Fetch German household reference prices for heating oil from the European Commission and for natural gas from Eurostat. Display the source and reporting period with cost estimates.
