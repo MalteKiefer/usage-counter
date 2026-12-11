@@ -64,6 +64,14 @@ export const fetchMeters = (objectId) => request(`/api/objects/${objectId}/meter
 export const createMeter = (objectId, meter) => request(`/api/objects/${objectId}/meters`, json('POST', meter));
 export const updateMeter = (id, meter) => request(`/api/meters/${id}`, json('PUT', meter));
 export const updateGasTariff = (id, tariff) => request(`/api/meters/${id}/gas-tariff`, json('PUT', { tariff }));
+export const updateUtilityTariff = (id, tariff) => request(`/api/meters/${id}/utility-tariff`, json('PUT', { tariff }));
+const contractRoute = (id) => `/api/meters/${id}/contract-document`;
+export const fetchContractStatus = (id) => request(contractRoute(id) + '/status');
+export const fetchContractDocument = (id) => request(contractRoute(id), undefined, (res) => res.blob());
+export const uploadContractDocument = (id, file) => request(contractRoute(id), {
+  method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file,
+});
+export const deleteContractDocument = (id) => request(contractRoute(id), { method: 'DELETE' });
 export const deleteMeter = (id) => request(`/api/meters/${id}`, { method: 'DELETE' });
 
 export const fetchReadings = (objectId) => request(`/api/objects/${objectId}/readings`);

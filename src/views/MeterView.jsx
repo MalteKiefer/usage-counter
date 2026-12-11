@@ -13,7 +13,7 @@ import { availableOilLitres } from '../lib/energyCosts.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { forecast, gaugePoints, levelHistory, projectTankLevel, tankState, usageSinceRefill } from '../lib/tank.js';
 import { tankUnitLabel, unitsFor } from '../lib/units.js';
-import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter } from '../lib/meters.js';
+import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter, supportsUtilityTariff } from '../lib/meters.js';
 import { buildWaterIntervals, pairWater, possibleWaterScale } from '../lib/water.js';
 import { chronologyKey, formatObservation } from '../lib/time.js';
 import { useT } from '../i18n.js';
@@ -165,7 +165,7 @@ export default function MeterView({
 
   if (page === 'overview') {
     const tankStatus = tank && (
-      <section>
+      <section className="dashboard-tank">
         <h2>{t('trend.tank')}</h2>
         <TankLevelSummary
           state={state}
@@ -175,6 +175,7 @@ export default function MeterView({
           tankSize={tankSize}
           unit={tankUnit}
           timeZone={timeZone}
+          compact
         />
         {reach && <p className="dashboard-note">{t('tank.reach', {
           date: reachDate,
@@ -201,9 +202,12 @@ export default function MeterView({
           onReviewWater={waterNeedsReview ? () => onPage('history') : undefined}
           meterSelector={meterSelector}
           tankStatus={tankStatus}
-          energyCosts={(useTankCounter || naturalGas) && <EnergyCosts
+          energyCosts={(useTankCounter || naturalGas || supportsUtilityTariff(meter)) && <EnergyCosts
+            key={meter.id}
             meter={meter}
             intervals={visible}
+            hasGarden={hasGarden}
+            unit={unit}
             timeZone={timeZone}
             canManage={canManage}
             onTariffs={() => onPage('settings-energy')}

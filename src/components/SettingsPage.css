@@ -350,3 +350,13 @@
 .settings-energy :is(.settings-field, .energy-tariff-form > p) {
   max-width: 40rem;
 }
+
+.settings-contract {
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.settings-contract input[type="file"] {
+  max-width: 100%;
+}

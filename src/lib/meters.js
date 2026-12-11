@@ -3,6 +3,12 @@ export function isTankMeter(meter) {
   return meter.kind === 'oil' || (meter.kind === 'gas' && meter.tank_size != null);
 }
 
+export const METER_KINDS = ['oil', 'water', 'power', 'gas', 'pellets', 'firewood'];
+
+export function supportsUtilityTariff(meter) {
+  return meter.sub_of == null && ['power', 'water', 'pellets', 'firewood'].includes(meter.kind);
+}
+
 // Meter kinds that carry a serial number and kinds that can have a tank.
 export const SERIAL_KINDS = ['water', 'power', 'gas'];
 export const TANK_KINDS = ['oil', 'gas'];

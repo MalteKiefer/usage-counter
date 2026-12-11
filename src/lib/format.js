@@ -37,7 +37,7 @@ export const fmtMoney = (value, currency = prefs.currency) =>
       ).format(value);
 
 // Units that ECMA-402 does not know get a fixed symbol. The others come from Intl, so they follow the locale.
-const UNIT_SYMBOLS = { 'cubic-meter': 'm³', 'kilowatt-hour': 'kWh' };
+const UNIT_SYMBOLS = { 'cubic-meter': 'm³', 'kilowatt-hour': 'kWh', 'stacked-cubic-meter': 'rm' };
 
 // Short unit text of a unit (for example 'liter' or 'kilogram') in the current locale, like "L" or "kg".
 export function unitText(unit, locale = prefs.locale) {

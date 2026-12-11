@@ -21,6 +21,7 @@ import {
   logout,
   savePreferences,
   updateGasTariff,
+  updateUtilityTariff,
   updateMeter,
   updateObject,
   errorText,
@@ -360,8 +361,8 @@ function Main({ user, auth }) {
     await refreshObject();
   }
 
-  async function saveGasTariff(id, tariff) {
-    const updated = await updateGasTariff(id, tariff);
+  async function saveTariff(id, field, tariff) {
+    const updated = await (field === 'gasTariff' ? updateGasTariff : updateUtilityTariff)(id, tariff);
     await refreshObject();
     return updated;
   }
@@ -475,7 +476,7 @@ function Main({ user, auth }) {
                 onDeleteObject={removeObject}
                 onAddMeter={addMeter}
                 onUpdateMeter={updateMeterInfo}
-                onSaveGasTariff={saveGasTariff}
+                onSaveTariff={saveTariff}
                 preferredMeterId={meter?.id}
                 dataStale={stale}
                 onDeleteMeter={removeMeter}

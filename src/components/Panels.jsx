@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { useT } from '../i18n.js';
 import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
 import { tankUnitLabel } from '../lib/units.js';
-import { DEFAULT_LPG_DENSITY, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
+import { DEFAULT_LPG_DENSITY, METER_KINDS, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
 import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
 import { confirm } from './ConfirmDialog.jsx';
 
@@ -270,10 +270,9 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
           <label>
             {t('meter.kind')}
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="oil">{t('kind.oil')}</option>
-              <option value="water">{t('kind.water')}</option>
-              <option value="power">{t('kind.power')}</option>
-              <option value="gas">{t('kind.gas')}</option>
+              {METER_KINDS.map((kindOption) => (
+                <option key={kindOption} value={kindOption}>{t(`kind.${kindOption}`)}</option>
+              ))}
             </select>
           </label>
           <label>

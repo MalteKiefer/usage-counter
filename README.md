@@ -2,7 +2,7 @@
 
 # 🔥 Usage Counter
 
-**Self-hosted tracker for heating oil, gas, water and power meters.**
+**Self-hosted tracker for heating oil, gas, water, power, pellets and split firewood.**
 Record readings, compare measured intervals, and estimate how long a heating oil tank will last.
 
 [![CI](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml)
@@ -27,7 +27,8 @@ Record readings, compare measured intervals, and estimate how long a heating oil
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
 | | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
-| | **Energy costs** | Estimated oil delivery and natural gas costs, with source and reference period |
+| | **Wood fuels** | Cumulative usage for pellets in kilograms and split firewood in stacked cubic metres |
+| | **Costs and contracts** | Oil delivery estimates, tariffs for metered utilities and wood fuels, and private PDF attachments |
 | 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
@@ -57,7 +58,7 @@ and projections based on the observed daily rate. The app shows the last observe
 alongside its estimate, when available. LPG tank levels come from refills and gauge entries in
 litres or kilograms. Consumption in cubic metres stays a separate gas meter measurement.
 
-### Energy prices and cost estimates
+### Prices, tariffs and contract documents
 
 - **Heating oil:** Choose a delivery volume in the oil overview. The estimate uses the
   German average consumer price including taxes from the European Commission's
@@ -74,11 +75,24 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   This is a semiannual reference for natural gas. The estimate based on it
   uses the published unit price without adding another base charge.
 
+- **Power, drinking water and wood fuels:** Choose the primary meter under
+  **Settings → Prices and tariffs**. Enter the gross price per unit, annual base
+  charge and effective date. Water also accepts separate wastewater rates and base
+  charges. The volume charge for drinking water uses the full measured supply.
+  Wastewater uses household use when all linked garden readings match the measured
+  intervals. Otherwise the app labels the result as partial and excludes the
+  unknown volume charge.
+- **Contract documents:** A property manager can upload one PDF of up to 2 MiB per
+  primary meter. Use the same settings to download, replace or remove it. Enter
+  the rates from the contract into the tariff form. The server stores the document
+  with the property data. The installation limit is the smaller of 8 MiB and
+  half the configured JSON backup limit.
+
 Market prices are in EUR. The overview shows the source and observation date or
 reporting period. The server refreshes public prices as needed and marks cached
 values when a refresh fails. Saved delivery receipts keep the amounts entered
-with the transaction. JSON backups use format 4 to include gas tariffs. The app
-can still restore backups in formats 1 through 3.
+with the transaction. JSON backups use format 5 to include tariffs and contract documents. The app
+can still restore backups in formats 1 through 4.
 
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times

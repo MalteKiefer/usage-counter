@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIntervals } from './derive.js';
-import { availableOilLitres, estimateGasCost, estimateOilCost, priceDate } from './energyCosts.js';
+import { availableOilLitres, estimateGasCost, estimateOilCost, estimateUtilityCost, priceDate } from './energyCosts.js';
 
 const tariff = { calorificValue: 11, conditionNumber: 0.95, pricePerKwh: 0.1, annualBasePrice: 120, validFrom: '2024-01-01' };
 const timeZone = 'Europe/Berlin';
@@ -49,4 +49,39 @@ test('reject a decreasing gas meter and invalid reference dates', () => {
   assert.equal(priceDate('2026-02-29'), null);
   assert.equal(priceDate('2026-S2'), null);
   assert.equal(priceDate('2024-02-29'), Date.UTC(2024, 1, 29));
+});
+
+const waterTariff = {
+  pricePerUnit: 2, annualBasePrice: 120, validFrom: '2024-01-01',
+  wastewaterPricePerM3: 3, wastewaterAnnualBasePrice: 24,
+};
+
+test('charge the full drinking water volume and deduct only paired garden use from wastewater', () => {
+  const [period] = readings([['2024-01-01T00:00', 0], ['2025-01-01T00:00', 100]]);
+  const estimate = estimateUtilityCost([{ ...period, house: 70, garden: 30 }], waterTariff, timeZone, true);
+  assert.equal(estimate.supply, 200);
+  assert.equal(estimate.baseCost, 120);
+  assert.equal(estimate.wastewaterVolume, 70);
+  assert.equal(estimate.wastewater, 210);
+  assert.equal(estimate.wastewaterBase, 24);
+  assert.equal(estimate.cost, 554);
+  assert.equal(estimateUtilityCost([period], waterTariff, timeZone, false).cost, 644);
+});
+
+test('report a partial estimate if a garden reading pair is missing', () => {
+  const intervals = readings([['2024-01-01T00:00', 0], ['2025-01-01T00:00', 100]]);
+  const estimate = estimateUtilityCost(intervals, waterTariff, timeZone, true);
+  assert.equal(estimate.wastewaterIncomplete, true);
+  assert.equal(estimate.wastewater, null);
+  assert.equal(estimate.cost, 344);
+  const waived = estimateUtilityCost(intervals, { ...waterTariff, wastewaterPricePerM3: 0 }, timeZone, true);
+  assert.equal(waived.wastewaterIncomplete, false);
+});
+
+test('price metered supply only for complete intervals from the effective date', () => {
+  const intervals = readings([['2023-12-27T00:00', 0], ['2024-01-01T00:00', 40], ['2025-01-01T00:00', 140]]);
+  const estimate = estimateUtilityCost(intervals, { pricePerUnit: 0.3, annualBasePrice: 120, validFrom: '2024-01-01' }, timeZone, false);
+  assert.equal(estimate.cost, 150);
+  assert.equal(estimate.volume, 100);
+  assert.equal(estimate.partial, true);
 });

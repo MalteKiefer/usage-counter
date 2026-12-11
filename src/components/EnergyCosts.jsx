@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { fetchEnergyPrices } from '../api.js';
 import { useT } from '../i18n.js';
-import { estimateGasCost, estimateOilCost, priceDate } from '../lib/energyCosts.js';
+import { estimateGasCost, estimateOilCost, estimateUtilityCost, priceDate } from '../lib/energyCosts.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatDecimalInput, parseDecimalInput } from '../lib/format.js';
 
 const euros = (amount) => fmtMoney(amount, 'EUR');
@@ -36,16 +36,23 @@ function OilCosts({ price, loading, suggestedLitres, tankSize }) {
   return (
     <section className="dashboard-energy" aria-labelledby={headingId}>
       <h2 id={headingId}>{t('energy.oilTitle')}</h2>
-      <label className="dashboard-energy-quantity">
-        {t('energy.oilQuantity')}
-        <input inputMode="decimal" value={quantityText} onChange={(event) => setQuantity(event.target.value)}
-          aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined} />
-      </label>
-      {invalid && <p id={errorId} className="dashboard-note">{t(tankSize != null ? 'energy.oilQuantityLimit' : 'energy.oilQuantityInvalid', {
-        volume: fmt(tankSize, 1),
-      })}</p>}
-      {cost != null && <p className="dashboard-detail-value" aria-live="polite">{euros(cost)}</p>}
-      {quantity === null && suggestedLitres > 0 && <p className="dashboard-note">{t('energy.oilSuggestion')}</p>}
+      {cost != null && <>
+        <p className="dashboard-detail-value" aria-live="polite">{t('energy.approximate', { cost: euros(cost) })}</p>
+        <p className="dashboard-note">{t(quantity === null ? 'energy.oilSuggestedVolume' : 'energy.oilChosenVolume', {
+          volume: fmt(litres, 1),
+        })}</p>
+      </>}
+      <details className="dashboard-disclosure" open={!(suggestedLitres > 0) || undefined}>
+        <summary>{t('energy.oilAdjust')}</summary>
+        <label className="dashboard-energy-quantity">
+          {t('energy.oilQuantity')}
+          <input inputMode="decimal" value={quantityText} onChange={(event) => setQuantity(event.target.value)}
+            aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined} />
+        </label>
+        {invalid && <p id={errorId} className="dashboard-note">{t(tankSize != null ? 'energy.oilQuantityLimit' : 'energy.oilQuantityInvalid', {
+          volume: fmt(tankSize, 1),
+        })}</p>}
+      </details>
       <MarketPrice price={price} kind="oil" loading={loading} />
     </section>
   );
@@ -81,7 +88,46 @@ function GasCosts({ price, loading, tariff, intervals, timeZone, canManage, onTa
   );
 }
 
-export default function EnergyCosts({ meter, intervals, timeZone, canManage, onTariffs, suggestedLitres }) {
+function UtilityCosts({ meter, intervals, timeZone, unit, hasGarden, canManage, onTariffs }) {
+  const t = useT();
+  const headingId = useId();
+  const tariff = meter.utilityTariff;
+  const estimate = tariff && estimateUtilityCost(intervals, tariff, timeZone, hasGarden);
+  const validFrom = tariff && priceDate(tariff.validFrom);
+  const water = meter.kind === 'water';
+  const lines = estimate && [
+    [t(water ? 'energy.drinkingLine' : 'energy.consumptionLine', { volume: fmt(estimate.volume, 3), unit }), estimate.supply],
+    [t('energy.baseLine'), estimate.baseCost],
+    ...(water && tariff.wastewaterPricePerM3 && !estimate.wastewaterIncomplete
+      ? [[t('energy.wastewaterLine', { volume: fmt(estimate.wastewaterVolume, 3) }), estimate.wastewater]] : []),
+    ...(estimate.wastewaterBase ? [[t('energy.wastewaterBaseLine'), estimate.wastewaterBase]] : []),
+  ];
+  return (
+    <section className="dashboard-energy" aria-labelledby={headingId}>
+      <h2 id={headingId}>{t('energy.utilityTitle')}</h2>
+      {estimate ? <>
+        <p className="dashboard-detail-value">{t(estimate.wastewaterIncomplete ? 'energy.partialAmount' : 'energy.approximate', {
+          cost: euros(estimate.cost),
+        })}</p>
+        <p className="dashboard-note">{t('overview.intervalDates', {
+          from: fmtDateTime(estimate.from, timeZone), to: fmtDateTime(estimate.to, timeZone),
+        })}</p>
+        <dl className="dashboard-cost-lines">
+          {lines.map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{euros(amount)}</dd></div>)}
+        </dl>
+        {estimate.wastewaterIncomplete && <p className="dashboard-note">{t('energy.wastewaterIncomplete')}</p>}
+        {estimate.partial && <p className="dashboard-note">{t('energy.partialCoverage')}</p>}
+      </> : <p className="dashboard-note">{t(!tariff ? 'energy.noUtilityTariff' :
+        intervals.length ? 'energy.noTariffInterval' : 'energy.noConsumption')}</p>}
+      {tariff && <p className="dashboard-note">{t('energy.ownUtilitySource', {
+        price: fmt(tariff.pricePerUnit, 5), unit, from: validFrom == null ? tariff.validFrom : fmtWallDate(validFrom),
+      })}</p>}
+      {canManage && onTariffs && <button type="button" className="ghost" onClick={onTariffs}>{t('energy.manageTariff')}</button>}
+    </section>
+  );
+}
+
+function MarketCosts({ meter, intervals, timeZone, canManage, onTariffs, suggestedLitres }) {
   const [prices, setPrices] = useState(null);
   useEffect(() => {
     let active = true;
@@ -97,4 +143,9 @@ export default function EnergyCosts({ meter, intervals, timeZone, canManage, onT
     ? <OilCosts price={prices?.oil} loading={prices === null} suggestedLitres={suggestedLitres} tankSize={meter.tank_size} />
     : <GasCosts price={prices?.gas} loading={prices === null} tariff={meter.gasTariff} intervals={intervals}
       timeZone={timeZone} canManage={canManage} onTariffs={onTariffs} />;
+}
+
+export default function EnergyCosts(props) {
+  return props.meter.kind === 'oil' || props.meter.kind === 'gas'
+    ? <MarketCosts {...props} /> : <UtilityCosts {...props} />;
 }

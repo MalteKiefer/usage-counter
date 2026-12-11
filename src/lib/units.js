@@ -6,6 +6,8 @@ const METER_UNIT = {
   water: { unit: 'cubic-meter', digits: 3 },
   power: { unit: 'kilowatt-hour', digits: 1 },
   gas: { unit: 'cubic-meter', digits: 3 },
+  pellets: { unit: 'kilogram', digits: 2 },
+  firewood: { unit: 'stacked-cubic-meter', digits: 3 },
 };
 
 // Stored tank units ('l', 'kg') as units for the formatter.

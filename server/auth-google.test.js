@@ -231,6 +231,19 @@ test('scoped access limits reads and writes by property, and administrators can 
   const tariff = { pricePerKwh: 0.1, annualBasePrice: 20, calorificValue: 10, conditionNumber: 1, validFrom: '2025-01-01' };
   const gasRoute = `/api/meters/${firstGas.id}/gas-tariff`;
   assert.equal((await write('PUT', gasRoute, member, { tariff })).status, 404);
+  const waterTariff = { pricePerUnit: 2, annualBasePrice: 40, validFrom: '2025-01-01', wastewaterPricePerM3: 3 };
+  const utilityRoute = `/api/meters/${firstMeter.id}/utility-tariff`;
+  assert.equal((await write('PUT', utilityRoute, member, { tariff: waterTariff })).status, 404);
+  const contractRoute = `/api/meters/${firstMeter.id}/contract-document`;
+  const writeContract = (cookie, url = contractRoute) => nativeFetch(base + url, {
+    method: 'PUT',
+    headers: {
+      Cookie: cookie, Origin: new URL(REDIRECT).origin, 'X-Data-Generation': generation, 'Content-Type': 'application/pdf',
+    },
+    body: '%PDF-1.7\nSynthetic fixture\n%%EOF\n',
+  });
+  assert.equal((await call(contractRoute + '/status')).status, 401);
+  assert.equal((await writeContract(admin)).status, 200);
   const adminInfo = await (await call('/api/admin/access', admin)).json();
   const memberId = adminInfo.users.find((user) => user.email === MEMBER).id;
   assert.equal((await call('/api/admin/access', member)).status, 403);
@@ -257,10 +270,15 @@ test('scoped access limits reads and writes by property, and administrators can 
     body: JSON.stringify({ role: 'viewer' }),
   })).status, 409);
   assert.equal((await write('PUT', grant, admin, { role: 'viewer' })).status, 204);
+  assert.equal((await call(contractRoute + '/status', member)).status, 404);
+  assert.equal((await call(contractRoute, member)).status, 404);
+  assert.equal((await writeContract(member)).status, 404);
+  assert.equal((await write('DELETE', contractRoute, member)).status, 404);
   const memberObjects = await (await call('/api/objects', member)).json();
   assert.deepEqual(memberObjects.map(({ id, role }) => [id, role]), [[first.id, 'viewer']]);
   assert.equal((await call(`/api/objects/${first.id}/meters`, member)).status, 200);
   assert.equal((await write('PUT', gasRoute, member, { tariff })).status, 404);
+  assert.equal((await write('PUT', utilityRoute, member, { tariff: waterTariff })).status, 404);
   assert.equal((await call(`/api/objects/${second.id}/readings`, member)).status, 404);
   const reading = { meter_id: firstMeter.id, meter: 1, read_at: '2024-01-01T10:00' };
   assert.equal((await write('POST', '/api/readings', member, reading)).status, 404);
@@ -272,8 +290,14 @@ test('scoped access limits reads and writes by property, and administrators can 
   const readId = (await recorded.json()).id;
   assert.equal((await write('DELETE', `/api/readings/${readId}`, member)).status, 404);
   assert.equal((await write('PUT', grant, admin, { role: 'manager' })).status, 204);
+  assert.equal((await call(contractRoute + '/status', member)).status, 200);
+  assert.equal((await call(contractRoute, member)).status, 200);
+  assert.equal((await writeContract(member)).status, 200);
+  assert.equal((await writeContract(member, `/api/meters/${secondMeter.id}/contract-document`)).status, 404);
   assert.equal((await write('PUT', gasRoute, member, { tariff })).status, 200);
   assert.equal((await write('PUT', `/api/meters/${secondGas.id}/gas-tariff`, member, { tariff })).status, 404);
+  assert.equal((await write('PUT', utilityRoute, member, { tariff: waterTariff })).status, 200);
+  assert.equal((await write('PUT', `/api/meters/${secondMeter.id}/utility-tariff`, member, { tariff: waterTariff })).status, 404);
   assert.deepEqual((await (await call(`/api/objects/${first.id}/meters`, member)).json())
     .find((meter) => meter.id === firstGas.id).gasTariff, tariff);
   assert.equal((await write('DELETE', `/api/readings/${readId}`, member)).status, 204);
