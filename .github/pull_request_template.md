@@ -4,11 +4,14 @@
 
 ## How it was tested
 
-<!-- Commands run and their result, e.g. `npm test`, `npm run lint`, `docker build`. -->
+<!-- Record commands and outcomes. Describe browser flows or identity providers exercised when relevant. -->
 
 ## Checklist
 
-- [ ] `npm run lint` and `npm test` pass locally
+- [ ] `npm run lint`, `npm test`, and `npm run build` pass locally
+- [ ] The branch includes the current target branch and commits are signed
 - [ ] Behaviour changes have tests
-- [ ] No data, secrets or local config (`usage.db`, `.env`, `.claude/`) included
+- [ ] No local data, secrets, generated graph files, or `HANDOVER.md` included
 - [ ] Documentation and `CHANGELOG.md` updated where relevant
+
+<!-- For dependency updates, note release eligibility and any affected Docker or workflow checks. -->

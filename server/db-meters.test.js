@@ -35,6 +35,9 @@ old.exec(`
     UNIQUE (meter_id, read_at)
   );
   INSERT INTO objects (name, tank_size) VALUES ('Haus', 3000);
+  INSERT INTO objects (id, name, tank_size) VALUES (10, 'Two oil meters', 1500);
+  INSERT INTO objects (id, name) VALUES (90, 'Removed');
+  DELETE FROM objects WHERE id = 90;
   CREATE TABLE refills (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
@@ -50,6 +53,17 @@ old.exec(`
   INSERT INTO readings (meter_id, read_at, meter) VALUES (1, '2020-01-01T08:00', 50);
   DELETE FROM meters WHERE id = 1;
   INSERT INTO meters (object_id, kind, name) VALUES (1, 'water', 'Wasser neu');
+  INSERT INTO meters (id, object_id, kind, name) VALUES (10, 10, 'oil', 'First'), (11, 10, 'oil', 'Second');
+  CREATE TABLE tank_levels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+    read_at TEXT NOT NULL,
+    level REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    UNIQUE (object_id, read_at)
+  );
+  INSERT INTO tank_levels (id, object_id, read_at, level) VALUES (90, 1, '2020-01-03T08:00', 500);
+  DELETE FROM tank_levels WHERE id = 90;
 `);
 old.close();
 
@@ -70,9 +84,19 @@ test('migration keeps readings and accepts gas and serial numbers', () => {
 });
 
 test('an object with a tank but no oil meter gets one, and its refills move to it', () => {
-  const oil = db.prepare("SELECT id, name, tank_size, tank_unit FROM meters WHERE kind = 'oil'").get();
-  assert.deepEqual({ ...oil }, { id: 3, name: 'Heizöl', tank_size: 3000, tank_unit: 'l' });
-  assert.equal(db.prepare('SELECT meter_id FROM refills').get().meter_id, 3);
+  const oil = db.prepare("SELECT id, name, tank_size, tank_unit FROM meters WHERE object_id = 1 AND kind = 'oil'").get();
+  assert.deepEqual({ ...oil }, { id: 12, name: 'Heizöl', tank_size: 3000, tank_unit: 'l' });
+  assert.equal(db.prepare('SELECT meter_id FROM refills').get().meter_id, oil.id);
+});
+
+test('one object tank becomes the tank of its first oil meter', () => {
+  const oil = db.prepare("SELECT tank_size FROM meters WHERE object_id = 10 AND kind = 'oil' ORDER BY id").all();
+  assert.deepEqual(oil.map((meter) => meter.tank_size), [1500, null]);
+});
+
+test('rebuilding tables preserves allocated IDs even for emptied tables', () => {
+  const allocations = db.prepare("SELECT name, seq FROM sqlite_sequence WHERE name IN ('objects', 'tank_levels') ORDER BY name").all();
+  assert.deepEqual(allocations.map(({ name, seq }) => [name, seq]), [['objects', 90], ['tank_levels', 90]]);
 });
 
 test('migrated meters still cascade their readings on delete', () => {

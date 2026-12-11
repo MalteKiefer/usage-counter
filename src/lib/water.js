@@ -1,10 +1,16 @@
-// Garden share per main-meter interval. Counts only when both meters were read at the same times.
+// House and total garden shares require every linked meter at both ends of an interval.
 export function pairWater(mainIntervals, gardenReadings) {
-  const gardenAt = new Map(gardenReadings.map((r) => [r.read_at, r.meter]));
+  const gardenAt = gardenReadings.map((readings) => new Map(readings.map((r) => [r.read_at, r.meter])));
   return mainIntervals.map((iv) => {
-    const from = gardenAt.get(iv.from);
-    const to = gardenAt.get(iv.to);
-    const garden = from != null && to != null ? to - from : null;
-    return { ...iv, garden, house: garden == null ? null : iv.liters - garden };
+    let garden = 0;
+    for (const readings of gardenAt) {
+      const from = readings.get(iv.from);
+      const to = readings.get(iv.to);
+      if (from == null || to == null) return { ...iv, garden: null, house: null };
+      garden += to - from;
+    }
+    // Allow roundoff from decimal meter readings, but do not report negative household use.
+    if (garden - iv.liters > 1e-9) return { ...iv, garden: null, house: null };
+    return { ...iv, garden: Math.min(garden, iv.liters), house: Math.max(0, iv.liters - garden) };
   });
 }

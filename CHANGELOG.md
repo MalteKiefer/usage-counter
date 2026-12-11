@@ -12,7 +12,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Use browser wall time for date input and future-date validation. Keep reporting windows and chart labels consistent across daylight saving changes.
+- Display measured oil and LPG tank levels without requiring earlier refills or counter readings. Keep gas counter values in cubic metres and avoid projecting LPG tank levels from incompatible units.
+- Include every linked water sub-meter in combined readings and split consumption. Show ordinary usage for water meters without children.
+- Keep readings and edits scoped to the selected property while requests are pending. Display API errors and allow keyboard users to leave dialogs predictably.
+- Preserve IDs and tank ownership when migrating legacy data. Reject new counter entries that contradict saved refills, and validate backup rows without scanning every reading per refill.
+- Recheck the OIDC allowlist for existing sessions and recover from invalid stored preferences.
 - Update the Node 24 container to its security release and align all CodeQL action pins. Group future CodeQL updates so initialization and analysis advance together.
+- Probe an anonymous route on the configured container port and test container startup in CI.
+- Serve direct links to application pages when the server runs from a hidden directory.
+- Apply a shared rate limit to production frontend assets and direct page links.
+
+### Changed
+
+- Refresh eligible npm dependencies and GitHub Actions. Pin the Trivy CLI to v0.77.0 and keep the seven-day cooldown for routine Dependabot updates.
+- Load the chart library separately from the initial application bundle.
+- Reject malformed digit grouping and numeric overflow in entry forms.
+- Consolidate meter summaries around measured consumption, exact coverage, daily rates and a comparison with the preceding interval.
+- Replace bar and area charts with time-scaled lines and a paginated table. Show water splits only where the readings support them.
+- Redesign the application around dedicated overview, meter, history and settings pages. Keep the active property in view and show live format previews before saving display preferences.
 
 ## [3.0.2] 2026-11-08
 

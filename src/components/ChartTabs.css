@@ -1,0 +1,130 @@
+.trend {
+  min-width: 0;
+}
+
+.trend-heading,
+.trend-description,
+.trend-series-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.85rem;
+}
+
+.trend-heading {
+  justify-content: space-between;
+  margin-bottom: 0.8rem;
+}
+
+.trend-heading h2 {
+  font-size: clamp(1.12rem, 1.8vw, 1.44rem);
+  font-weight: 670;
+}
+
+.trend-description p {
+  margin: 0;
+}
+
+.trend-series-control {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.trend-series-control select {
+  width: auto;
+  max-width: 100%;
+}
+
+.trend-display {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 2px;
+}
+
+.trend-display button {
+  background: transparent;
+  border: 0;
+  border-radius: 0.35rem;
+  padding: 0.42rem 0.68rem;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.trend-display button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+}
+
+.trend-unit,
+.trend-legend {
+  margin: 1.05rem 0 0.35rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.trend-swatch {
+  display: inline-block;
+  vertical-align: middle;
+  width: 18px;
+  margin-inline-end: 6px;
+  border-block-start: 2px solid;
+}
+
+.trend-swatch-garden {
+  border-block-start-style: dashed;
+}
+
+.trend-plot {
+  min-width: 0;
+  height: clamp(15rem, 27vw, 22rem);
+  overflow: clip;
+}
+
+.trend-details {
+  margin-block-start: 1rem;
+}
+
+.trend-details tbody th {
+  color: var(--text);
+  font-size: inherit;
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.trend-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+@media (max-width: 520px) {
+  .trend-details table {
+    table-layout: fixed;
+    font-size: 0.84rem;
+  }
+
+  .trend-details th,
+  .trend-details td {
+    padding: 0.5rem 0.38rem;
+    white-space: normal;
+  }
+
+  .trend-details th:first-child {
+    width: 54%;
+  }
+}

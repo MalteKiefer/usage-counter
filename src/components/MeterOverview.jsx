@@ -1,0 +1,118 @@
+import { windowStats } from '../lib/derive.js';
+import { fmt, fmtDateTime } from '../lib/format.js';
+import { useT } from '../i18n.js';
+
+const quantity = (value, unit, digits) => `${fmt(value, digits)} ${unit}`;
+
+export default function MeterOverview({
+  meterName, meterKind, objectName, intervals, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
+  meterSelector, tankStatus, children,
+}) {
+  const t = useT();
+  const { unit, dayUnit, digits } = units;
+  const latest = intervals.at(-1);
+  const previous = intervals.at(-2);
+  const stats = windowStats(intervals, null);
+  const difference = previous ? latest.perDay - previous.perDay : null;
+  const comparison = difference === null ? null : Math.abs(difference) < 0.5 * 10 ** -digits
+    ? t('overview.sameRate')
+    : t(difference > 0 ? 'overview.higherRate' : 'overview.lowerRate', {
+        value: quantity(Math.abs(difference), dayUnit, digits),
+      });
+  const split = intervals.reduce((totals, iv) => {
+    if (iv.house != null) {
+      totals.count++;
+      totals.house += iv.house;
+      totals.garden += iv.garden;
+    }
+    return totals;
+  }, { count: 0, house: 0, garden: 0 });
+  const showDetails = latest || tankStatus;
+
+  return (
+    <>
+      <header className="dashboard-page-header">
+        <p className="dashboard-context">{objectName} <span aria-hidden="true">/</span> {t(`kind.${meterKind}`)}</p>
+        <h1>{meterName}</h1>
+        <div className="dashboard-actions">
+          <button type="button" className="primary" onClick={onAddReading}>{t('dashboard.addReading')}</button>
+          <div className="dashboard-filters">
+            {meterSelector}
+            <label className="dashboard-period">
+              {t('app.period')}
+              <select value={range.label} onChange={(event) => onRange(ranges.find((item) => item.label === event.target.value))}>
+                {ranges.map((item) => <option key={item.label} value={item.label}>{t(item.label)}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+      </header>
+
+      <dl className="dashboard-metrics">
+        <div>
+          <dt>{t('overview.measuredUse')}</dt>
+          {latest ? (
+            <>
+              <dd className="dashboard-metric-value dashboard-metric-primary">{quantity(stats.liters, unit, digits)}</dd>
+              <dd className="dashboard-note">{t('overview.measuredBetween', {
+                from: fmtDateTime(intervals[0].from), to: fmtDateTime(latest.to), days: fmt(stats.spanDays, 2),
+              })}</dd>
+            </>
+          ) : (
+            <dd className="dashboard-note">{t(range.days === null ? 'overview.needTwo' : 'overview.noCompleteInterval')}</dd>
+          )}
+        </div>
+        <div>
+          <dt>{t('overview.dailyAverage')}</dt>
+          <dd className="dashboard-metric-value">
+            {latest ? quantity(stats.perDay, dayUnit, digits) : t('overview.unavailable')}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('overview.lastReading')}</dt>
+          <dd className="dashboard-metric-value">
+            {lastReading ? quantity(lastReading.meter, unit, digits) : t('overview.unavailable')}
+          </dd>
+          {lastReading && (
+            <dd className="dashboard-note"><time dateTime={lastReading.read_at}>{fmtDateTime(lastReading.read_at)}</time></dd>
+          )}
+        </div>
+      </dl>
+
+      <div className={showDetails ? 'dashboard-analysis dashboard-analysis-with-details' : 'dashboard-analysis'}>
+        {children}
+        {showDetails && (
+          <aside className="dashboard-details" aria-label={t('dashboard.details')}>
+            {latest && (
+              <section>
+                <h2>{t('overview.latestInterval')}</h2>
+                <p className="dashboard-detail-value">{quantity(latest.perDay, dayUnit, digits)}</p>
+                <p className="dashboard-note">{t('overview.intervalDates', {
+                  from: fmtDateTime(latest.from), to: fmtDateTime(latest.to),
+                })}</p>
+                <p className="dashboard-note">{comparison ?? t('overview.noComparison')}</p>
+              </section>
+            )}
+
+            {hasGarden && latest && (
+              <section>
+                <h2>{t('overview.waterSplit')}</h2>
+                {split.count > 0 && (
+                  <dl className="dashboard-water-values">
+                    <div><dt>{t('stat.house')}</dt><dd>{quantity(split.house, unit, digits)}</dd></div>
+                    <div><dt>{t('stat.garden')}</dt><dd>{quantity(split.garden, unit, digits)}</dd></div>
+                  </dl>
+                )}
+                <p className="dashboard-note">{split.count
+                  ? t('overview.splitCoverage', { count: fmt(split.count, 0), total: fmt(intervals.length, 0) })
+                  : t('overview.noSplit')}</p>
+              </section>
+            )}
+
+            {tankStatus}
+          </aside>
+        )}
+      </div>
+    </>
+  );
+}

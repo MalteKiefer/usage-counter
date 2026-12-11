@@ -51,6 +51,11 @@ test('prepared OIDC URLs must be https', () => {
   assert.doesNotThrow(() => loadConfig({ OIDC_ISSUER_URL: 'https://id.example.org', OIDC_CLIENT_ID: 'x' }));
 });
 
+test('session cookie security follows the parsed redirect URL scheme', () => {
+  assert.equal(loadConfig({ OIDC_REDIRECT_URL: 'HTTPS://usage.example.org/auth/callback' }).oidc.cookieSecure, true);
+  assert.equal(loadConfig({ OIDC_REDIRECT_URL: 'http://localhost/auth/callback' }).oidc.cookieSecure, false);
+});
+
 test('secret can be read from a file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cfg-'));
   const file = path.join(dir, 'secret');

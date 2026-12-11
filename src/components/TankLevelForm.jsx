@@ -15,7 +15,7 @@ export default function TankLevelForm({ unit, onSave }) {
     setNote('');
     setReadAt(nowLocalInput());
   };
-  const { error, saving, submit, fail } = useSubmit(onSave, reset);
+  const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
   function handleSubmit(e) {
     e.preventDefault();
@@ -28,34 +28,36 @@ export default function TankLevelForm({ unit, onSave }) {
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
-      <label>
-        {t('form.dateTime')}
-        <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
-      </label>
-      <label>
-        {t('form.gaugeLevel')} ({unit})
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={t('form.example', { v: fmt(420, 0) })}
-          value={level}
-          onChange={(e) => setLevel(e.target.value)}
-          required
-        />
-      </label>
-      <label>
-        {t('form.note')}
-        <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      {error && <div className="banner error">{error}</div>}
-      <button type="submit" className="primary" disabled={saving}>
-        {saving
-          ? t('common.saving')
-          : level
-            ? t('form.saveGaugeVal', { v: fmt(parseNumber(level)) })
-            : t('form.saveGauge')}
-      </button>
+    <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
+      <fieldset className="record-fields" disabled={saving}>
+        <label>
+          {t('form.dateTime')}
+          <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
+        </label>
+        <label>
+          {t('form.gaugeLevel')} ({unit})
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder={t('form.example', { v: fmt(420, 0) })}
+            value={level}
+            onChange={(e) => setLevel(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          {t('form.note')}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      </fieldset>
+
+      {error && <div className="banner error" role="alert">{error}</div>}
+      <div className="record-actions">
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? t('common.saving') : t('form.saveGauge')}
+        </button>
+        {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
+      </div>
     </form>
   );
 }

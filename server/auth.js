@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import * as client from 'openid-client';
 import { db } from './db.js';
 import { config } from './config.js';
-import { normalizePrefs, prefsError } from '../src/lib/locale.js';
+import { DEFAULT_PREFS, normalizePrefs, prefsError } from '../src/lib/locale.js';
 
 const { oidc } = config;
 const google = oidc.provider === 'google-workspace';
@@ -21,6 +21,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const issuerUrl = oidc.issuerUrl ? new URL(oidc.issuerUrl) : null;
 const issuerOrigin = issuerUrl?.origin ?? null;
 const appOrigin = oidc.redirectUrl ? new URL(oidc.redirectUrl).origin : null;
+const allowedEmails = new Set(oidc.allowedEmails);
 let oidcConfig = null;
 
 const stmt = {
@@ -81,7 +82,7 @@ export function loadUser(req, _res, next) {
   const session = token ? stmt.sessionUser.get(sessionHash(token), Date.now()) : null;
   // Do not accept sessions from a different issuer, even when the address also appears on this allow list.
   req.user = session && URL.canParse(session.issuer) && new URL(session.issuer).href === issuerUrl.href
-    && oidc.allowedEmails.includes(session.email) ? session : null;
+    && allowedEmails.has(session.email) ? session : null;
   next();
 }
 
@@ -99,8 +100,12 @@ export function checkOrigin(req, res, next) {
 
 // Stored preferences that no longer pass validation fall back to the defaults, so the client never gets them.
 function storedPrefs(json) {
-  const prefs = normalizePrefs(JSON.parse(json));
-  return prefsError(prefs) ? normalizePrefs({}) : prefs;
+  try {
+    const prefs = normalizePrefs(JSON.parse(json));
+    return prefsError(prefs) ? DEFAULT_PREFS : prefs;
+  } catch {
+    return DEFAULT_PREFS;
+  }
 }
 
 export function sessionView(user) {
@@ -111,14 +116,11 @@ export function sessionView(user) {
     user: {
       name: user.name,
       email: user.email,
-      picture: stmt.pictureOf.get(user.id).picture,
+      picture: stmt.pictureOf.get(user.id)?.picture ?? null,
       prefs: storedPrefs(user.prefs),
     },
   };
 }
-
-
-
 // The picture comes from the issuer only, with a size limit, so a user cannot point the server at other hosts.
 async function fetchPicture(url) {
   if (typeof url !== 'string') return null;
@@ -203,7 +205,7 @@ authRouter.get('/auth/callback', signInLimit, async (req, res) => {
   // An unverified address can be typed in by anyone, so only a verified one counts for the allow list.
   const email = typeof claims?.email === 'string' ? claims.email.toLowerCase() : '';
   // The authorization URL's hint only affects Google's UI. Check Workspace membership in the signed token.
-  if (claims?.email_verified !== true || !oidc.allowedEmails.includes(email)
+  if (claims?.email_verified !== true || !allowedEmails.has(email)
       || (google && claims.hd !== oidc.workspaceDomain)) {
     return res.redirect('/?login=denied');
   }

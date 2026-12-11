@@ -2,8 +2,8 @@
 
 # 🔥 Usage Counter
 
-**Self-hosted tracker for heating oil, water and power meters.**
-Record readings, see consumption per interval, day and month, and find out how long the oil in the tank will last.
+**Self-hosted tracker for heating oil, gas, water and power meters.**
+Record readings, compare measured intervals, and estimate how long a heating oil tank will last.
 
 [![CI](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/MalteKiefer/usage-counter/actions/workflows/codeql.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/codeql.yml)
@@ -24,14 +24,30 @@ Record readings, see consumption per interval, day and month, and find out how l
 |:-:|---|---|
 | 🏠 | **Objects** | Houses or flats, each with any number of meters |
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
-| 💧 | **Water** | Main meter plus garden meter as sub-meter, with house and garden shares |
+| 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
-| 📈 | **Charts** | Per reading, per day, cumulative, per month, per weekday |
+| | **Gas** | Cumulative gas readings and optional LPG tank records |
+| 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
+| 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
 | 🗓️ | **Periods** | 30, 90, 120 days, one year or all data |
-| 💾 | **Backup** | Whole database as JSON, restored with full validation |
+| 💾 | **Backup** | JSON export and validated restore of objects, meters, readings, tank levels and refills |
 | 🌍 | **Languages** | German and English, number and date formats per browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
+
+Readings store the local date and minute entered in the form. The browser sends its time zone
+for future-date validation, and API clients can send the same `Time-Zone` header with an IANA
+zone such as `Europe/Berlin`. The API uses the server's time zone when the header is absent.
+Period totals include complete intervals between readings. The overview shows the actual
+measurement dates, so gaps at the edges of a selected period stay visible.
+
+Use the sidebar to switch between Overview, Meters, History and Settings. In Settings, use
+Appearance to preview language, number, date and currency formats before saving,
+`Objects and meters` to manage properties and their meters, and Backup to export or restore data. The JSON
+backup excludes accounts, sessions and display preferences.
+
+LPG tank levels come from refills and gauge entries in litres or kilograms. The gas meter
+records consumption in cubic metres. The oil forecast uses an oil counter measured in litres.
 
 ## 🚀 Quick start
 
@@ -53,7 +69,8 @@ Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
 >   sh -c 'cp /from/oil.db /to/usage.db'
 > ```
 
-To build from source instead: `docker compose up -d --build`.
+The published image examples use release 3.0.2. To run features currently on the main branch,
+build the image from source with `docker compose up -d --build`.
 
 ### Docker run
 
@@ -69,7 +86,7 @@ docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
 Requirements: **Node.js 24** or newer.
 
 ```bash
-npm ci
+npm ci --ignore-scripts
 npm run dev          # API on :3001, web app on :5173
 ```
 
@@ -77,7 +94,7 @@ Production build:
 
 ```bash
 npm run build
-NODE_ENV=production npm start
+npm start
 ```
 
 ## ⚙️ Configuration
@@ -99,12 +116,15 @@ Invalid values stop the server at start-up with a message that names the variabl
 
 ### Secrets from files
 
-Any secret can be read from a file instead of the variable itself: set `NAME_FILE` to the path.
-This works with Docker secrets, which mount files under `/run/secrets/`.
+Set `OIDC_CLIENT_SECRET_FILE` to read the OIDC client secret from a file. Docker secrets
+mount these files under `/run/secrets/`.
 
 ### Single sign-on
 
-With `OIDC_ENABLED=true` the app shows a login screen and API access requires a session. Login uses OpenID Connect with PKCE. Data is shared by all signed-in users, while language and number and date formats are stored per account.
+With `OIDC_ENABLED=true` the app shows a login screen and protects data endpoints with a session.
+`GET /api/session` remains available to report the sign-in state. The app uses OpenID Connect
+with PKCE, state and nonce. Authorized users share the data and keep their own language, number,
+date and currency choices.
 
 | Variable | Meaning |
 |---|---|
@@ -116,7 +136,7 @@ With `OIDC_ENABLED=true` the app shows a login screen and API access requires a 
 | `OIDC_CLIENT_SECRET` or `OIDC_CLIENT_SECRET_FILE` | Client secret, preferably as a file |
 | `OIDC_REDIRECT_URL` | Callback URL `https://<your-host>/auth/callback`, must be `https` (or `http` on localhost) |
 | `OIDC_ALLOWED_EMAILS` | Comma separated list of the only mail addresses that may sign in. Required |
-| `OIDC_SCOPES` | Default `openid profile email` |
+| `OIDC_SCOPES` | Default `openid profile email`. The app requires `openid` and `email` |
 
 #### Pocket-ID setup
 
@@ -141,7 +161,9 @@ OIDC_ALLOWED_EMAILS=alice@example.com,bob@example.com
 ALLOWED_HOSTS=usage.example.com
 ```
 
-Leave `OIDC_ISSUER_URL` empty to use Google's fixed issuer. The application checks Google's signed `hd` claim, verifies the email address, and requires the address to appear on the allowlist. Workspace members who are off the allowlist cannot access the shared data. See the [Google OpenID Connect guide](https://developers.google.com/identity/openid-connect/openid-connect).
+The app uses Google's fixed issuer for this provider. It validates the ID token signature, compares
+the signed `hd` claim with the configured Workspace domain, and requires a verified email on the
+allowlist. See the [Google OpenID Connect guide](https://developers.google.com/identity/openid-connect/openid-connect).
 
 The session cookie is `HttpOnly` and `SameSite=Lax`, and it is `Secure` when the redirect URL uses `https`. Only a hash of the session token is stored. Writes from other origins are refused. Behind a reverse proxy, add the public host name to `ALLOWED_HOSTS`.
 
@@ -155,7 +177,7 @@ The session cookie is `HttpOnly` and `SameSite=Lax`, and it is `Secure` when the
 - Security headers: Content-Security-Policy, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
 - The container runs as user `1000` with a read-only root filesystem, all capabilities dropped and `no-new-privileges`.
 - Release images carry build provenance and an SBOM.
-- Dependencies are watched by Dependabot with a 7-day cooldown, CodeQL and dependency review run on every pull request.
+- Routine npm, GitHub Actions and container updates use a seven-day Dependabot cooldown. CodeQL and dependency review run on pull requests.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## 🧪 Development

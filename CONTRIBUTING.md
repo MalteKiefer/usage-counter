@@ -7,7 +7,7 @@ Thanks for your interest. Bug reports and pull requests are welcome.
 Requirements: Node.js 24 or newer.
 
 ```bash
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -15,16 +15,19 @@ The API runs on port 3001 and the Vite dev server on port 5173 (or the next free
 
 ## Checks
 
-Run these before opening a pull request. CI runs the same checks.
+Run these before opening a pull request. CI also checks workflow syntax, builds and scans the container, and runs CodeQL and dependency review.
 
 ```bash
 npm run lint
 npm test
 npm run build
+npm audit --omit=dev --audit-level=high
 ```
 
 Behaviour changes need tests. Server changes are covered in `server/*.test.js`,
-calculation changes in `src/lib/*.test.js`.
+calculation changes in `src/lib/*.test.js`. For navigation or form changes, also verify the
+affected flow in a browser. Use sample data and mock identity providers for local authentication
+tests.
 
 ## Languages, formats and units
 
@@ -33,16 +36,24 @@ calculation changes in `src/lib/*.test.js`.
 - Units: meter kinds and tank units are in `src/lib/units.js`. Unit text comes from `Intl` where it exists; units missing from `Intl` have a fixed symbol in `src/lib/format.js`.
 - Errors: the server answers with a code and parameters (`err.<code>` in the dictionaries). Add a new code to every language file.
 
+## Dependencies
+
+Routine Dependabot updates have a seven-day cooldown. Keep dependency versions and the npm
+lockfile in sync, and keep the CodeQL initialization and analysis actions on the same release.
+
 ## Pull requests
 
-- Keep one logical change per pull request.
+- Use a new branch and keep one logical change per pull request.
 - Describe what changed and why, and how you tested it.
-- Every pull request needs a passing CI run and a review from the code owner.
+- Request review from the code owner. Refresh the branch against its current target and wait
+  for the required checks to pass before merging.
+- Refresh the code graph with `graphify update .`. Keep generated graph files and local handover
+  notes out of commits.
 - Do not commit local data or configuration: `usage.db`, `.env` and `.claude/` are ignored.
 
 ## Commit messages
 
-- Imperative subject, at most 72 characters, for example `Add water meter pairing test`.
+- Sign each commit with `git commit -S`. Use an imperative subject, at most 72 characters, for example `Add water meter pairing test`.
 - The body explains why the change is needed when that is not obvious from the diff.
 
 ## Security issues

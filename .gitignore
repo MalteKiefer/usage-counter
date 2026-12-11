@@ -22,3 +22,7 @@ secrets/
 # local project notes and generated code graph
 HANDOVER.md
 graphify-out/
+design-qa.md
+
+# The bundled Tabler assets are application files.
+!/public/icons/

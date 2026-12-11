@@ -1,125 +1,204 @@
-import { useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { fmt } from '../lib/format.js';
+import { useId, useMemo, useState } from 'react';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { tankTrend, trendTicks, usageTrend } from '../lib/charts.js';
+import { fmt, fmtDateTime, fmtShortDate, fmtWallDate } from '../lib/format.js';
 import { useT } from '../i18n.js';
+import './ChartTabs.css';
 
-const COLORS = { grid: 'rgba(255,255,255,0.06)', text: '#8b93a7', violet: '#a78bfa' };
-const axis = { stroke: COLORS.text, fontSize: 12, tickLine: false, axisLine: false };
+const axis = { stroke: 'var(--muted)', fontSize: 12, tickLine: false, axisLine: false };
+const seriesLabels = { total: 'trend.total', house: 'trend.house', garden: 'trend.garden', level: 'trend.tank' };
+const seriesColors = { total: 'var(--accent)', house: 'var(--accent)', garden: '#8b5500', level: '#235579' };
+const HALF_DAY_MS = 43_200_000;
+const ROWS_PER_PAGE = 10;
 
-export default function ChartTabs({ charts }) {
+const wallStamp = (time) => new Date(Number(time)).toISOString().slice(0, 16);
+
+function formatPoint(point, t) {
+  const end = fmtDateTime(point.to);
+  return point.from ? t('trend.period', { from: fmtDateTime(point.from), to: end }) : end;
+}
+
+export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarden, tank }) {
   const t = useT();
-  const [active, setActive] = useState(charts[0].id);
-  const chart = charts.find((c) => c.id === active) ?? charts[0];
-  const hasData = chart.data.some((d) => chart.series.some((s) => d[s.key] != null));
+  const headingId = useId();
+  const descriptionId = useId();
+  const [active, setActive] = useState('usage');
+  const [view, setView] = useState('line');
+  const usage = useMemo(() => usageTrend(intervals), [intervals]);
+  const tankLevels = useMemo(() => tankTrend(levels), [levels]);
+  const choices = [
+    { id: 'usage', label: 'trend.total', data: usage, keys: ['total'], unit: units.dayUnit, digits: units.digits, hint: 'trend.usageHelp' },
+  ];
+  if (hasGarden) choices.push({
+    id: 'split', label: 'trend.split', data: usage, keys: ['house', 'garden'], unit: units.dayUnit, digits: units.digits, hint: 'trend.splitHelp',
+  });
+  if (tank) choices.push({
+    id: 'tank', label: 'trend.tank', data: tankLevels, keys: ['level'], unit: tankUnit, digits: 1, hint: 'trend.tankHelp',
+  });
+  const selected = choices.find(({ id }) => id === active) ?? choices[0];
+  const hasData = selected.data.some((row) => selected.keys.some((key) => row[key] != null));
 
   return (
-    <section className="card">
-      <div className="ledger-head">
-        <div>
-          <h2>{chart.title}</h2>
-          <p className="muted small">{chart.subtitle}</p>
+    <section className="trend" aria-labelledby={headingId}>
+      <header className="trend-heading">
+        <h2 id={headingId}>{t(selected.id === 'tank' ? 'trend.tankTitle' : 'trend.title')}</h2>
+        <div className="trend-display" role="group" aria-label={t('trend.display')}>
+          <button type="button" aria-pressed={view === 'line'} onClick={() => setView('line')}>{t('trend.line')}</button>
+          <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('trend.table')}</button>
         </div>
-        <div className="tabs" role="tablist">
-          {charts.map((c) => (
-            <button
-              key={c.id}
-              role="tab"
-              aria-selected={chart.id === c.id}
-              className={chart.id === c.id ? 'active' : ''}
-              onClick={() => setActive(c.id)}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+      </header>
+      <div className="trend-description">
+        {choices.length > 1 && (
+          <label className="trend-series-control">
+            {t('trend.choice')}
+            <select value={selected.id} onChange={(event) => setActive(event.target.value)}>
+              {choices.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
+            </select>
+          </label>
+        )}
+        <p className="muted small" id={descriptionId}>{t(selected.hint)}</p>
       </div>
-      {hasData ? (
-        <ResponsiveContainer width="100%" height={340}>
-          <ChartBody chart={chart} />
-        </ResponsiveContainer>
-      ) : (
-        <div className="empty">{t('chart.empty')}</div>
+
+      {view === 'line' && (
+        hasData ? (
+          <>
+            {selected.keys.length > 1 ? (
+              <ul className="trend-legend" aria-label={t('trend.series')}>
+                {selected.keys.map((key) => (
+                  <li key={key}>
+                    <span className={`trend-swatch trend-swatch-${key}`} style={{ borderColor: seriesColors[key] }} aria-hidden="true" />
+                    {t(seriesLabels[key])} <span className="muted">({selected.unit})</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="trend-unit">{selected.unit}</p>}
+            <div className="trend-plot">
+              <TrendPlot chart={selected} describedBy={descriptionId} t={t} />
+            </div>
+          </>
+        ) : <p className="empty">{t('trend.empty')}</p>
+      )}
+      {view === 'table' && (
+        selected.data.length > 0
+          ? <TrendDetails key={selected.id} chart={selected} t={t} />
+          : <p className="empty">{t('trend.emptyTable')}</p>
       )}
     </section>
   );
 }
 
-function ChartBody({ chart }) {
-  const tooltip = (
-    <Tooltip
-      contentStyle={{ background: '#141a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10 }}
-      labelStyle={{ color: '#e6e9f2' }}
-      cursor={{ fill: 'rgba(255,255,255,0.04)' }}
-      formatter={(value, name) => [`${fmt(value, chart.digits)} ${chart.unit}`, name]}
-    />
-  );
-  const grid = <CartesianGrid stroke={COLORS.grid} vertical={false} />;
-  const axes = [<XAxis key="x" dataKey="label" {...axis} />, <YAxis key="y" {...axis} />];
-
-  if (chart.kind === 'bar') {
-    return (
-      <BarChart data={chart.data}>
-        {grid}
-        {axes}
-        {tooltip}
-        {chart.series.map((s) => (
-          <Bar
-            key={s.key}
-            dataKey={s.key}
-            name={s.name}
-            fill={s.color}
-            stackId={chart.stacked ? 'stack' : undefined}
-            radius={chart.stacked ? 0 : [6, 6, 0, 0]}
-          />
-        ))}
-      </BarChart>
-    );
-  }
+function TrendPlot({ chart, describedBy, t }) {
+  const { data } = chart;
+  const first = data[0];
+  const last = data.at(-1);
+  const singleTime = first.time === last.time;
+  const sameDay = first.to.slice(0, 10) === last.to.slice(0, 10);
+  const oneYear = first.to.slice(0, 4) === last.to.slice(0, 4);
+  const domain = singleTime ? [first.time - HALF_DAY_MS, first.time + HALF_DAY_MS] : [first.time, last.time];
+  const pointByTime = new Map(data.map((row) => [row.time, row]));
+  const xLabel = (time) => {
+    if (singleTime) return fmtDateTime(wallStamp(time));
+    if (sameDay) return wallStamp(time).slice(11);
+    return oneYear ? fmtShortDate(wallStamp(time)) : fmtWallDate(time);
+  };
 
   return (
-    <AreaChart data={chart.data}>
-      <defs>
-        {chart.series.map((s) => (
-          <linearGradient key={s.key} id={`g-${chart.id}-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={s.color} stopOpacity={0.45} />
-            <stop offset="100%" stopColor={s.color} stopOpacity={0} />
-          </linearGradient>
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart
+        data={data}
+        margin={{ top: 8, right: 12, bottom: 4, left: 0 }}
+        title={t(chart.label)}
+        aria-describedby={describedBy}
+      >
+        <CartesianGrid stroke="var(--border)" vertical={false} />
+        <XAxis
+          {...axis}
+          dataKey="time"
+          type="number"
+          scale="linear"
+          domain={domain}
+          ticks={trendTicks(data)}
+          tickFormatter={xLabel}
+          minTickGap={20}
+          padding={{ left: 12, right: 12 }}
+        />
+        <YAxis
+          {...axis}
+          width="auto"
+          domain={[(min) => Math.min(0, min), 'auto']}
+          tickFormatter={(value) => fmt(value, chart.digits)}
+        />
+        <Tooltip
+          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8 }}
+          labelStyle={{ color: 'var(--text)', whiteSpace: 'normal' }}
+          labelFormatter={(value) => {
+            const point = pointByTime.get(Number(value));
+            return point ? formatPoint(point, t) : '';
+          }}
+          formatter={(value, name) => [`${fmt(value, chart.digits)} ${chart.unit}`, name]}
+        />
+        {chart.keys.map((key) => (
+          <Line
+            key={key}
+            dataKey={key}
+            name={t(seriesLabels[key])}
+            stroke={seriesColors[key]}
+            strokeWidth={2}
+            strokeDasharray={key === 'garden' ? '6 4' : undefined}
+            type="linear"
+            dot={{ r: 2.5, strokeWidth: 0, fill: seriesColors[key] }}
+            activeDot={{ r: 4, fill: seriesColors[key] }}
+            connectNulls={false}
+            isAnimationActive={false}
+          />
         ))}
-      </defs>
-      {grid}
-      {axes}
-      {tooltip}
-      {chart.ref && (
-        <ReferenceLine
-          y={chart.ref.y}
-          stroke={COLORS.violet}
-          strokeDasharray="4 4"
-          label={{ value: chart.ref.label, fill: COLORS.violet }}
-        />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+function TrendDetails({ chart, t }) {
+  const [page, setPage] = useState(0);
+  const pages = Math.ceil(chart.data.length / ROWS_PER_PAGE);
+  const currentPage = Math.min(page, pages - 1);
+  const end = chart.data.length - currentPage * ROWS_PER_PAGE;
+  const rows = chart.data.slice(Math.max(0, end - ROWS_PER_PAGE), end).reverse();
+
+  return (
+    <div className="trend-details">
+      <div className="table-wrap" role="region" aria-label={t('trend.values')} tabIndex={0}>
+        <table aria-label={t('trend.values')}>
+          <thead>
+            <tr>
+              <th scope="col">{t(chart.id === 'tank' ? 'col.date' : 'trend.interval')}</th>
+              {chart.keys.map((key) => (
+                <th scope="col" className="num" key={key}>{t(seriesLabels[key])} ({chart.unit})</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.time}>
+                <th scope="row">{formatPoint(row, t)}</th>
+                {chart.keys.map((key) => (
+                  <td className="num" key={key}>{row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div className="trend-pagination">
+          <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+            {t('trend.newer')}
+          </button>
+          <span role="status" className="muted small">{t('trend.page', { page: currentPage + 1, pages })}</span>
+          <button type="button" className="ghost" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>
+            {t('trend.older')}
+          </button>
+        </div>
       )}
-      {chart.series.map((s) => (
-        <Area
-          key={s.key}
-          type="monotone"
-          dataKey={s.key}
-          name={s.name}
-          stroke={s.color}
-          strokeWidth={2}
-          fill={`url(#g-${chart.id}-${s.key})`}
-          connectNulls={!!chart.connectNulls}
-        />
-      ))}
-    </AreaChart>
+    </div>
   );
 }

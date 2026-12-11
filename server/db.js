@@ -46,6 +46,8 @@ const SCHEMA = `
     note        TEXT    NOT NULL DEFAULT ''
   );
 
+  CREATE INDEX IF NOT EXISTS refills_meter_date ON refills (meter_id, filled_at);
+
   CREATE TABLE IF NOT EXISTS tank_levels (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     meter_id  INTEGER NOT NULL REFERENCES meters(id) ON DELETE CASCADE, -- the tank
@@ -203,16 +205,16 @@ function migrateToMeterTanks() {
   const hasLevels = tableNames().includes('tank_levels');
   const hasObjectTank = columnNames('objects').includes('tank_size');
   const hasSerial = columnNames('meters').includes('serial');
-  const seqs = Object.fromEntries(['meters', 'refills', 'tank_levels'].map((t) => [t, sequenceOf(t)]));
+  const seqs = Object.fromEntries(['objects', 'meters', 'refills', 'tank_levels'].map((t) => [t, sequenceOf(t)]));
 
   db.exec('PRAGMA foreign_keys = OFF');
   try {
     db.exec('BEGIN');
-    if (hasObjectTank) {
+    if (hasObjectTank || hasRefills || hasLevels) {
       db.exec(`
         INSERT INTO meters (object_id, kind, name)
           SELECT o.id, 'oil', 'Heizöl' FROM objects o
-          WHERE (o.tank_size IS NOT NULL
+          WHERE (${hasObjectTank ? 'o.tank_size IS NOT NULL' : '0'}
             ${hasRefills ? 'OR EXISTS (SELECT 1 FROM refills f WHERE f.object_id = o.id)' : ''}
             ${hasLevels ? 'OR EXISTS (SELECT 1 FROM tank_levels t WHERE t.object_id = o.id)' : ''})
           AND NOT EXISTS (SELECT 1 FROM meters m WHERE m.object_id = o.id AND m.kind = 'oil');
@@ -237,8 +239,12 @@ function migrateToMeterTanks() {
       );
       INSERT INTO meters_new (id, object_id, kind, name, sub_of, serial, tank_size)
         SELECT m.id, m.object_id, m.kind, m.name, m.sub_of, ${hasSerial ? 'm.serial' : 'NULL'},
-          ${hasObjectTank ? "CASE WHEN m.kind = 'oil' THEN (SELECT o.tank_size FROM objects o WHERE o.id = m.object_id) END" : 'NULL'}
-        FROM meters m;
+          ${hasObjectTank ? 'o.tank_size' : 'NULL'}
+        FROM meters m
+        ${hasObjectTank ? `LEFT JOIN (
+          SELECT object_id, MIN(id) AS meter_id FROM meters WHERE kind = 'oil' GROUP BY object_id
+        ) oil ON oil.meter_id = m.id
+        LEFT JOIN objects o ON o.id = oil.object_id` : ''};
     `);
     if (hasRefills) {
       db.exec(`
@@ -287,8 +293,10 @@ function migrateToMeterTanks() {
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) {
       throw new Error('Tank migration violates a foreign key');
     }
+    const updateSeq = db.prepare('UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?');
+    const insertSeq = db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)');
     for (const [table, seq] of Object.entries(seqs)) {
-      db.prepare("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?").run(seq, table);
+      if (seq > 0 && updateSeq.run(seq, table).changes === 0) insertSeq.run(table, seq);
     }
     db.exec('COMMIT');
   } catch (err) {

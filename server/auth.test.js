@@ -252,6 +252,21 @@ test('mail address not on the allow list gets no session', async () => {
   assert.equal(sessionCookieOf(res), null);
 });
 
+test('sessions are refused when their account is no longer allowed', async () => {
+  const { res } = await signIn();
+  const cookie = sessionCookieOf(res);
+  const { db } = await import('./db.js');
+  const setEmail = db.prepare('UPDATE users SET email = ? WHERE sub = ?');
+  setEmail.run('former@example.org', 'sub-anna');
+  try {
+    assert.equal((await call('GET', '/api/objects', { cookie })).status, 401);
+    const session = await call('GET', '/api/session', { cookie });
+    assert.deepEqual(await session.json(), { auth: { enabled: true, provider: 'pocket-id' }, user: null });
+  } finally {
+    setEmail.run('anna@example.org', 'sub-anna');
+  }
+});
+
 test('unverified mail address gets no session', async () => {
   const { res } = await signIn('anna@example.org', { emailVerified: false });
   assert.equal(res.headers.get('location'), '/?login=denied');
@@ -300,6 +315,20 @@ test('preferences are stored per account and validated', async () => {
   assert.equal(ok.status, 200);
   const session = await (await call('GET', '/api/session', { cookie, origin: null })).json();
   assert.deepEqual(session.user.prefs, { lang: 'en', locale: 'en-GB', dates: 'ymd', currency: 'USD' });
+});
+
+test('invalid saved preference JSON falls back to the defaults', async () => {
+  const { res } = await signIn();
+  const cookie = sessionCookieOf(res);
+  const { db } = await import('./db.js');
+  const setPrefs = db.prepare('UPDATE users SET prefs = ? WHERE sub = ?');
+  setPrefs.run('{', 'sub-anna');
+  try {
+    const session = await (await call('GET', '/api/session', { cookie })).json();
+    assert.deepEqual(session.user.prefs, { lang: 'de', locale: 'de-DE', dates: 'dmy', currency: 'EUR' });
+  } finally {
+    setPrefs.run('{}', 'sub-anna');
+  }
 });
 
 test('signing in again ends the earlier session of the same browser', async () => {

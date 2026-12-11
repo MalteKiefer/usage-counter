@@ -63,3 +63,27 @@ test('level history gives an estimate per reading and marks refills', () => {
     ['2020-01-10T08:00', 2750],
   ]);
 });
+
+test('an observation establishes tank state without a refill or a reading', () => {
+  const observed = { read_at: '2020-01-03T08:00', level: 2000 };
+  assert.deepEqual(tankState([], [], 3000, [observed]), { level: 2000, asOf: observed.read_at });
+  assert.deepEqual(tankState([], [refill], 3000), { level: 3000, asOf: refill.filled_at });
+});
+
+test('a gauge with a counter can establish an estimate before the first refill', () => {
+  const measured = [{ ...readings[0], tank_level: 2000 }, readings[1]];
+  assert.equal(tankState(measured, [], 3000).level, 1700);
+  assert.deepEqual(levelHistory(measured, [], 3000), [
+    { t: readings[0].read_at, level: 2000 },
+    { t: readings[1].read_at, level: 1700 },
+  ]);
+});
+
+test('gas counters do not reduce the observed LPG tank level', () => {
+  const gauge = { read_at: '2020-01-08T08:00', level: 2200 };
+  assert.deepEqual(tankState(readings, [refill], 3000, [gauge], false), { level: 2200, asOf: gauge.read_at });
+  assert.deepEqual(levelHistory(readings, [refill], 3000, [gauge], false), [
+    { t: refill.filled_at, level: 3000 },
+    { t: gauge.read_at, level: 2200 },
+  ]);
+});

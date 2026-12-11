@@ -5,92 +5,102 @@ import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useT } from '../i18n.js';
 
-// A meter with a garden sub-meter is read together with it, in one request.
-export default function MeterForm({ meter, garden, readings, unit, gaugeUnit, onSave }) {
+// Read the main meter and any linked garden meters in one request.
+export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUnit, onSave }) {
   const t = useT();
   const [readAt, setReadAt] = useState(nowLocalInput);
   const [value, setValue] = useState('');
-  const [gardenValue, setGardenValue] = useState('');
+  const [gardenValues, setGardenValues] = useState({});
   const [gauge, setGauge] = useState('');
   const [note, setNote] = useState('');
 
   const reset = () => {
     setValue('');
-    setGardenValue('');
+    setGardenValues({});
     setGauge('');
     setNote('');
     setReadAt(nowLocalInput());
   };
-  const { error, saving, submit, fail } = useSubmit(onSave, reset);
+  const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
   const hasTank = isTankMeter(meter);
-  const isWater = meter.kind === 'water';
+  const isMainWater = meter.kind === 'water' && meter.sub_of == null;
   const last = readings.at(-1);
   const valueNum = parseNumber(value);
   const preview = hasTank && value !== '' && readAt && !Number.isNaN(valueNum) ? buildPreview(readings, valueNum, readAt, t) : null;
-  const label = isWater ? t('form.waterMeter', { unit }) : t('form.meterValue', { unit });
+  const label = isMainWater ? t('form.waterMeter', { unit }) : t('form.meterValue', { unit });
 
   function handleSubmit(e) {
     e.preventDefault();
     const main = parseNumber(value);
-    const sub = parseNumber(gardenValue);
     const level = gauge === '' ? null : parseNumber(gauge);
-    if (Number.isNaN(main) || (gardenValue !== '' && Number.isNaN(sub)) || Number.isNaN(level)) {
+    if (!Number.isFinite(main) || (level !== null && !Number.isFinite(level))) {
       fail(t('form.invalidNumber'));
       return;
     }
     const payloads = [{ meter_id: meter.id, read_at: readAt, meter: main, note }];
     if (hasTank) payloads[0].tank_level = level;
-    if (garden && gardenValue !== '') {
-      payloads.push({ meter_id: garden.id, read_at: readAt, meter: sub, note });
+    for (const gardenMeter of gardenMeters) {
+      const input = gardenValues[gardenMeter.id] ?? '';
+      if (input === '') continue;
+      const sub = parseNumber(input);
+      if (!Number.isFinite(sub)) {
+        fail(t('form.invalidNumber'));
+        return;
+      }
+      payloads.push({ meter_id: gardenMeter.id, read_at: readAt, meter: sub, note });
     }
     submit(payloads);
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
-      <label>
-        {t('form.dateTime')}
-        <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
-      </label>
-      <label>
-        {label}
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={last ? t('form.last', { v: fmt(last.meter, 3) }) : label}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          required
-        />
-      </label>
-      {garden && (
+    <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
+      <fieldset className="record-fields" disabled={saving}>
         <label>
-          {t('form.gardenMeter', { unit })}
+          {t('form.dateTime')}
+          <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
+        </label>
+        <label>
+          {label}
           <input
             type="text"
             inputMode="decimal"
-            value={gardenValue}
-            onChange={(e) => setGardenValue(e.target.value)}
+            placeholder={last ? t('form.last', { v: fmt(last.meter, 3) }) : label}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            required
           />
         </label>
-      )}
-      {hasTank && (
+        {gardenMeters.map((gardenMeter) => (
+          <label key={gardenMeter.id}>
+            {gardenMeters.length === 1
+              ? t('form.gardenMeter', { unit })
+              : t('form.namedGardenMeter', { name: gardenMeter.name, unit })}
+            <input
+              type="text"
+              inputMode="decimal"
+              value={gardenValues[gardenMeter.id] ?? ''}
+              onChange={(e) => setGardenValues({ ...gardenValues, [gardenMeter.id]: e.target.value })}
+            />
+          </label>
+        ))}
+        {hasTank && (
+          <label>
+            {t('form.gaugeOpt', { unit: gaugeUnit })}
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={t('form.example', { v: fmt(420, 0) })}
+              value={gauge}
+              onChange={(e) => setGauge(e.target.value)}
+            />
+          </label>
+        )}
         <label>
-          {t('form.gaugeOpt', { unit: gaugeUnit })}
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(420, 0) })}
-            value={gauge}
-            onChange={(e) => setGauge(e.target.value)}
-          />
+          {t('form.note')}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
-      )}
-      <label>
-        {t('form.note')}
-        <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
+      </fieldset>
 
       {preview && (
         <div className={`preview ${preview.invalid ? 'invalid' : ''}`}>
@@ -107,11 +117,14 @@ export default function MeterForm({ meter, garden, readings, unit, gaugeUnit, on
           )}
         </div>
       )}
-      {error && <div className="banner error">{error}</div>}
+      {error && <div className="banner error" role="alert">{error}</div>}
 
-      <button type="submit" className="primary" disabled={saving}>
-        {saving ? t('common.saving') : t('form.saveReading')}
-      </button>
+      <div className="record-actions">
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? t('common.saving') : t('form.saveReading')}
+        </button>
+        {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
+      </div>
     </form>
   );
 }

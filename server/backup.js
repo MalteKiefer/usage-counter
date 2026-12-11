@@ -132,7 +132,7 @@ export function upgradeV1(body) {
 }
 
 // Checks every row and every reference before anything is written.
-export function parseBackup(input) {
+export function parseBackup(input, nowWall) {
   if (!input || typeof input !== 'object' || input.format !== BACKUP_FORMAT) {
     fail('backup.notBackup');
   }
@@ -174,7 +174,7 @@ export function parseBackup(input) {
   checkRows(readings, 'readings', (r) => {
     const meter = meterById.get(r.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: r.meter_id });
-    return validateReading(r, meter);
+    return validateReading(r, meter, nowWall);
   });
   const readingKeys = new Set(readings.map((r) => `${r.meter_id}|${r.read_at}`));
   if (readingKeys.size !== readings.length) fail('backup.duplicate', { table: 'readings' });
@@ -184,7 +184,7 @@ export function parseBackup(input) {
   // A tank that is kept has to hold every level already recorded for it, like the API requires.
   const highest = new Map();
   const noteLevel = (meterId, level) => {
-    if (level != null) highest.set(meterId, Math.max(highest.get(meterId) ?? -Infinity, level));
+    if (Number.isFinite(level)) highest.set(meterId, Math.max(highest.get(meterId) ?? -Infinity, level));
   };
   for (const f of data.refills) noteLevel(f.meter_id, f.level_after);
   for (const r of readings) noteLevel(r.meter_id, r.tank_level);
@@ -202,13 +202,20 @@ export function parseBackup(input) {
     const meter = meterById.get(f.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: f.meter_id });
     if (!isTankMeter(meter)) return problem('meter.noTank');
-    return validateRefill(f, meter.tank_size);
+    return validateRefill(f, meter.tank_size, nowWall);
   });
   for (const f of refills) {
     if (f.meter == null) continue;
     const meterSeries = series.get(f.meter_id) ?? [];
-    const prev = meterSeries.filter((r) => r.read_at < f.filled_at).at(-1) ?? null;
-    const next = meterSeries.find((r) => r.read_at > f.filled_at) ?? null;
+    let first = 0;
+    let end = meterSeries.length;
+    while (first < end) {
+      const middle = Math.floor((first + end) / 2);
+      if (meterSeries[middle].read_at < f.filled_at) first = middle + 1;
+      else end = middle;
+    }
+    const prev = meterSeries[first - 1];
+    const next = meterSeries[meterSeries[first]?.read_at === f.filled_at ? first + 1 : first];
     const error = neighbourError(prev, next, f.meter);
     if (error) fail('backup.row', { table: 'refills', id: f.id, cause: error });
   }
@@ -219,7 +226,7 @@ export function parseBackup(input) {
     const meter = meterById.get(l.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: l.meter_id });
     if (!isTankMeter(meter)) return problem('meter.noTank');
-    return validateTankLevel(l, meter.tank_size);
+    return validateTankLevel(l, meter.tank_size, nowWall);
   });
   const levelKeys = new Set(levels.map((l) => `${l.meter_id}|${l.read_at}`));
   if (levelKeys.size !== levels.length) fail('backup.duplicate', { table: 'tank_levels' });
@@ -256,8 +263,8 @@ function checkSeries(byMeter) {
 }
 
 // Replaces all data with the backup in one transaction. Nothing changes if any step fails.
-export function restoreBackup(body) {
-  const data = parseBackup(body);
+export function restoreBackup(body, nowWall) {
+  const data = parseBackup(body, nowWall);
   const insertObject = db.prepare('INSERT INTO objects (id, name) VALUES (?, ?)');
   const insertMeter = db.prepare(
     'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

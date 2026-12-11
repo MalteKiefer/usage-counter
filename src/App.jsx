@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createMeter,
   createObject,
@@ -22,10 +22,9 @@ import {
   updateObject,
   errorText,
 } from './api.js';
-import { BackupPanel, MeterPanel, ObjectPanel, SettingsPanel } from './components/Panels.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
-import Modal from './components/Modal.jsx';
+import SettingsPage from './components/SettingsPage.jsx';
 import { I18nContext, translator } from './i18n.js';
 import { loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
@@ -48,15 +47,28 @@ const DELETE_ENDPOINTS = {
   'tank-levels': deleteTankLevel,
 };
 
-const PANEL_TITLES = {
-  'object-new': 'object.new',
-  'object-edit': 'object.edit',
-  meters: 'meter.manage',
-  backup: 'backup.button',
-  settings: 'settings.title',
+const NAVIGATION = [
+  { page: 'overview', icon: 'home', label: 'nav.overview' },
+  { page: 'meters', icon: 'gauge', label: 'nav.meters' },
+  { page: 'history', icon: 'file-description', label: 'nav.history' },
+  { page: 'settings', icon: 'settings', label: 'settings.title' },
+];
+
+const PATHS = {
+  overview: '/',
+  meters: '/meters',
+  history: '/history',
+  settings: '/settings',
+  'settings-meters': '/settings/meters',
+  'settings-backup': '/settings/backup',
 };
 
-const EMPTY_DATA = { meters: [], readings: [], refills: [], levels: [] };
+const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup' };
+
+function pageFromLocation() {
+  const path = window.location.pathname.replace(/\/$/, '') || '/';
+  return Object.keys(PATHS).find((page) => PATHS[page] === path) ?? 'overview';
+}
 
 async function loadObjectData(id) {
   const [meters, readings, refills, levels] = await Promise.all([
@@ -81,7 +93,7 @@ export default function App() {
   }, []);
 
   if (sessionError) return <div className="banner error">{errorText(sessionError, t)}</div>;
-  if (!session) return null;
+  if (!session) return <p className="app-loading" role="status">{t('app.loading')}</p>;
   if (session.auth.enabled && !session.user) {
     return (
       <I18nContext.Provider value={t}>
@@ -96,103 +108,129 @@ function Main({ user }) {
   const [prefs, setPrefs] = useState(() => user?.prefs ?? loadPrefs());
   // Preference saves go out in order, so the last change is the one the server keeps.
   const [queuePrefs] = useState(serial);
-  const t = translator(prefs.lang);
+  // Formatted labels also depend on the date and number preferences.
+  const t = useMemo(() => translator(prefs.lang), [prefs]);
   setFormatPrefs(prefs);
 
-  const [objects, setObjects] = useState([]);
+  const [objects, setObjects] = useState(null);
   const [objectId, setObjectId] = useState(loadSelectedObject);
-  const [data, setData] = useState(EMPTY_DATA);
+  const [loaded, setLoaded] = useState(null);
+  const [dataVersion, setDataVersion] = useState(0);
   const [meterId, setMeterId] = useState(null);
-  const [range, setRange] = useState(RANGES[1]);
-  const [panel, setPanel] = useState(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [range, setRange] = useState(RANGES.at(-1));
+  const [page, setPage] = useState(pageFromLocation);
   const [error, setError] = useState(null);
-  const menuToggle = useRef(null);
+  const content = useRef(null);
+  const focusPage = useRef(false);
+  const objectLoader = useRef(null);
+  const objectListRequest = useRef(0);
+
+  const settingsSection = Object.keys(SETTINGS_PAGES).find((section) => SETTINGS_PAGES[section] === page);
+  const activePage = settingsSection ? 'settings' : page;
 
   useEffect(() => {
-    if (!menuOpen) return undefined;
-    const close = (e) => {
-      if (!e.target.closest?.('.menu')) setMenuOpen(false);
+    const readLocation = () => {
+      focusPage.current = true;
+      setPage(pageFromLocation());
     };
-    const onKey = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
+    window.addEventListener('popstate', readLocation);
+    return () => window.removeEventListener('popstate', readLocation);
+  }, []);
 
-  const object = objects.find((o) => o.id === objectId) ?? null;
-  const meter = data.meters.find((m) => m.id === meterId) ?? data.meters[0] ?? null;
+  useEffect(() => {
+    if (focusPage.current) {
+      focusPage.current = false;
+      content.current?.focus();
+      window.scrollTo(0, 0);
+    }
+  }, [page]);
+
+  function navigate(nextPage) {
+    if (nextPage === page) return;
+    window.history.pushState(null, '', PATHS[nextPage]);
+    focusPage.current = !settingsSection || !Object.values(SETTINGS_PAGES).includes(nextPage);
+    setPage(nextPage);
+  }
+
+  function followLink(event, nextPage) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(nextPage);
+  }
+
+  const object = objects?.find((o) => o.id === objectId) ?? null;
+  const activeObjectId = object?.id ?? null;
+  const data = loaded?.id === activeObjectId && loaded.version === dataVersion ? loaded.data : null;
+  const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
 
   useEffect(() => {
     document.documentElement.lang = prefs.lang;
-    document.title = t('app.title');
-  }, [prefs.lang, t]);
+    const label = NAVIGATION.find((item) => item.page === activePage).label;
+    document.title = `${t(label)} | ${t('app.title')}`;
+  }, [activePage, prefs.lang, t]);
+
+  const refreshObjects = useCallback((preferredId) => {
+    const request = ++objectListRequest.current;
+    return fetchObjects()
+      .then((rows) => {
+        if (request !== objectListRequest.current) return;
+        setObjects(rows);
+        setObjectId((current) => {
+          const selected = preferredId ?? current;
+          return rows.some((o) => o.id === selected) ? selected : (rows[0]?.id ?? null);
+        });
+      })
+      .catch((err) => {
+        if (request === objectListRequest.current) setError(err);
+      });
+  }, []);
 
   // Load the object list on start; keep the saved selection when it still exists.
   useEffect(() => {
-    let active = true;
-    fetchObjects()
-      .then((rows) => {
-        if (!active) return;
-        setObjects(rows);
-        setObjectId((current) => (rows.some((o) => o.id === current) ? current : (rows[0]?.id ?? null)));
-      })
-      .catch((err) => {
-        if (active) setError(err);
-      });
+    const request = objectListRequest;
+    void refreshObjects();
     return () => {
-      active = false;
+      request.current++;
     };
-  }, []);
+  }, [refreshObjects]);
 
-  // Load everything of the selected object whenever the selection changes.
+  // Only the latest request for this selection may publish data or errors.
   useEffect(() => {
-    if (objectId == null) return undefined;
-    saveSelectedObject(objectId);
+    if (activeObjectId == null) return undefined;
+    saveSelectedObject(activeObjectId);
     let active = true;
-    loadObjectData(objectId)
-      .then((loaded) => {
-        if (!active) return;
-        setData(loaded);
-        setError(null);
-      })
-      .catch((err) => {
-        if (active) setError(err);
-      });
+    let latest = 0;
+    async function refresh() {
+      const request = ++latest;
+      try {
+        const data = await loadObjectData(activeObjectId);
+        if (active && request === latest) {
+          setLoaded({ id: activeObjectId, version: dataVersion, data });
+          setError(null);
+        }
+      } catch (err) {
+        if (active && request === latest) setError(err);
+      }
+    }
+    objectLoader.current = { id: activeObjectId, version: dataVersion, refresh };
+    refresh();
     return () => {
       active = false;
+      objectLoader.current = null;
     };
-  }, [objectId]);
+  }, [activeObjectId, dataVersion]);
 
-  async function refreshObjects() {
-    try {
-      const rows = await fetchObjects();
-      setObjects(rows);
-      setObjectId((current) => (rows.some((o) => o.id === current) ? current : (rows[0]?.id ?? null)));
-    } catch (err) {
-      setError(errorText(err, t));
-    }
+  function refreshObject() {
+    const loader = objectLoader.current;
+    if (loader?.id === activeObjectId && loader.version === dataVersion) return loader.refresh();
   }
 
-  async function refreshObject() {
-    if (objectId == null) return;
-    try {
-      setData(await loadObjectData(objectId));
-      setError(null);
-    } catch (err) {
-      setError(errorText(err, t));
-    }
-  }
-
-  function changePrefs(next) {
-    savePrefs(next);
-    setPrefs(next);
-    if (user) queuePrefs(() => savePreferences(next)).catch((err) => setError(errorText(err, t)));
+  async function changePrefs(next) {
+    await queuePrefs(async () => {
+      if (user) await savePreferences(next);
+      savePrefs(next);
+      setPrefs(next);
+    });
   }
 
   async function signOut() {
@@ -200,18 +238,9 @@ function Main({ user }) {
       await logout();
       window.location.assign('/');
     } catch (err) {
-      setError(errorText(err, t));
+      setError(err);
     }
   }
-
-  // Focus moves to the menu button first, so the dialog returns focus there when it closes.
-  function openPanel(name) {
-    menuToggle.current?.focus();
-    setMenuOpen(false);
-    setPanel(name);
-  }
-
-  const closePanel = useCallback(() => setPanel(null), []);
 
   const actions = {
     // Several meters at one moment go in one request, so either all or none are saved.
@@ -240,7 +269,7 @@ function Main({ user }) {
         await DELETE_ENDPOINTS[endpoint](id);
         await refreshObject();
       } catch (err) {
-        setError(errorText(err, t));
+        setError(err);
       }
     },
   };
@@ -248,8 +277,7 @@ function Main({ user }) {
   async function saveObject(payload, id) {
     if (id == null) {
       const created = await createObject(payload);
-      await refreshObjects();
-      setObjectId(created.id);
+      await refreshObjects(created.id);
     } else {
       await updateObject(id, payload);
       await refreshObjects();
@@ -257,13 +285,15 @@ function Main({ user }) {
   }
 
   async function restoredBackup() {
-    setObjectId(null);
+    // Restored objects can reuse the same IDs but have completely different data.
+    setObjects(null);
+    setLoaded(null);
     await refreshObjects();
+    setDataVersion((version) => version + 1);
   }
 
   async function removeObject(id) {
     await deleteObject(id);
-    setObjectId(null);
     await refreshObjects();
   }
 
@@ -282,123 +312,80 @@ function Main({ user }) {
     await refreshObject();
   }
 
+  const meterSelector = data?.meters.length > 1 && (
+    <label className="shell-meter-select">
+      <span className="visually-hidden">{t('nav.meter')}</span>
+      <select value={meter?.id ?? ''} onChange={(event) => setMeterId(Number(event.target.value))}>
+        {data.meters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label>
+  );
+
   return (
     <I18nContext.Provider value={t}>
       <ConfirmProvider t={t}>
-      <div className="app" lang={prefs.lang}>
-        <header className="appbar">
-          <h1 className="brand">
-            <span className="flame">🔥</span> {t('app.title')}
-          </h1>
-          {user && (
-            <div className="user">
-              {user.picture && <img src={user.picture} alt="" width="28" height="28" />}
-              <span className="user-name">{user.name}</span>
-              <button className="ghost" onClick={signOut}>{t('user.logout')}</button>
-            </div>
-          )}
-          <div className="menu">
-            <button
-              ref={menuToggle}
-              className="ghost"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {t('menu.manage')} ▾
-            </button>
-              {menuOpen && (
-                <div className="menu-list" role="menu">
-                  {object && (
-                    <button role="menuitem" onClick={() => openPanel('object-edit')}>{t('object.edit')}</button>
-                  )}
-                  {object && (
-                    <button role="menuitem" onClick={() => openPanel('meters')}>{t('meter.manage')}</button>
-                  )}
-                  <button role="menuitem" onClick={() => openPanel('backup')}>{t('backup.button')}</button>
-                  <button role="menuitem" onClick={() => openPanel('settings')}>{t('settings.title')}</button>
-                </div>
-              )}
-            </div>
-        </header>
-
-        <section className="hero">
-          <p className="muted">{t('app.subtitle')}</p>
-          <div className="range" role="group" aria-label={t('app.period')}>
-            {RANGES.map((r) => (
-              <button key={r.label} className={r.days === range.days ? 'active' : ''} onClick={() => setRange(r)}>
-                {t(r.label)}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="card toolbar">
-          <label>
-            {t('object.label')}
-            <select
-              value={objectId ?? ''}
-              onChange={(e) => setObjectId(Number(e.target.value))}
-              disabled={!objects.length}
-            >
-              {objects.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button className="primary" onClick={() => openPanel('object-new')}>+ {t('object.new')}</button>
-        </section>
-
-        {error && <div className="banner error">{errorText(error, t)}</div>}
-
-        {panel && (
-          <Modal title={t(PANEL_TITLES[panel])} onClose={closePanel}>
-            {panel === 'object-new' && <ObjectPanel onSave={saveObject} onClose={closePanel} />}
-            {panel === 'object-edit' && object && (
-              <ObjectPanel
-                key={object.id}
-                object={object}
-                onSave={saveObject}
-                onDelete={removeObject}
-                onClose={closePanel}
-              />
-            )}
-            {panel === 'meters' && object && (
-              <MeterPanel
-                meters={data.meters}
-                onAdd={addMeter}
-                onUpdate={updateMeterInfo}
-                onDelete={removeMeter}
-              />
-            )}
-            {panel === 'backup' && <BackupPanel onRestored={restoredBackup} onClose={closePanel} />}
-            {panel === 'settings' && (
-              <SettingsPanel prefs={prefs} onChange={changePrefs} onClose={closePanel} />
-            )}
-          </Modal>
-        )}
-
-        {!object && <p className="muted">{t('app.noObject')}</p>}
-
-        {object && (
-          <>
-            <nav className="tabs main-tabs" role="tablist">
-              {data.meters.map((m) => (
-                <button
-                  key={m.id}
-                  role="tab"
-                  aria-selected={meter?.id === m.id}
-                  className={meter?.id === m.id ? 'active' : ''}
-                  onClick={() => setMeterId(m.id)}
+        <a className="skip-link" href="#main-content">{t('nav.skip')}</a>
+        <div className="app-shell" lang={prefs.lang}>
+          <aside className="app-sidebar">
+            <a className="brand" href={PATHS.overview} onClick={(event) => followLink(event, 'overview')}>
+              <img src="/icons/droplet.svg" width="26" height="26" alt="" />
+              {t('app.title')}
+            </a>
+            <label className="object-picker">
+              <span>{t('object.label')}</span>
+              <select
+                value={objectId ?? ''}
+                onChange={(event) => setObjectId(Number(event.target.value))}
+                disabled={!objects?.length}
+              >
+                {!objects?.length && <option value="">{t('nav.noObject')}</option>}
+                {objects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <nav className="app-nav" aria-label={t('nav.title')}>
+              {NAVIGATION.map((item) => (
+                <a
+                  key={item.page}
+                  href={PATHS[item.page]}
+                  aria-current={activePage === item.page ? 'page' : undefined}
+                  onClick={(event) => followLink(event, item.page)}
                 >
-                  {m.name}
-                  {m.name !== t(`kind.${m.kind}`) && <span className="small"> · {t(`kind.${m.kind}`)}</span>}
-                </button>
+                  <img src={`/icons/${item.icon}.svg`} alt="" width="21" height="21" />
+                  <span>{t(item.label)}</span>
+                </a>
               ))}
             </nav>
-            {data.meters.length === 0 && <p className="muted">{t('app.noMeter')}</p>}
-            {meter && (
+            <div className="sidebar-footer">
+              {user && (
+                <div className="sidebar-account">
+                  {user.picture && <img src={user.picture} alt="" width="28" height="28" />}
+                  <span>{user.name}</span>
+                  <button type="button" className="ghost" onClick={signOut}>{t('user.logout')}</button>
+                </div>
+              )}
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('footer.version')} {__APP_VERSION__}</a>
+            </div>
+          </aside>
+
+          <main className="app-main" id="main-content" ref={content} tabIndex={-1}>
+            {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
+            {settingsSection ? (
+              <SettingsPage
+                section={settingsSection}
+                onSection={(section) => navigate(SETTINGS_PAGES[section])}
+                prefs={prefs}
+                onSavePrefs={changePrefs}
+                object={object}
+                loadingObjects={!objects && !error}
+                meters={data?.meters ?? null}
+                onSaveObject={saveObject}
+                onDeleteObject={removeObject}
+                onAddMeter={addMeter}
+                onUpdateMeter={updateMeterInfo}
+                onDeleteMeter={removeMeter}
+                onRestored={restoredBackup}
+              />
+            ) : meter ? (
               <MeterView
                 key={meter.id}
                 meter={meter}
@@ -407,18 +394,31 @@ function Main({ user }) {
                 refills={data.refills}
                 tankLevels={data.levels}
                 range={range}
+                ranges={RANGES}
+                onRange={setRange}
                 actions={actions}
+                page={page}
+                onPage={navigate}
+                objectName={object.name}
+                meterSelector={meterSelector}
               />
+            ) : (
+              <section className="shell-empty">
+                <h1>{t(NAVIGATION.find((item) => item.page === page).label)}</h1>
+                {!error && (!objects || (object && !data)) ? (
+                  <p className="muted" role="status">{t('app.loading')}</p>
+                ) : objects && (!object || data) && (
+                  <>
+                    <p className="muted">{t(object ? 'app.noMeter' : 'app.noObject')}</p>
+                    <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                      {t(object ? 'meter.manage' : 'object.new')}
+                    </a>
+                  </>
+                )}
+              </section>
             )}
-          </>
-        )}
-        <footer className="app-footer">
-          <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('app.title')}</a>
-          <span>
-            {t('footer.version')} {__APP_VERSION__}
-          </span>
-        </footer>
-      </div>
+          </main>
+        </div>
       </ConfirmProvider>
     </I18nContext.Provider>
   );

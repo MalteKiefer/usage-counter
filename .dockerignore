@@ -1,6 +1,9 @@
 .git
 .github
 .claude
+graphify-out
+HANDOVER.md
+design-qa.md
 node_modules
 dist
 usage.db*

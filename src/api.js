@@ -28,9 +28,14 @@ function translateCode(code, params = {}, t) {
   return t(`err.${code}`, { ...params, cause });
 }
 
+const jsonHeaders = () => ({
+  'Content-Type': 'application/json',
+  'Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
+});
+
 const json = (method, body) => ({
   method,
-  headers: { 'Content-Type': 'application/json' },
+  headers: jsonHeaders(),
   body: JSON.stringify(body),
 });
 
@@ -59,7 +64,7 @@ export const deleteTankLevel = (id) => request(`/api/tank-levels/${id}`, { metho
 export const fetchBackup = () => request('/api/backup', undefined, (res) => res.blob());
 
 export const restoreBackup = (text) =>
-  request('/api/restore?confirm=replace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text });
+  request('/api/restore?confirm=replace', { method: 'POST', headers: jsonHeaders(), body: text });
 
 export const fetchSession = () => request('/api/session');
 export const savePreferences = (prefs) => request('/api/me/preferences', json('PUT', prefs));

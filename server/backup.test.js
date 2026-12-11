@@ -130,6 +130,23 @@ test('restore applies the same limits as the API', async () => {
   assert.equal(body.params.cause.code, 'tankSize.belowLevel');
 });
 
+test('restore rejects nonnumeric tank levels as invalid rows', async () => {
+  const backup = await getJson('/api/backup');
+  const oil = backup.data.meters.find((m) => m.kind === 'oil');
+  backup.data.tank_levels.push({ id: 1, meter_id: oil.id, read_at: '2020-02-05T08:00', level: '3001' });
+  const res = await send('POST', '/api/restore?confirm=replace', backup);
+  assert.equal(res.status, 422);
+  assert.equal((await res.json()).params.cause.code, 'tankLevel.invalid');
+});
+
+test('restore rejects IDs that JavaScript cannot represent safely', async () => {
+  const backup = await getJson('/api/backup');
+  backup.data.objects.push({ id: Number.MAX_SAFE_INTEGER + 1, name: 'Unsafe ID' });
+  const res = await send('POST', '/api/restore?confirm=replace', backup);
+  assert.equal(res.status, 422);
+  assert.equal((await res.json()).error, 'backup.id');
+});
+
 test('restore rejects a meter value that decreases over time', async () => {
   const backup = await getJson('/api/backup');
   const water = backup.data.meters.find((m) => m.kind === 'water' && m.sub_of == null);

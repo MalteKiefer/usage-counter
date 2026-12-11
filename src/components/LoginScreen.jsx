@@ -6,13 +6,14 @@ export default function LoginScreen({ provider }) {
   const google = provider === 'google-workspace';
   const failureKey = loginFailureKey(window.location.search);
   return (
-    <main className="login card">
-      <h1 className="brand">
-        <span className="flame">🔥</span> {t('app.title')}
-      </h1>
-      <h2>{t('login.title')}</h2>
+    <main className="login card" aria-labelledby="login-title">
+      <p className="login-brand">
+        <img src="/icons/droplet.svg" alt="" width="26" height="26" />
+        {t('app.title')}
+      </p>
+      <h1 id="login-title">{t('login.title')}</h1>
       <p className="muted">{t(google ? 'login.googleHint' : 'login.hint')}</p>
-      {failureKey && <div className="banner error">{t(failureKey)}</div>}
+      {failureKey && <div className="banner error" role="alert">{t(failureKey)}</div>}
       <button className="primary" onClick={() => window.location.assign('/auth/login')}>
         {t(google ? 'login.googleButton' : 'login.button')}
       </button>

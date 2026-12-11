@@ -39,6 +39,7 @@ const getJson = async (url) => (await fetch(`${base}${url}`)).json();
 
 test('creates an object and rejects an empty name', async () => {
   assert.equal((await send('POST', '/api/objects', { name: '  ' })).status, 422);
+  assert.equal((await send('POST', '/api/objects', { name: '\0' })).status, 422);
   const res = await send('POST', '/api/objects', { name: 'Haus', tank_size: 750 });
   assert.equal(res.status, 201);
   objectId = (await res.json()).id;
@@ -136,6 +137,38 @@ test('rejects impossible date and future reading', async () => {
   );
 });
 
+test('reading, refill, gauge and restore use the browser calendar on a UTC server', async (t) => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'Etc/UTC';
+  t.after(() => {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-29T22:30:00Z') });
+  const date = '2026-03-30T00:30';
+  const object = await send('POST', '/api/objects', { name: 'Time zone fixture' }).then((res) => res.json());
+  const meter = await send('POST', `/api/objects/${object.id}/meters`, { kind: 'oil', name: 'Tank' }).then((res) => res.json());
+  const post = (url, body) => fetch(`${base}${url}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Time-Zone': 'Europe/Berlin' },
+    body: JSON.stringify(body),
+  });
+
+  try {
+    const reading = { meter_id: meter.id, read_at: date, meter: 100 };
+    assert.equal((await send('POST', '/api/readings', reading)).status, 422);
+    assert.equal((await post('/api/readings', reading)).status, 201);
+    const future = await post('/api/readings', { ...reading, read_at: '2026-03-30T00:36' });
+    assert.equal(future.status, 422);
+    assert.equal((await future.json()).error, 'date.future');
+    assert.equal((await post(`/api/meters/${meter.id}/refills`, { filled_at: date, liters: 50 })).status, 201);
+    assert.equal((await post(`/api/meters/${meter.id}/tank-levels`, { read_at: date, level: 50 })).status, 201);
+    assert.equal((await post('/api/restore?confirm=replace', await getJson('/api/backup'))).status, 200);
+  } finally {
+    await send('DELETE', `/api/objects/${object.id}`);
+  }
+});
+
 test('malformed JSON is a client error', async () => {
   assert.equal((await send('POST', '/api/readings', undefined, '{bad')).status, 400);
 });
@@ -191,6 +224,29 @@ test('rejects refill with zero liters or level above tank size', async () => {
     (await send('POST', `/api/meters/${meters.oil}/refills`, { filled_at: '2020-01-06T08:00', liters: 100, level_after: 3500 })).status,
     422,
   );
+});
+
+test('new readings and refills preserve the order of previously saved refill counter values', async () => {
+  const oil = await (await send('POST', `/api/objects/${objectId}/meters`, { kind: 'oil', name: 'Tank counter' })).json();
+  const refill = await send('POST', `/api/meters/${oil.id}/refills`, { filled_at: '2020-07-02T08:00', meter: 100, liters: 100 });
+  assert.equal(refill.status, 201);
+  const decreasingRefill = await send('POST', `/api/meters/${oil.id}/refills`, { filled_at: '2020-07-03T08:00', meter: 90, liters: 100 });
+  assert.equal(decreasingRefill.status, 422);
+  assert.equal((await decreasingRefill.json()).error, 'reading.belowPrevious');
+
+  const early = { meter_id: oil.id, read_at: '2020-07-01T08:00', meter: 110 };
+  const late = { meter_id: oil.id, read_at: '2020-07-03T08:00', meter: 90 };
+  for (const [reading, code] of [[early, 'reading.aboveNext'], [late, 'reading.belowPrevious']]) {
+    const res = await send('POST', '/api/readings', reading);
+    assert.equal(res.status, 422);
+    assert.equal((await res.json()).error, code);
+  }
+
+  assert.equal((await send('POST', '/api/readings', { ...early, meter: 90 })).status, 201);
+  assert.equal((await send('POST', '/api/readings', { ...late, meter: 110 })).status, 201);
+  const backup = await getJson('/api/backup');
+  assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
+  assert.equal((await send('DELETE', `/api/meters/${oil.id}`)).status, 204);
 });
 
 test('tank size of a meter cannot drop below stored levels', async () => {
@@ -266,6 +322,9 @@ test('gas tanks can be given in kilograms, oil tanks cannot', async () => {
   assert.equal(bottle.status, 201);
   const gas = await bottle.json();
   assert.equal(gas.tank_unit, 'kg');
+  const invalid = await send('PUT', `/api/meters/${gas.id}`, { tank_unit: null });
+  assert.equal(invalid.status, 422);
+  assert.equal((await invalid.json()).error, 'tankUnit.invalid');
   assert.equal((await send('POST', `/api/objects/${objectId}/meters`, { kind: 'oil', name: 'Öl kg', tank_unit: 'kg' })).status, 422);
   assert.equal((await send('POST', `/api/objects/${objectId}/meters`, { kind: 'gas', name: 'Pfund', tank_unit: 'lb' })).status, 422);
   assert.equal((await send('PUT', `/api/meters/${gas.id}`, { tank_unit: 'l' })).status, 200);

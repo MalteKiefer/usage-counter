@@ -91,7 +91,7 @@ export function loadConfig(env = process.env) {
   }
   if (oidc.issuerUrl && !httpsUrl(oidc.issuerUrl)) throw new Error('OIDC_ISSUER_URL must be https (or http on localhost)');
   if (oidc.redirectUrl && !httpsUrl(oidc.redirectUrl)) throw new Error('OIDC_REDIRECT_URL must be https (or http on localhost)');
-  oidc.cookieSecure = Boolean(oidc.redirectUrl) && new URL(oidc.redirectUrl).protocol === 'https:';
+  oidc.cookieSecure = Boolean(oidc.redirectUrl && new URL(oidc.redirectUrl).protocol === 'https:');
 
   return {
     nodeEnv: env.NODE_ENV ?? 'development',

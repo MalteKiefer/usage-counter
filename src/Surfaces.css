@@ -1,0 +1,231 @@
+.entry,
+.tank {
+  display: grid;
+  align-content: start;
+  gap: 20px;
+}
+
+.record-form {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.record-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 18px 20px;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.record-fields > label {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: start;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.record-fields > label:last-child {
+  grid-column: 1 / -1;
+}
+
+.record-fields input,
+.tank-capacity input {
+  min-width: 0;
+  font-weight: 400;
+}
+
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.record-actions .primary {
+  white-space: normal;
+}
+
+.record-status {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.tank-level,
+.last-refill,
+.tank-size {
+  display: grid;
+  gap: 6px;
+}
+
+.tank-level .stat-value {
+  color: var(--accent);
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.tank-level p,
+.tank > p {
+  margin: 0;
+}
+
+.tank .gauge-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.tank .reach {
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.tank .last-refill,
+.tank .tank-settings {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.tank-settings summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.tank-size {
+  margin-top: 12px;
+}
+
+.tank-capacity {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.tank-capacity button {
+  white-space: normal;
+}
+
+.tank-settings .record-status,
+.tank-settings .banner {
+  margin-top: 10px;
+}
+
+.ledger {
+  min-width: 0;
+}
+
+.ledger-table {
+  overflow-x: auto;
+  border-block: 1px solid var(--border);
+}
+
+.ledger-table th {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.ledger-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ledger-table .ledger-note {
+  max-width: 230px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.ledger-action {
+  text-align: right;
+}
+
+.ledger-delete {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.ledger-delete:hover {
+  border-color: currentColor;
+}
+
+.ledger-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 16px;
+}
+
+.ledger-pagination .ghost:disabled {
+  opacity: 0.55;
+}
+
+.ledger-empty {
+  padding: 14px 0;
+  margin: 0;
+}
+
+.login {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  max-width: 26rem;
+  margin: 12vh auto 0;
+}
+
+.login .login-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 4px;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.login > h1,
+.login > p {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .login {
+    margin: 8vh 16px 0;
+  }
+
+  .ledger-pagination {
+    justify-content: space-between;
+  }
+}

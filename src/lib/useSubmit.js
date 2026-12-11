@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
 
@@ -7,19 +7,31 @@ export function useSubmit(save, reset) {
   const t = useT();
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const pending = useRef(false);
 
   async function submit(payload) {
+    if (pending.current) return;
+    pending.current = true;
     setError(null);
+    setSaved(false);
     setSaving(true);
     try {
       await save(payload);
-      reset();
+      reset?.();
+      setSaved(true);
     } catch (err) {
       setError(errorText(err, t));
     } finally {
+      pending.current = false;
       setSaving(false);
     }
   }
 
-  return { error, saving, submit, fail: setError };
+  function fail(message) {
+    setSaved(false);
+    setError(message);
+  }
+
+  return { error, saving, saved, submit, fail };
 }
