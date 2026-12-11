@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.2.2] 2026-12-11
+
 ### Added
 
 - Sort and filter individual columns in history, trend tables and backup previews. History cards also offer mobile sorting controls.
