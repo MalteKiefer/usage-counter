@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { googleSamlConfig } from './saml-config.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GOOGLE_ISSUER = 'https://accounts.google.com';
@@ -74,6 +75,10 @@ export function loadConfig(env = process.env) {
     sessionDays: integer(env, 'SESSION_DAYS', 7, 1, 30),
   };
 
+  const samlEnabled = boolean(env, 'SAML_ENABLED', false);
+  if (samlEnabled && oidc.enabled) throw new Error('Enable either OIDC_ENABLED or SAML_ENABLED, not both');
+  if (samlEnabled && !oidc.allowedEmails.length) throw new Error('SAML_ENABLED=true requires OIDC_ALLOWED_EMAILS');
+
   // Account access requires an explicitly allowlisted email, regardless of provider.
   if (oidc.enabled) {
     const missing = [
@@ -101,6 +106,7 @@ export function loadConfig(env = process.env) {
     allowedHosts: list(env, 'ALLOWED_HOSTS'),
     backupLimitMb: integer(env, 'BACKUP_LIMIT_MB', 25, 1, 100),
     oidc,
+    saml: samlEnabled ? googleSamlConfig(env) : { enabled: false },
   };
 }
 

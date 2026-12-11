@@ -3,7 +3,7 @@ import { loginFailureKey } from '../lib/login.js';
 
 export default function LoginScreen({ provider }) {
   const t = useT();
-  const google = provider === 'google-workspace';
+  const google = provider === 'google-workspace' || provider === 'google-workspace-saml';
   const failureKey = loginFailureKey(window.location.search);
   return (
     <main className="login card" aria-labelledby="login-title">

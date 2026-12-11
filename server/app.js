@@ -20,7 +20,7 @@ import {
   validateTankLevel,
 } from './rules.js';
 import { BackupError, exportBackup, restoreBackup } from './backup.js';
-import { authRouter, checkOrigin, loadUser, requireLogin, sessionView } from './auth.js';
+import { authEnabled, authRouter, checkOrigin, loadUser, requireLogin, sessionView } from './auth.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const app = express();
@@ -154,7 +154,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Restore is the only route that takes a large body. The default parser skips it.
+// Restore has its own JSON body limit. The default parser skips it.
 const jsonDefault = express.json();
 app.use('/api/restore', express.json({ limit: BACKUP_LIMIT_BYTES }));
 app.use((req, res, next) => (req.path.startsWith('/api/restore') ? next() : jsonDefault(req, res, next)));
@@ -163,7 +163,7 @@ app.use(checkOrigin);
 app.use(['/api', '/auth'], loadUser);
 // Personal data: never cached by browsers or proxies.
 app.get('/api/session', (req, res) => res.set('Cache-Control', 'no-store').json(sessionView(req.user)));
-if (config.oidc.enabled) app.use(authRouter);
+if (authEnabled) app.use(authRouter);
 app.use('/api', requireLogin);
 
 app.get('/api/backup', (_req, res) => {

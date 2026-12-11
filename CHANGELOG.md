@@ -6,9 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.1.0] 2026-12-11
+
 ### Added
 
-- Google Workspace single sign-on with a hosted-domain check and the existing email allowlist.
+- Google Workspace OpenID Connect sign-in with a hosted-domain check and the existing email allowlist.
+- Google Workspace SAML sign-in with signed responses, request correlation and the same email allowlist.
 
 ### Fixed
 

@@ -2,7 +2,7 @@ name: usage-counter
 
 services:
   app:
-    image: ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-3.0.2}
+    image: ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-3.1.0}
     build:
       context: .
     restart: unless-stopped
@@ -31,14 +31,18 @@ services:
       OIDC_ALLOWED_EMAILS: ${OIDC_ALLOWED_EMAILS:-}
       SESSION_DAYS: ${SESSION_DAYS:-7}
       # OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      SAML_ENABLED: ${SAML_ENABLED:-false}
+      SAML_ACS_URL: ${SAML_ACS_URL:-}
+      # SAML_IDP_METADATA_FILE: /run/secrets/saml_idp_metadata
     ports:
-      # Bound to the host loopback only. Without OIDC the API has no authentication.
+      # Bound to the host loopback only. Without single sign-on the API has no authentication.
       - "127.0.0.1:8080:3001"
     volumes:
       - data:/data
-    # Uncomment together with OIDC_CLIENT_SECRET_FILE, see README.
+    # Uncomment the relevant file variable and secret mount, see README.
     # secrets:
     #   - oidc_client_secret
+    #   - saml_idp_metadata
 
 volumes:
   data:
@@ -46,3 +50,5 @@ volumes:
 # secrets:
 #   oidc_client_secret:
 #     file: ./secrets/oidc_client_secret
+#   saml_idp_metadata:
+#     file: ./secrets/google-idp-metadata.xml
