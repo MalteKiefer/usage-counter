@@ -20,9 +20,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Recheck the OIDC allowlist for existing sessions and recover from invalid stored preferences.
 - Update the Node 24 container to its security release and align all CodeQL action pins. Group future CodeQL updates so initialization and analysis advance together.
 - Probe an anonymous route on the configured container port and test container startup in CI.
+- Serve direct links to application pages when the server runs from a hidden directory.
 
 ### Changed
 
+- Refresh eligible npm dependencies and GitHub Actions. Pin the Trivy CLI to v0.77.0 and keep the seven-day cooldown for routine Dependabot updates.
 - Load the chart library separately from the initial application bundle.
 - Reject malformed digit grouping and numeric overflow in entry forms.
 - Consolidate meter summaries around measured consumption, exact coverage, daily rates and a comparison with the preceding interval.
