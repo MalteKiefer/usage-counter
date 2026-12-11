@@ -26,28 +26,6 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
     <section className="card tank">
       <h2>{t('tank.title')}</h2>
 
-      <form className="tank-size" onSubmit={submit}>
-        <label>
-          {t('tank.size')} ({unit})
-          <div className="inline">
-            <input
-              type="text"
-              placeholder={t('form.example', { v: fmt(3000, 0) })}
-              value={size}
-              onChange={(e) => setSize(e.target.value)}
-              required
-            />
-            <button type="submit" className="ghost">{t('object.save')}</button>
-          </div>
-        </label>
-      </form>
-      {equivalent && (
-        <p className="muted small">
-          {t('tank.equivalent', { value: fmt(equivalent.value), unit: equivalent.unit, density: fmt(equivalent.density, 2) })}
-        </p>
-      )}
-      {error && <div className="banner error">{error}</div>}
-
       {state ? (
         <div className="tank-level">
           <div className="gauge-head">
@@ -56,11 +34,6 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
               <span className="muted">{t('tank.of', { size: fmt(tankSize), unit, pct: fmt(pct) })}</span>
             )}
           </div>
-          {pct !== null && (
-            <div className="gauge" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
-              <div className="gauge-fill" style={{ width: `${pct}%` }} />
-            </div>
-          )}
           <p className="muted small">{t('tank.approx', { date: fmtDateTime(state.asOf) })}</p>
         </div>
       ) : (
@@ -95,6 +68,32 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
           </span>
         </div>
       )}
+
+      <details className="tank-settings">
+        <summary>{t('tank.size')}</summary>
+        <form className="tank-size" onSubmit={submit}>
+          <label>
+            {t('tank.size')} ({unit})
+            <div className="inline">
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder={t('form.example', { v: fmt(3000, 0) })}
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+                required
+              />
+              <button type="submit" className="ghost">{t('object.save')}</button>
+            </div>
+          </label>
+        </form>
+        {equivalent && (
+          <p className="muted small">
+            {t('tank.equivalent', { value: fmt(equivalent.value), unit: equivalent.unit, density: fmt(equivalent.density, 2) })}
+          </p>
+        )}
+        {error && <div className="banner error" role="alert">{error}</div>}
+      </details>
     </section>
   );
 }

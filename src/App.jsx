@@ -103,7 +103,7 @@ function Main({ user }) {
   const [loaded, setLoaded] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [meterId, setMeterId] = useState(null);
-  const [range, setRange] = useState(RANGES[1]);
+  const [range, setRange] = useState(RANGES.at(-1));
   const [panel, setPanel] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState(null);
@@ -326,33 +326,40 @@ function Main({ user }) {
             </div>
         </header>
 
-        <section className="hero">
-          <p className="muted">{t('app.subtitle')}</p>
-          <div className="range" role="group" aria-label={t('app.period')}>
-            {RANGES.map((r) => (
-              <button key={r.label} className={r.days === range.days ? 'active' : ''} onClick={() => setRange(r)}>
-                {t(r.label)}
-              </button>
-            ))}
-          </div>
-        </section>
-
         <section className="card toolbar">
-          <label>
-            {t('object.label')}
-            <select
-              value={objectId ?? ''}
-              onChange={(e) => setObjectId(Number(e.target.value))}
-              disabled={!objects?.length}
-            >
-              {objects?.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
+          <div className="object-controls">
+            <label>
+              {t('object.label')}
+              <select
+                value={objectId ?? ''}
+                onChange={(e) => setObjectId(Number(e.target.value))}
+                disabled={!objects?.length}
+              >
+                {objects?.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className={object ? 'ghost' : 'primary'} onClick={() => openPanel('object-new')}>+ {t('object.new')}</button>
+          </div>
+          {data?.meters.length > 0 && (
+            <nav className="tabs main-tabs" role="tablist" aria-label={t('meter.manage')}>
+              {data.meters.map((m) => (
+                <button
+                  key={m.id}
+                  role="tab"
+                  aria-selected={meter?.id === m.id}
+                  className={meter?.id === m.id ? 'active' : ''}
+                  onClick={() => setMeterId(m.id)}
+                >
+                  {m.name}
+                  {m.name !== t(`kind.${m.kind}`) && <span className="small"> · {t(`kind.${m.kind}`)}</span>}
+                </button>
               ))}
-            </select>
-          </label>
-          <button className="primary" onClick={() => openPanel('object-new')}>+ {t('object.new')}</button>
+            </nav>
+          )}
         </section>
 
         {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
@@ -389,20 +396,6 @@ function Main({ user }) {
 
         {data && (
           <>
-            <nav className="tabs main-tabs" role="tablist">
-              {data.meters.map((m) => (
-                <button
-                  key={m.id}
-                  role="tab"
-                  aria-selected={meter?.id === m.id}
-                  className={meter?.id === m.id ? 'active' : ''}
-                  onClick={() => setMeterId(m.id)}
-                >
-                  {m.name}
-                  {m.name !== t(`kind.${m.kind}`) && <span className="small"> · {t(`kind.${m.kind}`)}</span>}
-                </button>
-              ))}
-            </nav>
             {data.meters.length === 0 && <p className="muted">{t('app.noMeter')}</p>}
             {meter && (
               <MeterView
@@ -413,6 +406,8 @@ function Main({ user }) {
                 refills={data.refills}
                 tankLevels={data.levels}
                 range={range}
+                ranges={RANGES}
+                onRange={setRange}
                 actions={actions}
               />
             )}

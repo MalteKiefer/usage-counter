@@ -46,9 +46,9 @@ button {
 .app {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 28px 20px 72px;
+  padding: 20px 20px 56px;
   display: grid;
-  gap: 22px;
+  gap: 16px;
 }
 
 .muted {
@@ -89,30 +89,7 @@ button {
   color: #ffb3c1;
 }
 
-/* Header */
-.hero {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-.hero h1 {
-  font-size: clamp(1.6rem, 4vw, 2.2rem);
-  font-weight: 800;
-  background: linear-gradient(90deg, var(--flame), var(--flame-2));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.flame {
-  -webkit-text-fill-color: initial;
-}
-
-/* Segmented controls (range switch and tabs) */
-.range,
+/* Tabs */
 .tabs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -123,7 +100,6 @@ button {
   border-radius: 999px;
 }
 
-.range button,
 .tabs button {
   background: none;
   border: 0;
@@ -134,86 +110,147 @@ button {
   transition: all 0.2s ease;
 }
 
-.range button:hover,
 .tabs button:hover {
   color: var(--text);
 }
 
-.range button.active,
 .tabs button.active {
-  background: linear-gradient(135deg, var(--flame), var(--flame-2));
-  color: #fff;
-  box-shadow: 0 6px 20px rgba(255, 90, 60, 0.3);
+  background: #234743;
+  color: #d3fff6;
+  box-shadow: inset 0 0 0 1px #43756e;
 }
 
-/* Stat cards */
-.stats {
+.meter-overview {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
+  padding: clamp(18px, 3vw, 32px);
+  background: #141b2f;
 }
 
-.stat {
-  display: grid;
-  gap: 6px;
-  padding: 20px;
+.overview-header,
+.overview-grid,
+.overview-latest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 28px;
 }
 
-.stat-label {
-  color: var(--muted);
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.overview-header {
+  align-items: center;
+}
+
+.overview-header h2 {
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
+  overflow-wrap: anywhere;
+}
+
+.overview-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: #b7c0d3;
+  font-size: 0.875rem;
+}
+
+.overview-period select {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #0e1425;
+  color: var(--text);
+  font: inherit;
+}
+
+.overview-primary {
+  flex: 2 1 270px;
+  min-width: 0;
+}
+
+.meter-overview h3,
+.overview-metrics dt,
+.overview-water dt {
+  margin: 0;
+  color: #c4cde0;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.overview-total,
+.stat-value {
+  margin: 5px 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.overview-total {
+  color: #a3e5dc;
+  font-size: clamp(2.2rem, 6vw, 3.75rem);
+  letter-spacing: -0.035em;
+  line-height: 1.05;
 }
 
 .stat-value {
   font-size: 1.75rem;
-  font-weight: 700;
+}
+
+.overview-note {
+  margin: 6px 0 0;
+  color: #b0bad0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.overview-metrics,
+.overview-water-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
+  gap: 14px 22px;
+  margin: 0;
+}
+
+.overview-metrics {
+  flex: 3 1 340px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.overview-metrics dd,
+.overview-water dd {
+  margin: 4px 0 0;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-.stat-sub {
-  color: var(--muted);
-  font-size: 0.84rem;
+.overview-metrics dd:not(.overview-note),
+.overview-water dd {
+  font-size: 1.1rem;
+  font-weight: 650;
 }
 
-/* Lookback windows */
-.windows {
-  display: grid;
-  gap: 16px;
+.overview-latest,
+.overview-water {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
 }
 
-.window-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 22px;
+.overview-latest > :first-child {
+  flex: 2 1 270px;
 }
 
-.window {
-  display: grid;
-  gap: 6px;
+.overview-latest > :last-child {
+  flex: 3 1 340px;
 }
 
-.window-value {
-  font-size: 1.4rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.bar {
-  height: 8px;
-  margin-top: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  overflow: hidden;
-}
-
-.bar span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--flame), var(--flame-2));
-  transition: width 0.4s ease;
+.overview-water-values {
+  margin-top: 10px;
+  max-width: 470px;
 }
 
 /* Entry and tank */
@@ -321,18 +358,18 @@ button.ghost:hover {
   gap: 10px;
 }
 
-.gauge {
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  overflow: hidden;
+.tank-settings {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
-.gauge-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--teal), #7dd3fc);
-  transition: width 0.4s ease;
+.tank-settings summary {
+  color: #b7c0d3;
+  cursor: pointer;
+}
+
+.tank-settings form {
+  margin-top: 12px;
 }
 
 .reach {
@@ -348,27 +385,6 @@ button.ghost:hover {
   gap: 4px;
   padding-top: 14px;
   border-top: 1px solid var(--border);
-}
-
-/* Charts */
-.charts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
-}
-
-.chart {
-  display: grid;
-  gap: 4px;
-  align-content: start;
-}
-
-.chart.wide {
-  grid-column: 1 / -1;
-}
-
-.chart .recharts-wrapper {
-  margin-top: 12px;
 }
 
 /* Ledger */
@@ -441,16 +457,6 @@ button.icon.danger:hover {
   }
 }
 
-@media (max-width: 760px) {
-  .charts {
-    grid-template-columns: 1fr;
-  }
-
-  .chart.wide {
-    grid-column: auto;
-  }
-}
-
 @media (max-width: 480px) {
   .app {
     padding: 16px;
@@ -458,24 +464,6 @@ button.icon.danger:hover {
 
   .card {
     padding: 16px;
-  }
-
-  .range {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .range button {
-    padding: 8px 6px;
-    font-size: 0.82rem;
-  }
-
-  .window-grid {
-    gap: 12px;
-  }
-
-  .window-value {
-    font-size: 1.1rem;
   }
 
   .stat-value {
@@ -486,7 +474,7 @@ button.icon.danger:hover {
 /* Layout for several meter views */
 .view {
   display: grid;
-  gap: 22px;
+  gap: 16px;
 }
 
 .main-tabs {
@@ -494,8 +482,7 @@ button.icon.danger:hover {
 }
 
 .main-tabs button {
-  padding: 10px 22px;
-  font-size: 1rem;
+  padding: 9px 14px;
   font-weight: 600;
 }
 
@@ -504,19 +491,23 @@ button.icon.danger:hover {
     width: 100%;
   }
 
-  .main-tabs button {
-    flex: 1;
-    padding: 10px 6px;
-  }
 }
 
 /* Object toolbar, panels and meter list */
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px 20px;
+  padding: 12px 16px;
+}
+
+.object-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
 }
 
 .toolbar label {
@@ -524,7 +515,7 @@ button.icon.danger:hover {
   gap: 6px;
   font-size: 0.85rem;
   color: var(--muted);
-  min-width: 220px;
+  min-width: 0;
 }
 
 .toolbar select,
@@ -536,12 +527,6 @@ button.icon.danger:hover {
   background: rgba(0, 0, 0, 0.25);
   color: var(--text);
   font: inherit;
-}
-
-.toolbar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .panel {
@@ -680,14 +665,6 @@ button.icon.danger:hover {
   right: 0;
 }
 
-.hero {
-  align-items: center;
-}
-
-.hero .muted {
-  margin: 0;
-}
-
 @media (max-width: 640px) {
   .appbar {
     top: 8px;
@@ -699,25 +676,13 @@ button.icon.danger:hover {
     font-size: 0.9rem;
   }
 
-  .hero {
-    align-items: stretch;
-  }
-
   .toolbar {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .toolbar label {
-    min-width: 0;
-  }
-
-  .toolbar .primary {
-    width: 100%;
-  }
-
-  .window-grid {
-    grid-template-columns: 1fr;
+  .object-controls label {
+    flex: 1;
   }
 
   .main-tabs {
@@ -744,15 +709,6 @@ button.icon.danger:hover {
     border-radius: 18px 18px 0 0;
   }
 
-  .stats {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (min-width: 641px) and (max-width: 1000px) {
-  .window-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 /* Grid items must shrink to the screen, not to their content */
@@ -770,18 +726,6 @@ button.icon.danger:hover {
 
 @media (max-width: 1000px) {
   .split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (min-width: 761px) {
-  .charts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 760px) {
-  .charts {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -26,7 +26,8 @@ Record readings, see consumption per interval, day and month, and find out how l
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
-| 📈 | **Charts** | Per reading, per day, cumulative, per month, per weekday |
+| 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
+| 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
 | 🗓️ | **Periods** | 30, 90, 120 days, one year or all data |
 | 💾 | **Backup** | Whole database as JSON, restored with full validation |
@@ -36,6 +37,8 @@ Record readings, see consumption per interval, day and month, and find out how l
 Readings store the local date and minute entered in the form. The browser sends its time zone
 for future-date validation, and API clients can send the same `Time-Zone` header with an IANA
 zone such as `Europe/Berlin`. The API uses the server's time zone when the header is absent.
+Period totals include complete intervals between readings. The overview shows the actual
+measurement dates, so gaps at the edges of a selected period stay visible.
 
 LPG tank levels come from refills and gauge entries in litres or kilograms. The gas meter
 records consumption in cubic metres. The oil forecast uses an oil counter measured in litres.

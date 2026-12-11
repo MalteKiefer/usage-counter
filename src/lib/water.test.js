@@ -31,3 +31,13 @@ test('garden share needs both meters read at the same times', () => {
   assert.equal(incomplete.garden, null);
   assert.equal(incomplete.house, null);
 });
+
+test('garden use above the main meter cannot produce negative house use', () => {
+  const readings = (last) => [
+    { read_at: '2026-05-01T08:00', meter: 0 },
+    { read_at: '2026-05-02T08:00', meter: last },
+  ];
+  const main = buildIntervals(readings(3));
+  assert.equal(pairWater(main, [readings(4)])[0].house, null);
+  assert.equal(pairWater(main, [readings(3 + 1e-11)])[0].house, 0);
+});

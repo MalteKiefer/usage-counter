@@ -1,0 +1,85 @@
+.trend {
+  min-width: 0;
+}
+
+.trend-heading {
+  margin-bottom: 8px;
+}
+
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 0;
+  margin: 16px 0 8px;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.trend-swatch {
+  display: inline-block;
+  vertical-align: middle;
+  width: 18px;
+  margin-right: 6px;
+  border-top: 2px solid;
+}
+
+.trend-swatch-garden {
+  border-top-style: dashed;
+}
+
+.trend-plot {
+  min-width: 0;
+  height: clamp(14rem, 27vw, 19rem);
+  overflow: clip;
+}
+
+.trend-details {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.trend-details summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.trend-details .table-wrap {
+  margin-top: 10px;
+}
+
+.trend-details tbody th {
+  color: var(--text);
+  font-size: inherit;
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.trend-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+@media (max-width: 520px) {
+  .trend-details table {
+    table-layout: fixed;
+    font-size: 0.84rem;
+  }
+
+  .trend-details th,
+  .trend-details td {
+    padding: 8px 6px;
+    white-space: normal;
+  }
+
+  .trend-details th:first-child {
+    width: 54%;
+  }
+}
