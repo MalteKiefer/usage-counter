@@ -30,14 +30,15 @@ const withIntervals = (rows, intervals) => {
 function readingColumns(units, timeZone, extra = []) {
   const { unit, digits } = units;
   return [
-    { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at, timeZone) },
-    { key: 'meter', label: 'col.meter', num: true, render: (r) => `${fmt(r.meter, digits)} ${unit}` },
+    { key: 'date', label: 'col.date', value: (r) => chronologyKey(r.read_at, timeZone), render: (r) => fmtDateTime(r.read_at, timeZone) },
+    { key: 'meter', label: 'col.meter', num: true, value: (r) => r.meter, render: (r) => `${fmt(r.meter, digits)} ${unit}` },
     ...extra,
-    { key: 'usage', label: 'col.usage', num: true, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : 'n/a') },
-    { key: 'days', label: 'col.days', num: true, render: (r, t) => r.iv?.rateSuppressed
+    { key: 'usage', label: 'col.usage', num: true, value: (r) => r.iv?.liters, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : 'n/a') },
+    { key: 'days', label: 'col.days', num: true, value: (r) => r.iv?.days, render: (r, t) => r.iv?.rateSuppressed
       ? t('water.durationMinutes', { n: fmt(r.iv.days * 24 * 60, 0) }) : r.iv ? fmt(r.iv.days) : 'n/a' },
-    { key: 'perDay', label: 'col.perDay', num: true, render: (r, t) => r.iv?.rateSuppressed ? t('water.noDailyRate') : r.iv ? fmt(r.iv.perDay, digits) : 'n/a' },
-    { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
+    { key: 'perDay', label: 'col.perDay', num: true, value: (r) => r.iv?.rateSuppressed ? null : r.iv?.perDay,
+      render: (r, t) => r.iv?.rateSuppressed ? t('water.noDailyRate') : r.iv ? fmt(r.iv.perDay, digits) : 'n/a' },
+    { key: 'note', label: 'col.note', muted: true, value: (r) => r.note, render: (r) => r.note },
   ];
 }
 
@@ -46,33 +47,43 @@ const anzeigerColumn = (tankUnit) => ({
   key: 'gauge',
   label: 'col.gauge',
   num: true,
+  value: (r) => r.tank_level,
   render: (r) => (r.tank_level != null ? `ca. ${fmt(r.tank_level)} ${tankUnit}` : 'n/a'),
 });
 
-const refillColumns = (tankUnit, meterUnit, timeZone) => [
-  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.filled_at, timeZone) },
-  { key: 'meter', label: 'col.meter', num: true, render: (r) => (r.meter != null ? `${fmt(r.meter, 3)} ${meterUnit}` : 'n/a') },
-  { key: 'amount', label: 'col.amount', num: true, render: (r) => `${fmt(r.liters)} ${tankUnit}` },
-  { key: 'price', label: 'col.price', num: true, render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur, r.currency ?? 'EUR') : 'n/a') },
-  {
-    key: 'ppl',
-    label: 'col.pricePerLiter',
+function priceColumn(key, label, amount) {
+  const currency = (r) => r.currency ?? 'EUR';
+  return {
+    key,
+    label,
     num: true,
-    render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur / r.liters, r.currency ?? 'EUR') : 'n/a'),
-  },
+    value: (r) => r.total_eur == null ? null : { currency: currency(r), amount: amount(r) },
+    compare: (left, right, collator) => collator.compare(left.currency, right.currency) || left.amount - right.amount,
+    render: (r) => r.total_eur == null ? 'n/a' : fmtMoney(amount(r), currency(r)),
+    text: (r) => r.total_eur == null ? 'n/a' : `${fmtMoney(amount(r), currency(r))} ${currency(r)}`,
+  };
+}
+
+const refillColumns = (tankUnit, meterUnit, tankSize, timeZone) => [
+  { key: 'date', label: 'col.date', value: (r) => chronologyKey(r.filled_at, timeZone), render: (r) => fmtDateTime(r.filled_at, timeZone) },
+  { key: 'meter', label: 'col.meter', num: true, value: (r) => r.meter, render: (r) => (r.meter != null ? `${fmt(r.meter, 3)} ${meterUnit}` : 'n/a') },
+  { key: 'amount', label: 'col.amount', num: true, value: (r) => r.liters, render: (r) => `${fmt(r.liters)} ${tankUnit}` },
+  priceColumn('price', 'col.price', (r) => r.total_eur),
+  priceColumn('ppl', 'col.pricePerLiter', (r) => r.total_eur / r.liters),
   {
     key: 'levelAfter',
     label: 'col.levelAfter',
     num: true,
+    value: (r) => r.level_after ?? tankSize,
     render: (r, t) => (r.level_after != null ? `${fmt(r.level_after)} ${tankUnit}` : t('ledger.full')),
   },
-  { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
+  { key: 'note', label: 'col.note', muted: true, value: (r) => r.note, render: (r) => r.note },
 ];
 
 const gaugeColumns = (tankUnit, timeZone) => [
-  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at, timeZone) },
-  { key: 'level', label: 'col.level', num: true, render: (r) => `ca. ${fmt(r.level)} ${tankUnit}` },
-  { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
+  { key: 'date', label: 'col.date', value: (r) => chronologyKey(r.read_at, timeZone), render: (r) => fmtDateTime(r.read_at, timeZone) },
+  { key: 'level', label: 'col.level', num: true, value: (r) => r.level, render: (r) => `ca. ${fmt(r.level)} ${tankUnit}` },
+  { key: 'note', label: 'col.note', muted: true, value: (r) => r.note, render: (r) => r.note },
 ];
 
 // One meter of the selected object. Its readings, charts and forms; a tank belongs to its meter.
@@ -244,7 +255,7 @@ export default function MeterView({
             rows: withIntervals(mine, intervals),
             columns: readingColumns(units, timeZone, [anzeigerColumn(tankUnit)]),
           },
-          { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit, timeZone) },
+          { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit, tankSize, timeZone) },
           { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit, timeZone) },
         ]
       : hasGarden

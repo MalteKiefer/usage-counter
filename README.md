@@ -118,6 +118,11 @@ values when a refresh fails. Saved delivery receipts keep the amounts entered
 with the transaction. JSON backups use format 5 to include tariffs and contract documents. The app
 can still restore backups in formats 1 through 4.
 
+Click a column heading to sort, or open **Filter columns** to combine filters by
+column. Filters apply to all rows before pagination. On narrow screens the history
+cards provide a separate sort control. Filtering a backup preview changes the
+display only. Restore uses the complete backup.
+
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
@@ -130,7 +135,7 @@ recovery.
 ### Docker Compose (recommended)
 
 ```bash
-USAGE_COUNTER_VERSION=4.2.1 docker compose up -d
+USAGE_COUNTER_VERSION=4.2.2 docker compose up -d
 ```
 
 Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
@@ -237,7 +242,7 @@ that override unset when building the application from the main branch with
 docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
   -v usage-counter:/data --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:4.2.1
+  ghcr.io/maltekiefer/usage-counter:4.2.2
 ```
 
 ### From source
@@ -276,7 +281,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `4.2.1` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `4.2.2` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

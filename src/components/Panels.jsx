@@ -5,6 +5,7 @@ import { tankUnitLabel } from '../lib/units.js';
 import { DEFAULT_LPG_DENSITY, METER_KINDS, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
 import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
 import { confirm } from './ConfirmDialog.jsx';
+import { SortHeader, TableTools, useDataTable } from './DataTable.jsx';
 
 // Create a new object, or edit the selected one.
 export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = true }) {
@@ -424,12 +425,7 @@ export function BackupPanel({ onRestored }) {
       {preview && <section className="panel" aria-label={t('backup.preview')}>
         <h3>{t('backup.preview')}</h3>
         <p>{preview.name}</p>
-        <table>
-          <thead><tr><th scope="col">{t('backup.recordType')}</th><th scope="col">{t('backup.current')}</th><th scope="col">{t('backup.incoming')}</th></tr></thead>
-          <tbody>{Object.entries(preview.counts.incoming).map(([key, count]) => (
-            <tr key={key}><th scope="row">{t(`backup.count.${key}`)}</th><td>{fmt(preview.counts.current[key], 0)}</td><td>{fmt(count, 0)}</td></tr>
-          ))}</tbody>
-        </table>
+        <BackupPreviewTable counts={preview.counts} t={t} />
         <p>{t('backup.recoveryHint')}</p>
         <div className="inline">
           <button type="button" className="primary" onClick={replace} disabled={restoring}>{t('backup.restore')}</button>
@@ -442,5 +438,40 @@ export function BackupPanel({ onRestored }) {
       </div>
       {error && <div className="banner error" role="alert">{error}</div>}
     </section>
+  );
+}
+
+function BackupPreviewTable({ counts, t }) {
+  const records = Object.entries(counts.incoming).map(([key, incoming]) => ({
+    key, label: t(`backup.count.${key}`), current: counts.current[key], incoming,
+  }));
+  const columns = [
+    { key: 'type', label: t('backup.recordType'), value: (row) => row.label },
+    { key: 'current', label: t('backup.current'), value: (row) => row.current, text: (row) => fmt(row.current, 0) },
+    { key: 'incoming', label: t('backup.incoming'), value: (row) => row.incoming, text: (row) => fmt(row.incoming, 0) },
+  ];
+  const table = useDataTable(records, columns);
+
+  return (
+    <>
+      <TableTools table={table} />
+      <div className="table-wrap" role="region" aria-label={t('backup.preview')} tabIndex={0}>
+        <table aria-label={t('backup.preview')}>
+          <thead>
+            <tr>{columns.map((column) => <SortHeader key={column.key} table={table} column={column} />)}</tr>
+          </thead>
+          <tbody>
+            {table.rows.map((row) => (
+              <tr key={row.key}>
+                <th scope="row">{row.label}</th>
+                <td>{columns[1].text(row)}</td>
+                <td>{columns[2].text(row)}</td>
+              </tr>
+            ))}
+            {table.rows.length === 0 && <tr><td colSpan={columns.length} className="muted">{t('table.noResults')}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

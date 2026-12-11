@@ -1,14 +1,14 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useT } from '../i18n.js';
 import { fmt, fmtDateTime, formatWaterInput, parseNumber, parseWaterReading } from '../lib/format.js';
 import { possibleWaterScale } from '../lib/water.js';
 import { confirm } from './ConfirmDialog.jsx';
+import { SortHeader, TableTools, useDataTable } from './DataTable.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import Modal from './Modal.jsx';
 
 const PAGE_SIZE = 20;
 
-// Entries arrive oldest first. Show the newest page without reversing the full history.
 export default function Ledger({ tabs, onDelete, onCorrectReading, headingId, timeZone }) {
   const t = useT();
   const ownHeadingId = useId();
@@ -50,21 +50,30 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
   const showActions = canCorrect || Boolean(onDelete);
   const summaryKey = tab.endpoint === 'readings' ? 'meter' : tab.endpoint === 'refills' ? 'amount' : 'level';
   const summaryColumn = tab.columns.find((column) => column.key === summaryKey);
-  const pages = Math.ceil(tab.rows.length / PAGE_SIZE);
-  const currentPage = Math.min(page, pages - 1);
-  const end = tab.rows.length - currentPage * PAGE_SIZE;
-  const rows = tab.rows.slice(Math.max(0, end - PAGE_SIZE), end).reverse();
+  const columns = useMemo(() => tab.columns.map((column) => ({
+    ...column,
+    label: t(column.label),
+    text: (row) => (column.text ?? column.render)(row, t),
+  })), [tab.columns, t]);
+  const table = useDataTable(tab.rows, columns, {
+    initialSort: { key: 'date', direction: 'desc' },
+    onChange: () => setPage(0),
+  });
+  const pages = Math.ceil(table.rows.length / PAGE_SIZE);
+  const currentPage = Math.max(0, Math.min(page, pages - 1));
+  const start = currentPage * PAGE_SIZE;
+  const rows = table.rows.slice(start, start + PAGE_SIZE);
 
   return (
     <>
+      <TableTools table={table} mobileSort />
+      {rows.length === 0 && <p className="muted ledger-empty" role="status">{t('table.noResults')}</p>}
       <div className="table-wrap ledger-table" role="region" aria-label={tab.label} tabIndex={0}>
         <table aria-label={tab.label}>
           <thead>
             <tr>
-              {tab.columns.map((column) => (
-                <th scope="col" key={column.key} className={column.num ? 'num' : undefined}>
-                  {t(column.label)}
-                </th>
+              {columns.map((column) => (
+                <SortHeader key={column.key} table={table} column={column} className={column.num ? 'num' : undefined} />
               ))}
               {showActions && <th scope="col" className="ledger-action">{t('surface.actions')}</th>}
             </tr>
@@ -74,7 +83,7 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
               const date = row.read_at ?? row.filled_at;
               return (
                 <tr key={row.id}>
-                  {tab.columns.map((column) => (
+                  {columns.map((column) => (
                     <td key={column.key} className={column.num ? 'num' : column.muted ? 'muted ledger-note' : undefined}>
                       {column.key === 'date'
                         ? <time dateTime={date}>{column.render(row, t)}</time>
@@ -107,9 +116,9 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
                 <strong>{summaryColumn?.render(row, t)}</strong>
               </summary>
               <dl className="ledger-card-values">
-                {tab.columns.slice(1).map((column) => (
+                {columns.slice(1).map((column) => (
                   <div key={column.key}>
-                    <dt>{t(column.label)}</dt><dd>{column.render(row, t) ?? '—'}</dd>
+                    <dt>{column.label}</dt><dd>{column.render(row, t) ?? '—'}</dd>
                   </div>
                 ))}
               </dl>
@@ -134,11 +143,11 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
       {pages > 1 && (
         <div className="ledger-pagination">
           <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-            {t('surface.newer')}
+            {t('table.previousPage')}
           </button>
           <span className="muted small" role="status">{t('surface.page', { page: currentPage + 1, pages })}</span>
           <button type="button" className="ghost" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>
-            {t('surface.older')}
+            {t('table.nextPage')}
           </button>
         </div>
       )}

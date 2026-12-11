@@ -1,0 +1,83 @@
+.table-tools {
+  display: grid;
+  gap: 0.6rem;
+  margin-block: 0.65rem;
+}
+
+.table-tools summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.table-filter-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.65rem;
+  padding-block: 0.65rem 0.25rem;
+}
+
+.table-filter-fields label {
+  display: grid;
+  align-content: end;
+  gap: 0.3rem;
+  font-size: 0.875rem;
+  min-width: 0;
+}
+
+.table-filter-fields input,
+.table-mobile-sort select {
+  min-width: 0;
+}
+
+.table-filter-status,
+.table-mobile-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.table-mobile-sort {
+  display: none;
+}
+
+.table-sort-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.35em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+}
+
+.table-sort-header:hover {
+  text-decoration: underline;
+}
+
+.table-sort-indicator {
+  flex: none;
+  color: var(--muted);
+}
+
+[aria-sort] .table-sort-indicator {
+  color: var(--accent);
+}
+
+@media (max-width: 680px) {
+  .table-mobile-sort {
+    display: flex;
+  }
+
+  .table-mobile-sort select {
+    width: auto;
+    max-width: 100%;
+  }
+}
