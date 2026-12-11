@@ -4,6 +4,7 @@ import { tankTrend, trendTicks, usageTrend } from '../lib/charts.js';
 import { fmt, fmtDateTime, fmtShortDate } from '../lib/format.js';
 import { formatObservation } from '../lib/time.js';
 import { useT } from '../i18n.js';
+import { SortHeader, TableTools, useDataTable } from './DataTable.jsx';
 import './ChartTabs.css';
 
 const axis = { stroke: 'var(--muted)', fontSize: 12, tickLine: false, axisLine: false };
@@ -185,58 +186,82 @@ function TrendPlot({ chart, describedBy, timeZone, t }) {
 
 function TrendDetails({ chart, meterUnit, timeZone, t }) {
   const [page, setPage] = useState(0);
-  const pages = Math.ceil(chart.data.length / ROWS_PER_PAGE);
-  const currentPage = Math.min(page, pages - 1);
-  const end = chart.data.length - currentPage * ROWS_PER_PAGE;
-  const rows = chart.data.slice(Math.max(0, end - ROWS_PER_PAGE), end).reverse();
+  const tank = chart.id === 'tank';
+  const columns = [{
+    key: 'date',
+    label: t(tank ? 'col.date' : 'trend.interval'),
+    value: (row) => row.time,
+    text: (row) => formatPoint(row, timeZone, t),
+  }];
+  if (!tank) columns.push(
+    {
+      key: 'days',
+      label: t('trend.duration'),
+      num: true,
+      value: (row) => row.days,
+      text: (row) => row.rateSuppressed
+        ? t('water.durationMinutes', { n: fmt(row.days * 24 * 60, 0) }) : fmt(row.days, 3),
+    },
+    {
+      key: 'amount',
+      label: `${t('trend.measuredTotal')} (${meterUnit})`,
+      num: true,
+      value: (row) => row.amount,
+      text: (row) => fmt(row.amount, chart.digits),
+    },
+  );
+  for (const key of chart.keys) columns.push({
+    key,
+    label: `${t(seriesLabels[key])} (${chart.unit})`,
+    num: true,
+    value: (row) => row[key],
+    text: (row) => row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits),
+  });
+  if (tank) {
+    const source = (row) => row.level == null ? null : t(`tank.source.${row.source}`);
+    columns.push({ key: 'source', label: t('trend.source'), value: source, text: (row) => source(row) ?? '—' });
+  }
+
+  const table = useDataTable(chart.data, columns, {
+    initialSort: { key: 'date', direction: 'desc' },
+    onChange: () => setPage(0),
+  });
+  const pages = Math.ceil(table.rows.length / ROWS_PER_PAGE);
+  const currentPage = Math.max(0, Math.min(page, pages - 1));
+  const start = currentPage * ROWS_PER_PAGE;
+  const rows = table.rows.slice(start, start + ROWS_PER_PAGE);
 
   return (
     <div className="trend-details">
+      <TableTools table={table} />
       <div className="table-wrap" role="region" aria-label={t('trend.values')} tabIndex={0}>
         <table aria-label={t('trend.values')}>
           <thead>
             <tr>
-              <th scope="col">{t(chart.id === 'tank' ? 'col.date' : 'trend.interval')}</th>
-              {chart.id !== 'tank' && (
-                <>
-                  <th scope="col" className="num">{t('trend.duration')}</th>
-                  <th scope="col" className="num">{t('trend.measuredTotal')} ({meterUnit})</th>
-                </>
-              )}
-              {chart.keys.map((key) => (
-                <th scope="col" className="num" key={key}>{t(seriesLabels[key])} ({chart.unit})</th>
-              ))}
-              {chart.id === 'tank' && <th scope="col">{t('trend.source')}</th>}
+              {columns.map((column) => <SortHeader key={column.key} table={table} column={column} className={column.num ? 'num' : undefined} />)}
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.time}>
-                <th scope="row">{formatPoint(row, timeZone, t)}</th>
-                {chart.id !== 'tank' && (
-                  <>
-                    <td className="num">{row.rateSuppressed
-                      ? t('water.durationMinutes', { n: fmt(row.days * 24 * 60, 0) }) : fmt(row.days, 3)}</td>
-                    <td className="num">{fmt(row.amount, chart.digits)}</td>
-                  </>
-                )}
-                {chart.keys.map((key) => (
-                  <td className="num" key={key}>{row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits)}</td>
+                <th scope="row">{columns[0].text(row)}</th>
+                {columns.slice(1).map((column) => (
+                  <td key={column.key} className={column.num ? 'num' : undefined}>{column.text(row)}</td>
                 ))}
-                {chart.id === 'tank' && <td>{row.level == null ? '—' : t(`tank.source.${row.source}`)}</td>}
               </tr>
             ))}
+            {rows.length === 0 && <tr><td colSpan={columns.length} className="muted">{t('table.noResults')}</td></tr>}
           </tbody>
         </table>
       </div>
       {pages > 1 && (
         <div className="trend-pagination">
           <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-            {t('trend.newer')}
+            {t('table.previousPage')}
           </button>
           <span role="status" className="muted small">{t('trend.page', { page: currentPage + 1, pages })}</span>
           <button type="button" className="ghost" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>
-            {t('trend.older')}
+            {t('table.nextPage')}
           </button>
         </div>
       )}

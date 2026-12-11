@@ -118,6 +118,11 @@ values when a refresh fails. Saved delivery receipts keep the amounts entered
 with the transaction. JSON backups use format 5 to include tariffs and contract documents. The app
 can still restore backups in formats 1 through 4.
 
+Click a column heading to sort, or open **Filter columns** to combine filters by
+column. Filters apply to all rows before pagination. On narrow screens the history
+cards provide a separate sort control. Filtering a backup preview changes the
+display only. Restore uses the complete backup.
+
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
