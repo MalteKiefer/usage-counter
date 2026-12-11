@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Update the Node 24 container to its security release and align all CodeQL action pins. Group future CodeQL updates so initialization and analysis advance together.
+
 ## [3.0.2] 2026-11-08
 
 ### Fixed
