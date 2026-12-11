@@ -1,5 +1,5 @@
 import { X509Certificate } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { DOMParser } from '@xmldom/xmldom';
 
 const METADATA_NS = 'urn:oasis:names:tc:SAML:2.0:metadata';
@@ -24,14 +24,31 @@ function certificate(text) {
   return cert.validFromDate <= now && cert.validToDate > now ? cert.toString() : null;
 }
 
-function googleMetadata(file) {
-  const stat = statSync(file);
-  if (!stat.isFile() || stat.size > METADATA_LIMIT_BYTES) {
-    throw new Error('SAML_IDP_METADATA_FILE must be a regular file no larger than 128 KB');
+function readMetadata(file) {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > METADATA_LIMIT_BYTES) {
+      throw new Error('SAML_IDP_METADATA_FILE must be a regular file no larger than 128 KB');
+    }
+    const buffer = Buffer.alloc(METADATA_LIMIT_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const bytes = readSync(fd, buffer, offset, buffer.length - offset);
+      if (bytes === 0) break;
+      offset += bytes;
+    }
+    if (offset > METADATA_LIMIT_BYTES) throw new Error('SAML metadata must fit in 128 KB');
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, offset));
+  } finally {
+    closeSync(fd);
   }
-  const xml = readFileSync(file, 'utf8');
-  if (Buffer.byteLength(xml) > METADATA_LIMIT_BYTES || /<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
-    throw new Error('SAML metadata must fit in 128 KB and cannot contain a DTD or entity declarations');
+}
+
+function googleMetadata(file) {
+  const xml = readMetadata(file);
+  if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
+    throw new Error('SAML metadata cannot contain a DTD or entity declarations');
   }
   function malformed() {
     throw new Error('SAML_IDP_METADATA_FILE must contain valid XML');

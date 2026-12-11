@@ -127,6 +127,7 @@ test('Google SAML rejects malformed XML and non-Google metadata', (t) => {
     SAML_IDP_METADATA_FILE: file,
     OIDC_ALLOWED_EMAILS: 'alice@example.org',
   };
+  assert.throws(() => loadConfig({ ...env, SAML_IDP_METADATA_FILE: directory }), /regular file/);
   const ns = 'urn:oasis:names:tc:SAML:2.0:metadata';
   const descriptor = (issuer, attributes = '') =>
     `<EntityDescriptor xmlns="${ns}" entityID="${issuer}" ${attributes}/>`;
