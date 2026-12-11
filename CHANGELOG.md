@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.1.0] 2026-12-11
+
 ### Added
 
 - Google Workspace OpenID Connect sign-in with a hosted-domain check and the existing email allowlist.
