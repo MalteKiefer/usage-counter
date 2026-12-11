@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIntervals } from './derive.js';
-import { pairWater } from './water.js';
+import { usageTrend } from './charts.js';
+import { buildWaterIntervals, pairWater, possibleWaterScale } from './water.js';
 
 test('garden share needs both meters read at the same times', () => {
   const main = buildIntervals([
@@ -40,4 +41,27 @@ test('garden use above the main meter cannot produce negative house use', () => 
   const main = buildIntervals(readings(3));
   assert.equal(pairWater(main, [readings(4)])[0].house, null);
   assert.equal(pairWater(main, [readings(3 + 1e-11)])[0].house, 0);
+});
+
+test('water keeps the quantity of a one-minute interval without extrapolating it to 5000 cubic metres per day', () => {
+  const readings = [
+    { read_at: '2026-07-14T10:33Z', meter: 719.081 },
+    { read_at: '2026-07-14T10:34Z', meter: 722.553 },
+    { read_at: '2026-07-14T11:34Z', meter: 723.553 },
+  ];
+  const intervals = buildWaterIntervals(readings, 'Europe/Berlin');
+  assert.equal(intervals[0].perDay, null);
+  const points = usageTrend(intervals);
+  assert.equal(points[0].total, null);
+  assert.equal(points[0].rateSuppressed, true);
+  assert.ok(Math.abs(points[0].amount - 3.472) < 1e-10);
+  assert.equal(points[1].total, 24);
+  assert.ok(Math.abs(buildIntervals(readings)[0].perDay - 4999.68) < 1e-8);
+});
+
+test('flags a possible missing decimal without changing the saved reading', () => {
+  assert.equal(possibleWaterScale(719081, 716.613), 719.081);
+  assert.equal(possibleWaterScale(719.081, 716.613), null);
+  assert.equal(possibleWaterScale(719081, 718000), null);
+  assert.equal(possibleWaterScale(719081, null), null);
 });

@@ -12,7 +12,7 @@ import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { forecast, gaugePoints, levelHistory, projectTankLevel, tankState, usageSinceRefill } from '../lib/tank.js';
 import { tankUnitLabel, unitsFor } from '../lib/units.js';
 import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter } from '../lib/meters.js';
-import { pairWater } from '../lib/water.js';
+import { buildWaterIntervals, pairWater, possibleWaterScale } from '../lib/water.js';
 import { chronologyKey, formatObservation } from '../lib/time.js';
 import { useT } from '../i18n.js';
 import './Dashboard.css';
@@ -32,8 +32,9 @@ function readingColumns(units, timeZone, extra = []) {
     { key: 'meter', label: 'col.meter', num: true, render: (r) => `${fmt(r.meter, digits)} ${unit}` },
     ...extra,
     { key: 'usage', label: 'col.usage', num: true, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : 'n/a') },
-    { key: 'days', label: 'col.days', num: true, render: (r) => (r.iv ? fmt(r.iv.days) : 'n/a') },
-    { key: 'perDay', label: 'col.perDay', num: true, render: (r) => (r.iv ? fmt(r.iv.perDay, digits) : 'n/a') },
+    { key: 'days', label: 'col.days', num: true, render: (r, t) => r.iv?.rateSuppressed
+      ? t('water.durationMinutes', { n: fmt(r.iv.days * 24 * 60, 0) }) : r.iv ? fmt(r.iv.days) : 'n/a' },
+    { key: 'perDay', label: 'col.perDay', num: true, render: (r, t) => r.iv?.rateSuppressed ? t('water.noDailyRate') : r.iv ? fmt(r.iv.perDay, digits) : 'n/a' },
     { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
   ];
 }
@@ -112,7 +113,9 @@ export default function MeterView({
     [meters, meter.id, water],
   );
   const hasGarden = gardenMeters.length > 0;
-  const intervals = useMemo(() => buildIntervals(mine, timeZone), [mine, timeZone]);
+  const waterNeedsReview = water && mine.some((reading, index) =>
+    possibleWaterScale(reading.meter, mine[index - 1]?.meter) !== null);
+  const intervals = useMemo(() => water ? buildWaterIntervals(mine, timeZone) : buildIntervals(mine, timeZone), [mine, timeZone, water]);
   const paired = useMemo(
     () => (hasGarden ? pairWater(intervals, gardenMeters.map((m) => readingsByMeter.get(m.id) ?? []), timeZone) : intervals),
     [hasGarden, intervals, gardenMeters, readingsByMeter, timeZone],
@@ -192,6 +195,7 @@ export default function MeterView({
           ranges={ranges}
           onRange={onRange}
           onAddReading={() => onPage('meters')}
+          onReviewWater={waterNeedsReview ? () => onPage('history') : undefined}
           meterSelector={meterSelector}
           tankStatus={tankStatus}
           canRecord={canRecord}
@@ -243,7 +247,7 @@ export default function MeterView({
                 id: `garden-${gardenMeter.id}`,
                 label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
                 endpoint: 'readings',
-                rows: withIntervals(rows, buildIntervals(rows, timeZone)),
+                rows: withIntervals(rows, buildWaterIntervals(rows, timeZone)),
                 columns: readingColumns(units, timeZone),
               };
             }),
@@ -261,6 +265,7 @@ export default function MeterView({
     return (
       <div className="dashboard">
         {pageHeader}
+        {waterNeedsReview && <p className="banner" role="status">{t('water.reviewHistory')}</p>}
         <Ledger
           tabs={ledgerTabs}
           onDelete={canManage ? actions.remove : undefined}

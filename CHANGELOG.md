@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Review historical water readings with a read-only migration preview and an explicit, transactional correction plan backed by a verified SQLite snapshot.
+
+### Fixed
+
+- Read a single comma or point as the decimal mark for water readings in every number format. Preview the stored counter and confirm a likely litre-to-cubic-metre mix-up. Flag plausible decimal mistakes in the water overview and history.
+- Show measured volume and duration for water intervals shorter than one hour. Omit their extrapolated daily rates from the overview, history and trend.
+
 ## [4.0.0] 2026-12-11
 
 ### Breaking

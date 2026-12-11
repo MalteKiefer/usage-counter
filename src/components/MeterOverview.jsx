@@ -1,4 +1,5 @@
 import { windowStats } from '../lib/derive.js';
+import { MIN_WATER_RATE_DAYS } from '../lib/water.js';
 import { fmt, fmtDateTime } from '../lib/format.js';
 import { useT } from '../i18n.js';
 
@@ -6,14 +7,15 @@ const quantity = (value, unit, digits) => `${fmt(value, digits)} ${unit}`;
 
 export default function MeterOverview({
   meterName, meterKind, objectName, intervals, readingCount, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
-  meterSelector, tankStatus, timeZone, canRecord, children,
+  meterSelector, tankStatus, timeZone, canRecord, onReviewWater, children,
 }) {
   const t = useT();
   const { unit, dayUnit, digits } = units;
   const latest = intervals.at(-1);
   const previous = intervals.at(-2);
   const stats = windowStats(intervals, null);
-  const difference = previous ? latest.perDay - previous.perDay : null;
+  const shortWindow = meterKind === 'water' && stats.spanDays < MIN_WATER_RATE_DAYS;
+  const difference = latest?.perDay != null && previous?.perDay != null ? latest.perDay - previous.perDay : null;
   const comparison = difference === null ? null : Math.abs(difference) < 0.5 * 10 ** -digits
     ? t('overview.sameRate')
     : t(difference > 0 ? 'overview.higherRate' : 'overview.lowerRate', {
@@ -57,6 +59,11 @@ export default function MeterOverview({
         </div>
       </header>
 
+      {onReviewWater && <div className="banner" role="status">
+        <p>{t('water.reviewHistory')}</p>
+        <button type="button" className="ghost" onClick={onReviewWater}>{t('water.reviewOpen')}</button>
+      </div>}
+
       <dl className="dashboard-metrics">
         <div>
           <dt>{t('overview.measuredUse')}</dt>
@@ -77,7 +84,7 @@ export default function MeterOverview({
         {hasInterval && <div>
           <dt>{t('overview.dailyAverage')}</dt>
           <dd className="dashboard-metric-value">
-            {quantity(stats.perDay, dayUnit, digits)}
+            {shortWindow ? t('water.noDailyRate') : quantity(stats.perDay, dayUnit, digits)}
           </dd>
         </div>}
         {lastReading && <div>
@@ -96,11 +103,15 @@ export default function MeterOverview({
             {latest && (
               <section>
                 <h2>{t('overview.latestInterval')}</h2>
-                <p className="dashboard-detail-value">{quantity(latest.perDay, dayUnit, digits)}</p>
+                <p className="dashboard-detail-value">{latest.rateSuppressed
+                  ? quantity(latest.liters, unit, digits)
+                  : quantity(latest.perDay, dayUnit, digits)}</p>
                 <p className="dashboard-note">{t('overview.intervalDates', {
                   from: fmtDateTime(latest.from, timeZone), to: fmtDateTime(latest.to, timeZone),
                 })}</p>
-                <p className="dashboard-note">{comparison ?? t('overview.noComparison')}</p>
+                <p className="dashboard-note">{latest.rateSuppressed
+                  ? t('water.shortInterval', { n: fmt(latest.days * 24 * 60, 0) })
+                  : comparison ?? t('overview.noComparison')}</p>
               </section>
             )}
 

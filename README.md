@@ -116,6 +116,41 @@ ledger read such as `GET /api/objects`. After a `409 data.stale` response, reloa
 the current records before constructing a new write. This prevents a stale
 client from writing against IDs reused by a restore.
 
+### Review water readings after an upgrade
+
+Enter the full water register in cubic metres. Both `123,456` and `123.456` mean
+123.456 m³, independent of the number format in Settings. Leave out thousands
+separators. The form shows the stored value before submitting and asks for
+confirmation when the digits look like litres copied as cubic metres. Intervals
+under one hour retain their measured volume and duration without a daily rate.
+
+If older water readings look implausible, run a read-only review:
+
+```bash
+npm run migrate:water -- --db /path/to/usage.db
+```
+
+With Docker Compose, run `docker compose exec -T app node server/water-reading-migration.js --db /data/usage.db`.
+Use `--meter ID` to review only one water meter. The output shows suspicious
+readings and their neighbors. It may propose dividing a reading by 1,000
+when comparable readings support that interpretation. Short intervals or
+unusually large changes alone do not identify a correct meter value.
+
+Verify each proposed correction against the original meter record or photo and
+save the approved entries from `suggestedPlan` as a JSON array in `plan.json`.
+Each entry includes `id`, `meterId`, `readAt`, `expected` and `corrected`. To
+apply the approved plan, first stop application writes and then run:
+
+```bash
+npm run migrate:water -- --db /path/to/usage.db --apply plan.json --backup /path/to/pre-water-fix.db
+```
+
+Place the backup outside the application's build context. The command checks
+the original value and timestamp, creates a verified SQLite snapshot at a new
+path, and commits the corrections together. Start the server and reload any
+open pages afterward. The app can also correct an individual reading from
+**History**.
+
 ### Pin the published image
 
 The examples use the latest release version. To deploy an immutable reference,

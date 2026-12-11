@@ -1,4 +1,19 @@
+import { buildIntervals } from './derive.js';
 import { chronologyKey } from './time.js';
+
+export const MIN_WATER_RATE_DAYS = 1 / 24;
+
+export function buildWaterIntervals(readings, timeZone) {
+  return buildIntervals(readings, timeZone).map((interval) =>
+    interval.days < MIN_WATER_RATE_DAYS ? { ...interval, perDay: null, rateSuppressed: true } : interval);
+}
+
+// Ask for confirmation when unseparated digits could be litres from a three-place display.
+export function possibleWaterScale(value, previous) {
+  if (!Number.isSafeInteger(value) || value < 1000 || previous == null || value < Math.max(1, previous) * 5) return null;
+  const candidate = value / 1000;
+  return candidate >= previous && candidate - previous <= Math.max(3, previous * 0.1) ? candidate : null;
+}
 
 // House and total garden shares require every linked meter at both ends of an interval.
 export function pairWater(mainIntervals, gardenReadings, timeZone) {
