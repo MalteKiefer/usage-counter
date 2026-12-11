@@ -60,6 +60,37 @@ test('elapsed days use wall-clock time across DST', () => {
   assert.equal(iv.days, 40 / 1440);
 });
 
+test('a range uses the same local time at both ends across DST', () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  try {
+    const intervals = buildIntervals([
+      { id: 1, read_at: '2026-03-20T08:00', meter: 100 },
+      { id: 2, read_at: '2026-03-23T07:30', meter: 110 },
+      { id: 3, read_at: '2026-03-23T08:00', meter: 120 },
+    ]);
+    assert.deepEqual(filterRange(intervals, 7, new Date('2026-03-30T06:00:00Z')).map(({ id }) => id), [3]);
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
+
+test('weekday attribution uses the recorded calendar even across a skipped local date', () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'Pacific/Apia';
+  try {
+    const intervals = buildIntervals([
+      { id: 1, read_at: '2011-12-29T08:00', meter: 100 },
+      { id: 2, read_at: '2011-12-30T08:00', meter: 110 },
+    ]);
+    assert.equal(weekdayAverages(intervals)[4].perDay, 10);
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
+
 test('weekday without data has no average', () => {
   const intervals = buildIntervals([
     { id: 1, read_at: '2026-01-05T08:00', meter: 100 },

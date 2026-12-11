@@ -3,7 +3,7 @@ import { fmt, fmtDateTime, fmtMoney, fmtWallDate, parseNumber } from '../lib/for
 import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
 
-export default function TankCard({ tankSize, unit, equivalent, state, reach, rate, unitDay, lastRefill, sinceRefill, onSaveTank }) {
+export default function TankCard({ tankSize, unit, equivalent, state, reach, rate, meterUnit, unitDay, lastRefill, sinceRefill, onSaveTank }) {
   const t = useT();
   const [size, setSize] = useState(tankSize ?? '');
   const [error, setError] = useState(null);
@@ -81,7 +81,7 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
         <div className="last-refill">
           <span className="muted small">{t('tank.since')}</span>
           <span>
-            <strong>{fmt(sinceRefill.liters)} {unit}</strong> · {fmt(sinceRefill.days)} {t('unit.day')} · {fmt(sinceRefill.perDay)} {unitDay}
+            <strong>{fmt(sinceRefill.liters, 3)} {meterUnit}</strong> · {fmt(sinceRefill.days)} {t('unit.day')} · {fmt(sinceRefill.perDay)} {unitDay}
           </span>
         </div>
       )}

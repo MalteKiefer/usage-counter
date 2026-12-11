@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createMeter,
   createObject,
@@ -56,8 +56,6 @@ const PANEL_TITLES = {
   settings: 'settings.title',
 };
 
-const EMPTY_DATA = { meters: [], readings: [], refills: [], levels: [] };
-
 async function loadObjectData(id) {
   const [meters, readings, refills, levels] = await Promise.all([
     fetchMeters(id),
@@ -96,18 +94,21 @@ function Main({ user }) {
   const [prefs, setPrefs] = useState(() => user?.prefs ?? loadPrefs());
   // Preference saves go out in order, so the last change is the one the server keeps.
   const [queuePrefs] = useState(serial);
-  const t = translator(prefs.lang);
+  // Formatted labels also depend on the date and number preferences.
+  const t = useMemo(() => translator(prefs.lang), [prefs]);
   setFormatPrefs(prefs);
 
   const [objects, setObjects] = useState([]);
   const [objectId, setObjectId] = useState(loadSelectedObject);
-  const [data, setData] = useState(EMPTY_DATA);
+  const [loaded, setLoaded] = useState(null);
+  const [dataVersion, setDataVersion] = useState(0);
   const [meterId, setMeterId] = useState(null);
   const [range, setRange] = useState(RANGES[1]);
   const [panel, setPanel] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState(null);
   const menuToggle = useRef(null);
+  const objectLoader = useRef(null);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -126,7 +127,9 @@ function Main({ user }) {
   }, [menuOpen]);
 
   const object = objects.find((o) => o.id === objectId) ?? null;
-  const meter = data.meters.find((m) => m.id === meterId) ?? data.meters[0] ?? null;
+  const activeObjectId = object?.id ?? null;
+  const data = loaded?.id === activeObjectId && loaded.version === dataVersion ? loaded.data : null;
+  const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
 
   useEffect(() => {
     document.documentElement.lang = prefs.lang;
@@ -150,49 +153,54 @@ function Main({ user }) {
     };
   }, []);
 
-  // Load everything of the selected object whenever the selection changes.
+  // Only the latest request for this selection may publish data or errors.
   useEffect(() => {
-    if (objectId == null) return undefined;
-    saveSelectedObject(objectId);
+    if (activeObjectId == null) return undefined;
+    saveSelectedObject(activeObjectId);
     let active = true;
-    loadObjectData(objectId)
-      .then((loaded) => {
-        if (!active) return;
-        setData(loaded);
-        setError(null);
-      })
-      .catch((err) => {
-        if (active) setError(err);
-      });
+    let latest = 0;
+    async function refresh() {
+      const request = ++latest;
+      try {
+        const data = await loadObjectData(activeObjectId);
+        if (active && request === latest) {
+          setLoaded({ id: activeObjectId, version: dataVersion, data });
+          setError(null);
+        }
+      } catch (err) {
+        if (active && request === latest) setError(err);
+      }
+    }
+    objectLoader.current = { id: activeObjectId, version: dataVersion, refresh };
+    refresh();
     return () => {
       active = false;
+      objectLoader.current = null;
     };
-  }, [objectId]);
+  }, [activeObjectId, dataVersion]);
 
-  async function refreshObjects() {
+  async function refreshObjects(preferredId) {
     try {
       const rows = await fetchObjects();
       setObjects(rows);
-      setObjectId((current) => (rows.some((o) => o.id === current) ? current : (rows[0]?.id ?? null)));
+      setObjectId((current) => {
+        const selected = preferredId ?? current;
+        return rows.some((o) => o.id === selected) ? selected : (rows[0]?.id ?? null);
+      });
     } catch (err) {
-      setError(errorText(err, t));
+      setError(err);
     }
   }
 
-  async function refreshObject() {
-    if (objectId == null) return;
-    try {
-      setData(await loadObjectData(objectId));
-      setError(null);
-    } catch (err) {
-      setError(errorText(err, t));
-    }
+  function refreshObject() {
+    const loader = objectLoader.current;
+    if (loader?.id === activeObjectId && loader.version === dataVersion) return loader.refresh();
   }
 
   function changePrefs(next) {
     savePrefs(next);
     setPrefs(next);
-    if (user) queuePrefs(() => savePreferences(next)).catch((err) => setError(errorText(err, t)));
+    if (user) queuePrefs(() => savePreferences(next)).catch(setError);
   }
 
   async function signOut() {
@@ -200,7 +208,7 @@ function Main({ user }) {
       await logout();
       window.location.assign('/');
     } catch (err) {
-      setError(errorText(err, t));
+      setError(err);
     }
   }
 
@@ -240,7 +248,7 @@ function Main({ user }) {
         await DELETE_ENDPOINTS[endpoint](id);
         await refreshObject();
       } catch (err) {
-        setError(errorText(err, t));
+        setError(err);
       }
     },
   };
@@ -248,8 +256,7 @@ function Main({ user }) {
   async function saveObject(payload, id) {
     if (id == null) {
       const created = await createObject(payload);
-      await refreshObjects();
-      setObjectId(created.id);
+      await refreshObjects(created.id);
     } else {
       await updateObject(id, payload);
       await refreshObjects();
@@ -257,13 +264,14 @@ function Main({ user }) {
   }
 
   async function restoredBackup() {
-    setObjectId(null);
+    // Restored objects can reuse the same IDs but have completely different data.
+    setLoaded(null);
     await refreshObjects();
+    setDataVersion((version) => version + 1);
   }
 
   async function removeObject(id) {
     await deleteObject(id);
-    setObjectId(null);
     await refreshObjects();
   }
 
@@ -311,7 +319,7 @@ function Main({ user }) {
                   {object && (
                     <button role="menuitem" onClick={() => openPanel('object-edit')}>{t('object.edit')}</button>
                   )}
-                  {object && (
+                  {data && (
                     <button role="menuitem" onClick={() => openPanel('meters')}>{t('meter.manage')}</button>
                   )}
                   <button role="menuitem" onClick={() => openPanel('backup')}>{t('backup.button')}</button>
@@ -364,7 +372,7 @@ function Main({ user }) {
                 onClose={closePanel}
               />
             )}
-            {panel === 'meters' && object && (
+            {panel === 'meters' && data && (
               <MeterPanel
                 meters={data.meters}
                 onAdd={addMeter}
@@ -381,7 +389,7 @@ function Main({ user }) {
 
         {!object && <p className="muted">{t('app.noObject')}</p>}
 
-        {object && (
+        {data && (
           <>
             <nav className="tabs main-tabs" role="tablist">
               {data.meters.map((m) => (

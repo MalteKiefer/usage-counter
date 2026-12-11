@@ -49,6 +49,18 @@ jobs:
           failure-threshold: warning
       - name: Build image
         run: docker build --pull --tag usage-counter:ci .
+      - name: Check image starts and becomes healthy
+        run: |
+          container="$(docker run --detach --env PORT=8081 --health-interval=1s --health-start-period=0s usage-counter:ci)"
+          trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
+          for _ in {1..30}; do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

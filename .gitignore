@@ -18,3 +18,7 @@ secrets/
 # logs and OS files
 *.log
 .DS_Store
+
+# local project notes and generated code graph
+HANDOVER.md
+graphify-out/

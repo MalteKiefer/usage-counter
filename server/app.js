@@ -13,6 +13,7 @@ import {
   tankError,
   tankUnitError,
   densityError,
+  readingWallNow,
   validateReading,
   validateRefill,
   validateTankLevel,
@@ -79,13 +80,17 @@ const stmt = {
   refillsOf: db.prepare(`
     SELECT f.id, f.meter_id, f.filled_at, f.meter, f.liters, f.total_eur, f.level_after, f.note
     FROM refills f JOIN meters m ON m.id = f.meter_id
-    WHERE m.object_id = ? ORDER BY f.filled_at ASC`),
+    WHERE m.object_id = ? ORDER BY f.filled_at ASC, f.id ASC`),
   insertRefill: db.prepare(
     'INSERT INTO refills (meter_id, filled_at, meter, liters, total_eur, level_after, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ),
   refillById: db.prepare(
     'SELECT id, meter_id, filled_at, meter, liters, total_eur, level_after, note FROM refills WHERE id = ?',
   ),
+  refillBounds: db.prepare(`
+    SELECT MAX(meter) FILTER (WHERE filled_at < ?) AS previous,
+           MIN(meter) FILTER (WHERE filled_at > ?) AS next
+    FROM refills WHERE meter_id = ? AND meter IS NOT NULL`),
   removeRefill: db.prepare('DELETE FROM refills WHERE id = ?'),
   tankLevelsOf: db.prepare(`
     SELECT t.id, t.meter_id, t.read_at, t.level, t.note
@@ -99,6 +104,12 @@ const stmt = {
 
 function checkMonotonic(meterId, readAt, meter) {
   return neighbourError(stmt.prevReading.get(meterId, readAt), stmt.nextReading.get(meterId, readAt), meter);
+}
+
+function checkRefillBounds(meterRow, readAt, meter) {
+  if (!isTankMeter(meterRow)) return null;
+  const { previous, next } = stmt.refillBounds.get(readAt, readAt, meterRow.id);
+  return neighbourError(previous == null ? null : { meter: previous }, next == null ? null : { meter: next }, meter);
 }
 
 function highestLevel(meterId) {
@@ -173,7 +184,7 @@ app.post('/api/restore', (req, res) => {
     return sendError(res, 422, 'restore.unconfirmed');
   }
   try {
-    res.json(restoreBackup(req.body));
+    res.json(restoreBackup(req.body, readingWallNow(req.get('Time-Zone'))));
   } catch (err) {
     if (err instanceof BackupError) return sendError(res, 422, err.code, err.params);
     throw err;
@@ -260,6 +271,7 @@ app.put('/api/meters/:id', (req, res) => {
   const tankSize = body.tank_size !== undefined ? body.tank_size : meter.tank_size;
   const tankUnit = body.tank_unit !== undefined ? body.tank_unit : meter.tank_unit;
   const density = body.tank_density !== undefined ? body.tank_density : meter.tank_density;
+  if (tankUnit === null) return sendError(res, 422, 'tankUnit.invalid');
   const error =
     nameError(name) ??
     serialError(serial, meter.kind) ??
@@ -292,6 +304,7 @@ app.get('/api/objects/:id/readings', (req, res) => {
 });
 
 app.post('/api/readings', (req, res) => {
+  const nowWall = readingWallNow(req.get('Time-Zone'));
   const isBatch = Array.isArray(req.body);
   const items = isBatch ? req.body : [req.body ?? {}];
   const meterIds = items.map((item) => item?.meter_id);
@@ -302,7 +315,9 @@ app.post('/api/readings', (req, res) => {
     const meter = isId(item?.meter_id) ? stmt.meterById.get(item.meter_id) : null;
     const error = !meter
       ? problem('meter.unknown')
-      : validateReading(item, meter) ?? checkMonotonic(meter.id, item.read_at, item.meter);
+      : validateReading(item, meter, nowWall) ??
+        checkMonotonic(meter.id, item.read_at, item.meter) ??
+        checkRefillBounds(meter, item.read_at, item.meter);
     if (error) {
       if (!isBatch) return sendProblem(res, 422, error);
       return sendError(res, 422, 'reading.entry', { index: index + 1, cause: error });
@@ -358,7 +373,7 @@ app.post('/api/meters/:id/tank-levels', (req, res) => {
   const meter = tankMeterOr422(Number(req.params.id), res);
   if (!meter) return;
   const body = req.body ?? {};
-  const error = validateTankLevel(body, meter.tank_size);
+  const error = validateTankLevel(body, meter.tank_size, readingWallNow(req.get('Time-Zone')));
   if (error) return sendProblem(res, 422, error);
   try {
     const info = stmt.insertTankLevel.run(meter.id, body.read_at, body.level, (body.note ?? '').trim());
@@ -383,8 +398,9 @@ app.post('/api/meters/:id/refills', (req, res) => {
   if (!meter) return;
   const body = req.body ?? {};
   const error =
-    validateRefill(body, meter.tank_size) ??
-    (body.meter == null ? null : checkMonotonic(meter.id, body.filled_at, body.meter));
+    validateRefill(body, meter.tank_size, readingWallNow(req.get('Time-Zone'))) ??
+    (body.meter == null ? null : checkMonotonic(meter.id, body.filled_at, body.meter) ??
+      checkRefillBounds(meter, body.filled_at, body.meter));
   if (error) return sendProblem(res, 422, error);
   const info = stmt.insertRefill.run(
     meter.id,

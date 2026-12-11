@@ -97,6 +97,7 @@ export default {
   'form.note': 'Notiz (optional)',
   'form.waterMeter': 'Hauptzähler in {unit} (offizieller Zähler)',
   'form.gardenMeter': 'Gartenzähler in {unit} (optional, zur gleichen Zeit ablesen)',
+  'form.namedGardenMeter': '{name} in {unit} (optional, zur gleichen Zeit ablesen)',
   'form.gaugeOpt': 'Füllstand am Tankanzeiger in {unit} (optional, ca.)',
   'form.last': 'zuletzt {v}',
   'form.inDays': 'in {n} Tagen',

@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import ChartTabs from '../components/ChartTabs.jsx';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import EntryCard from '../components/EntryCard.jsx';
 import Ledger from '../components/Ledger.jsx';
 import MeterForm from '../components/MeterForm.jsx';
@@ -9,7 +8,7 @@ import TankCard from '../components/TankCard.jsx';
 import TankLevelForm from '../components/TankLevelForm.jsx';
 import WindowCards from '../components/WindowCards.jsx';
 import { meterCharts, tankChart, waterCharts } from '../lib/charts.js';
-import { buildIntervals, filterRange, monthlyTotals, summarize, windowStats } from '../lib/derive.js';
+import { buildIntervals, filterRange, localWallMs, monthlyTotals, summarize, windowStats } from '../lib/derive.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { forecast, levelHistory, tankState, usageSinceRefill } from '../lib/tank.js';
 import { tankUnitLabel } from '../lib/units.js';
@@ -20,12 +19,13 @@ import { useT } from '../i18n.js';
 
 const WINDOWS = [30, 90, 120];
 const RATE_DAYS = 90;
+const ChartTabs = lazy(() => import('../components/ChartTabs.jsx'));
 
 const withUnit = (value, unit, digits) => (value == null ? 'n/a' : `${fmt(value, digits)} ${unit}`);
 
 // Garden and house shares exist only where both meters were read, so sum what is known.
-function shareSum(paired, days, key) {
-  const known = filterRange(paired, days).filter((p) => p[key] != null);
+function shareSum(paired, key) {
+  const known = paired.filter((p) => p[key] != null);
   return known.length ? known.reduce((s, p) => s + p[key], 0) : null;
 }
 
@@ -58,9 +58,9 @@ const anzeigerColumn = (tankUnit) => ({
   render: (r) => (r.tank_level != null ? `ca. ${fmt(r.tank_level)} ${tankUnit}` : 'n/a'),
 });
 
-const refillColumns = (tankUnit) => [
+const refillColumns = (tankUnit, meterUnit) => [
   { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.filled_at) },
-  { key: 'meter', label: 'col.meter', num: true, render: (r) => (r.meter != null ? `${fmt(r.meter)} ${tankUnit}` : 'n/a') },
+  { key: 'meter', label: 'col.meter', num: true, render: (r) => (r.meter != null ? `${fmt(r.meter, 3)} ${meterUnit}` : 'n/a') },
   { key: 'amount', label: 'col.amount', num: true, render: (r) => `${fmt(r.liters)} ${tankUnit}` },
   { key: 'price', label: 'col.price', num: true, render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur) : 'n/a') },
   {
@@ -90,6 +90,7 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
   const units = useMemo(() => unitsFor(meter.kind, t), [meter.kind, t]);
   const { unit, dayUnit, digits } = units;
   const tank = isTankMeter(meter);
+  const useTankCounter = meter.kind === 'oil';
   const water = meter.kind === 'water';
   const tankSize = meter.tank_size;
   const tankUnit = tankUnitLabel(meter.tank_unit);
@@ -103,59 +104,69 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
         }
       : null;
 
-  const mine = useMemo(() => readings.filter((r) => r.meter_id === meter.id), [readings, meter.id]);
+  const readingsByMeter = useMemo(() => {
+    const groups = new Map();
+    for (const reading of readings) {
+      if (!groups.has(reading.meter_id)) groups.set(reading.meter_id, []);
+      groups.get(reading.meter_id).push(reading);
+    }
+    return groups;
+  }, [readings]);
+  const mine = useMemo(() => readingsByMeter.get(meter.id) ?? [], [readingsByMeter, meter.id]);
   const tankRefills = useMemo(() => refills.filter((f) => f.meter_id === meter.id), [refills, meter.id]);
   const tankGauges = useMemo(() => tankLevels.filter((l) => l.meter_id === meter.id), [tankLevels, meter.id]);
-  const garden = useMemo(
-    () => (water ? meters.find((m) => m.sub_of === meter.id) ?? null : null),
+  const gardenMeters = useMemo(
+    () => (water ? meters.filter((m) => m.sub_of === meter.id) : []),
     [meters, meter.id, water],
   );
-  const gardenReadings = useMemo(
-    () => (garden ? readings.filter((r) => r.meter_id === garden.id) : []),
-    [readings, garden],
-  );
+  const hasGarden = gardenMeters.length > 0;
   const intervals = useMemo(() => buildIntervals(mine), [mine]);
-  const gardenIntervals = useMemo(() => buildIntervals(gardenReadings), [gardenReadings]);
   const paired = useMemo(
-    () => (garden ? pairWater(intervals, gardenReadings) : intervals),
-    [garden, intervals, gardenReadings],
+    () => (hasGarden ? pairWater(intervals, gardenMeters.map((m) => readingsByMeter.get(m.id) ?? [])) : intervals),
+    [hasGarden, intervals, gardenMeters, readingsByMeter],
   );
-  const visible = useMemo(() => filterRange(paired, range.days), [paired, range]);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const visible = useMemo(() => filterRange(paired, range.days, now), [paired, range.days, now]);
   const monthly = useMemo(() => monthlyTotals(visible), [visible]);
   const summary = useMemo(() => summarize(mine, intervals), [mine, intervals]);
-  const rangeStats = useMemo(() => windowStats(paired, range.days), [paired, range]);
+  const rangeStats = useMemo(() => windowStats(visible, null), [visible]);
 
   const windows = useMemo(
     () =>
       WINDOWS.map((days) => {
-        const s = windowStats(paired, days);
+        const recent = filterRange(paired, days, now);
+        const s = windowStats(recent, null);
         return {
           days,
           value: s.spanDays > 0 ? s.liters : null,
           perDay: s.perDay,
-          sub: garden ? gardenSub(shareSum(paired, days, 'garden'), t, unit) : undefined,
+          sub: hasGarden ? gardenSub(shareSum(recent, 'garden'), t, unit) : undefined,
         };
       }),
-    [paired, garden, t, unit],
+    [paired, hasGarden, now, t, unit],
   );
 
   const rate = useMemo(
-    () => windowStats(intervals, RATE_DAYS).perDay ?? summary?.avgPerDay ?? null,
-    [intervals, summary],
+    () => (useTankCounter ? windowStats(intervals, RATE_DAYS, now).perDay ?? summary?.avgPerDay ?? null : null),
+    [intervals, now, summary, useTankCounter],
   );
   const state = useMemo(
-    () => (tank ? tankState(mine, tankRefills, tankSize, tankGauges) : null),
-    [tank, mine, tankRefills, tankSize, tankGauges],
+    () => (tank ? tankState(mine, tankRefills, tankSize, tankGauges, useTankCounter) : null),
+    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter],
   );
-  const reach = useMemo(() => forecast(state, rate), [state, rate]);
+  const reach = forecast(state, rate, localWallMs(now));
   const levels = useMemo(
-    () => (tank ? levelHistory(mine, tankRefills, tankSize, tankGauges) : []),
-    [tank, mine, tankRefills, tankSize, tankGauges],
+    () => (tank ? levelHistory(mine, tankRefills, tankSize, tankGauges, useTankCounter) : []),
+    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter],
   );
   const since = useMemo(() => (tank ? usageSinceRefill(mine, tankRefills) : null), [tank, mine, tankRefills]);
 
   const last = mine.at(-1);
-  const cards = water
+  const cards = hasGarden
     ? [
         {
           label: t('stat.mainMeter'),
@@ -164,12 +175,12 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
         },
         {
           label: t('stat.house'),
-          value: withUnit(shareSum(paired, range.days, 'house'), unit, digits),
+          value: withUnit(shareSum(visible, 'house'), unit, digits),
           sub: `${t(range.label)} · ${t('stat.shared')}`,
         },
         {
           label: t('stat.garden'),
-          value: withUnit(shareSum(paired, range.days, 'garden'), unit, digits),
+          value: withUnit(shareSum(visible, 'garden'), unit, digits),
           sub: `${t(range.label)} · ${t('stat.shared')}`,
         },
         {
@@ -196,7 +207,7 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
             ? t('stat.lastPeriodVal', { v: withUnit(summary.lastPerDay, dayUnit, digits) })
             : t('stat.needTwo'),
         },
-        tank
+        useTankCounter
           ? {
               label: t('stat.reach'),
               value: reach ? t('stat.days', { n: fmt(Math.round(reach.daysLeft)) }) : 'n/a',
@@ -215,14 +226,14 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
 
   const charts = useMemo(() => {
     if (tank) return [...meterCharts(visible, monthly, units, t), tankChart(levels, t, tankUnit)];
-    if (water) return waterCharts(visible, monthly, units, t);
+    if (hasGarden) return waterCharts(visible, monthly, units, t);
     return meterCharts(visible, monthly, units, t);
-  }, [tank, water, visible, monthly, levels, units, t, tankUnit]);
+  }, [tank, hasGarden, visible, monthly, levels, units, t, tankUnit]);
 
   const meterForm = (
     <MeterForm
       meter={meter}
-      garden={garden}
+      gardenMeters={gardenMeters}
       readings={mine}
       unit={unit}
       gaugeUnit={tankUnit}
@@ -254,10 +265,10 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
           rows: withIntervals(mine, intervals),
           columns: readingColumns(units, [anzeigerColumn(tankUnit)]),
         },
-        { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit) },
+        { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit) },
         { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit) },
       ]
-    : water && garden
+    : hasGarden
       ? [
           {
             id: 'readings',
@@ -266,13 +277,16 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
             rows: withIntervals(mine, intervals),
             columns: readingColumns(units),
           },
-          {
-            id: 'garden',
-            label: t('ledger.garden'),
-            endpoint: 'readings',
-            rows: withIntervals(gardenReadings, gardenIntervals),
-            columns: readingColumns(units),
-          },
+          ...gardenMeters.map((gardenMeter) => {
+            const rows = readingsByMeter.get(gardenMeter.id) ?? [];
+            return {
+              id: `garden-${gardenMeter.id}`,
+              label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
+              endpoint: 'readings',
+              rows: withIntervals(rows, buildIntervals(rows)),
+              columns: readingColumns(units),
+            };
+          }),
         ]
       : [
           {
@@ -300,6 +314,7 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
             state={state}
             reach={reach}
             rate={rate}
+            meterUnit={unit}
             unitDay={dayUnit}
             lastRefill={tankRefills.at(-1)}
             sinceRefill={since}
@@ -310,7 +325,9 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
         <EntryCard tabs={entryTabs} />
       )}
 
-      <ChartTabs charts={charts} />
+      <Suspense>
+        <ChartTabs charts={charts} />
+      </Suspense>
       <Ledger tabs={ledgerTabs} onDelete={actions.remove} />
     </div>
   );

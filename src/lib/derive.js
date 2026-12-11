@@ -2,8 +2,7 @@ export const DAY_MS = 86_400_000;
 
 // Local wall-clock time as ms. Real timestamps would shift across DST and can reverse order.
 export function wallMs(readAt) {
-  const [y, mo, d, h, mi] = readAt.split(/[-T:]/).map(Number);
-  return Date.UTC(y, mo - 1, d, h, mi);
+  return Date.parse(`${readAt}:00Z`);
 }
 
 export const localWallMs = (date = new Date()) => date.getTime() - date.getTimezoneOffset() * 60_000;
@@ -18,13 +17,14 @@ export function buildIntervals(readings) {
     const from = readings[i - 1];
     const to = readings[i];
     const liters = to.meter - from.meter;
-    const days = elapsedDays(from.read_at, to.read_at);
+    const end = wallMs(to.read_at);
+    const days = (end - (intervals.at(-1)?.end ?? wallMs(from.read_at))) / DAY_MS;
     cumulative += liters;
     intervals.push({
       id: to.id,
       from: from.read_at,
       to: to.read_at,
-      end: new Date(to.read_at),
+      end,
       days,
       liters,
       perDay: liters / days,
@@ -38,8 +38,8 @@ export function buildIntervals(readings) {
 // Keeps intervals that end within the last `days` days. null means all.
 export function filterRange(intervals, days, now = new Date()) {
   if (days === null) return intervals;
-  const since = now.getTime() - days * DAY_MS;
-  return intervals.filter((iv) => iv.end.getTime() >= since);
+  const since = localWallMs(now) - days * DAY_MS;
+  return intervals.filter((iv) => iv.end >= since);
 }
 
 // Consumption over intervals that end inside the window.
@@ -62,8 +62,9 @@ export function monthlyTotals(intervals) {
 export function weekdayAverages(intervals) {
   const sums = Array.from({ length: 7 }, () => ({ liters: 0, days: 0 }));
   for (const iv of intervals) {
-    sums[iv.end.getDay()].liters += iv.liters;
-    sums[iv.end.getDay()].days += iv.days;
+    const weekday = new Date(iv.end).getUTCDay();
+    sums[weekday].liters += iv.liters;
+    sums[weekday].days += iv.days;
   }
   return [1, 2, 3, 4, 5, 6, 0].map((d, index) => ({
     index,

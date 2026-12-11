@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtDateTime, fmtMonth, fmtShortDate, fmtMoney, parseNumber, setFormatPrefs, unitText, weekdayLabel } from './format.js';
+import { fmtDateTime, fmtMonth, fmtShortDate, fmtMoney, nowLocalInput, parseNumber, setFormatPrefs, unitText, weekdayLabel } from './format.js';
 
 const german = { locale: 'de-DE', dates: 'dmy', currency: 'EUR' };
 const english = { locale: 'en-US', dates: 'ymd', currency: 'USD' };
@@ -33,6 +33,14 @@ test('invalid text gives NaN', () => {
   setFormatPrefs(german);
   assert.ok(Number.isNaN(parseNumber('12a')));
   assert.ok(Number.isNaN(parseNumber('')));
+  assert.ok(Number.isNaN(parseNumber('1,2.3')));
+  assert.ok(Number.isNaN(parseNumber('1 2')));
+  assert.ok(Number.isNaN(parseNumber('9'.repeat(310))));
+  assert.equal(parseNumber('1.234.567'), 1234567);
+  setFormatPrefs(english);
+  assert.ok(Number.isNaN(parseNumber('1,2')));
+  setFormatPrefs({ ...german, locale: 'fr-FR' });
+  assert.equal(parseNumber('1 234,5'), 1234.5);
 });
 
 test('money uses the chosen currency and the number format', () => {
@@ -45,13 +53,25 @@ test('money uses the chosen currency and the number format', () => {
 test('dates follow the chosen order and separator', () => {
   setFormatPrefs(german);
   assert.equal(fmtDateTime('2026-11-08T05:15'), '08.11.2026 05:15');
-  assert.equal(fmtShortDate(new Date(2026, 10, 8)), '08.11.');
+  assert.equal(fmtShortDate('2026-11-08T05:15'), '08.11.');
   assert.equal(fmtMonth('2026-11'), '11.26');
   setFormatPrefs({ ...german, dates: 'mdy' });
   assert.equal(fmtDateTime('2026-11-08T05:15'), '11/08/2026 05:15');
   setFormatPrefs(english);
   assert.equal(fmtDateTime('2026-11-08T05:15'), '2026-11-08 05:15');
   assert.equal(fmtMonth('2026-11'), '26-11');
+});
+
+test('form defaults use the current wall time during both occurrences of a repeated hour', () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin';
+  try {
+    assert.equal(nowLocalInput(new Date('2026-10-25T00:30:00Z')), '2026-10-25T02:30');
+    assert.equal(nowLocalInput(new Date('2026-10-25T01:30:00Z')), '2026-10-25T02:30');
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
 });
 
 test('unit text comes from the locale, with fixed symbols where Intl has none', () => {

@@ -14,10 +14,20 @@ test('garden share needs both meters read at the same times', () => {
     { read_at: '2026-05-11T08:00', meter: 26 },
     { read_at: '2026-05-21T08:00', meter: 30 },
   ];
-  const [a, b] = pairWater(main, garden);
+  const [a, b] = pairWater(main, [garden]);
   assert.equal(a.garden, 6);
   assert.equal(a.house, 4);
   assert.equal(b.garden, 4);
   assert.equal(b.house, 11);
-  assert.equal(pairWater(main, garden.slice(0, 2))[1].garden, null);
+  assert.equal(pairWater(main, [garden.slice(0, 2)])[1].garden, null);
+
+  const secondGarden = [
+    { read_at: '2026-05-01T08:00', meter: 0 },
+    { read_at: '2026-05-11T08:00', meter: 2 },
+  ];
+  const [shared, incomplete] = pairWater(main, [garden, secondGarden]);
+  assert.equal(shared.garden, 8);
+  assert.equal(shared.house, 2);
+  assert.equal(incomplete.garden, null);
+  assert.equal(incomplete.house, null);
 });

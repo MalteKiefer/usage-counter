@@ -6,7 +6,7 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.x     | yes       |
+| 3.0.2   | yes       |
 
 ## Reporting a vulnerability
 
@@ -19,9 +19,9 @@ Reports are reviewed on a best-effort basis. You will receive an answer on the a
 
 ## Known limitations
 
-- The HTTP API has **no authentication yet**. Anyone who can reach it can read and change the data.
-  Run it only on a trusted host, keep the default loopback binding, or put it behind an
-  authenticating reverse proxy.
+- The HTTP API requires an authorized session when OIDC is enabled. Access is shared across
+  allowlisted accounts, including backup export and restore. With OIDC disabled, keep the
+  default loopback binding or use an authenticating reverse proxy.
 - The Host header is checked against `localhost`, `127.0.0.1`, `::1` and the names listed in
   `ALLOWED_HOSTS`. This protects against DNS rebinding, not against users who can reach the port directly.
 - Data is stored unencrypted in a SQLite file. Protect the file and its volume accordingly.

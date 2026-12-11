@@ -97,6 +97,7 @@ export default {
   'form.note': 'Note (optional)',
   'form.waterMeter': 'Main meter in {unit} (official meter)',
   'form.gardenMeter': 'Garden meter in {unit} (optional, read at the same time)',
+  'form.namedGardenMeter': '{name} in {unit} (optional, read at the same time)',
   'form.gaugeOpt': 'Tank gauge level in {unit} (optional, approx.)',
   'form.last': 'last {v}',
   'form.inDays': 'in {n} days',

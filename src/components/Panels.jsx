@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useT } from '../i18n.js';
-import { fmt, parseNumber } from '../lib/format.js';
+import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
 import { tankUnitLabel } from '../lib/units.js';
 import { DEFAULT_LPG_DENSITY, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
 import { CURRENCIES, DATE_ORDERS, LANGUAGES, NUMBER_LOCALES } from '../lib/locale.js';
@@ -12,26 +12,29 @@ export function ObjectPanel({ object, onSave, onDelete, onClose }) {
   const t = useT();
   const [name, setName] = useState(object?.name ?? '');
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
 
-  async function submit(e) {
-    e.preventDefault();
+  async function save(change) {
+    setBusy(true);
     setError(null);
     try {
-      await onSave({ name }, object?.id ?? null);
+      await change();
       onClose();
     } catch (err) {
       setError(errorText(err, t));
+    } finally {
+      setBusy(false);
     }
+  }
+
+  function submit(e) {
+    e.preventDefault();
+    if (!busy) void save(() => onSave({ name }, object?.id ?? null));
   }
 
   async function remove() {
     if (!(await confirm(t('object.deleteConfirm', { name: object.name })))) return;
-    try {
-      await onDelete(object.id);
-      onClose();
-    } catch (err) {
-      setError(errorText(err, t));
-    }
+    await save(() => onDelete(object.id));
   }
 
   return (
@@ -44,11 +47,11 @@ export function ObjectPanel({ object, onSave, onDelete, onClose }) {
         </label>
         {error && <div className="banner error">{error}</div>}
         <div className="inline">
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={busy}>
             {object ? t('object.save') : t('object.create')}
           </button>
           {object && (
-            <button type="button" className="ghost danger-text" onClick={remove}>
+            <button type="button" className="ghost danger-text" onClick={remove} disabled={busy}>
               {t('object.delete')}
             </button>
           )}
@@ -72,11 +75,14 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
   const [subOf, setSubOf] = useState('');
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
   const waterMeters = meters.filter((m) => m.kind === 'water' && m.sub_of == null);
   const nameOf = (id) => meters.find((m) => m.id === id)?.name ?? '';
 
   async function submit(e) {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     setError(null);
     try {
       const size = TANK_KINDS.includes(kind) ? tankValue(tankSize) : null;
@@ -99,6 +105,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
       setSubOf('');
     } catch (err) {
       setError(errorText(err, t));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -117,6 +125,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
 
   async function saveEdit(e) {
     e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     setError(null);
     try {
       const body = { name: editing.name, serial: editing.serial };
@@ -132,15 +142,21 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
       setEditing(null);
     } catch (err) {
       setError(errorText(err, t));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function remove(meter) {
     if (!(await confirm(t('meter.deleteConfirm', { name: meter.name })))) return;
+    setBusy(true);
+    setError(null);
     try {
       await onDelete(meter.id);
     } catch (err) {
       setError(errorText(err, t));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -208,8 +224,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                   )}
                 </div>
                 <div>
-                  <button type="submit" className="primary">{t('common.save')}</button>{' '}
-                  <button type="button" className="ghost" onClick={() => setEditing(null)}>{t('common.cancel')}</button>
+                  <button type="submit" className="primary" disabled={busy}>{t('common.save')}</button>{' '}
+                  <button type="button" className="ghost" onClick={() => setEditing(null)} disabled={busy}>{t('common.cancel')}</button>
                 </div>
               </form>
             </li>
@@ -221,8 +237,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                 {m.sub_of != null && <span className="muted small"> · {nameOf(m.sub_of)}</span>}
               </span>
               <span className="row-actions">
-                <button className="ghost" onClick={() => startEdit(m)}>{t('meter.edit')}</button>
-                <button className="icon danger" title={t('common.delete')} onClick={() => remove(m)}>
+                <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>{t('meter.edit')}</button>
+                <button className="icon danger" title={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
                   ✕
                 </button>
               </span>
@@ -301,7 +317,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
           </label>
         )}
         {error && <div className="banner error">{error}</div>}
-        <button type="submit" className="primary">{t('meter.create')}</button>
+        <button type="submit" className="primary" disabled={busy}>{t('meter.create')}</button>
       </form>
     </section>
   );
@@ -363,6 +379,8 @@ export function BackupPanel({ onRestored, onClose }) {
   const t = useT();
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
+  const [restoring, setRestoring] = useState(false);
+  const fileInput = useRef(null);
 
   async function download() {
     setError(null);
@@ -371,7 +389,7 @@ export function BackupPanel({ onRestored, onClose }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `usage-counter-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.download = `usage-counter-backup-${nowLocalInput().slice(0, 10)}.json`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -388,12 +406,15 @@ export function BackupPanel({ onRestored, onClose }) {
     setError(null);
     setMessage(null);
     if (!(await confirm(t('backup.restoreConfirm')))) return;
+    setRestoring(true);
     try {
       const counts = await restoreBackup(await file.text());
+      await onRestored();
       setMessage(t('backup.done', counts));
-      onRestored();
     } catch (err) {
       setError(errorText(err, t));
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -402,11 +423,9 @@ export function BackupPanel({ onRestored, onClose }) {
       <h2>{t('backup.title')}</h2>
       <p className="muted small">{t('backup.hint')}</p>
       <div className="inline">
-        <button className="primary" onClick={download}>{t('backup.download')}</button>
-        <label className="file-button">
-          {t('backup.restore')}
-          <input type="file" accept="application/json,.json" onChange={restore} hidden />
-        </label>
+        <button className="primary" onClick={download} disabled={restoring}>{t('backup.download')}</button>
+        <button className="ghost" onClick={() => fileInput.current.click()} disabled={restoring}>{t('backup.restore')}</button>
+        <input ref={fileInput} type="file" accept="application/json,.json" onChange={restore} hidden />
       </div>
       {message && <div className="banner">{message}</div>}
       {error && <div className="banner error">{error}</div>}

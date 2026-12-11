@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import * as client from 'openid-client';
 import { db } from './db.js';
 import { config } from './config.js';
-import { normalizePrefs, prefsError } from '../src/lib/locale.js';
+import { DEFAULT_PREFS, normalizePrefs, prefsError } from '../src/lib/locale.js';
 
 const { oidc } = config;
 const COOKIE = 'usage_session';
@@ -19,6 +19,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const issuerOrigin = oidc.issuerUrl ? new URL(oidc.issuerUrl).origin : null;
 const appOrigin = oidc.redirectUrl ? new URL(oidc.redirectUrl).origin : null;
+const allowedEmails = new Set(oidc.allowedEmails);
 let oidcConfig = null;
 
 const stmt = {
@@ -71,8 +72,9 @@ export async function initAuth() {
 
 // Only API and auth paths read the session; static files never need it.
 export function loadUser(req, _res, next) {
-  const token = readCookie(req, COOKIE);
-  req.user = (token && stmt.sessionUser.get(hash(token), Date.now())) || null;
+  const token = oidc.enabled ? readCookie(req, COOKIE) : null;
+  const user = token ? stmt.sessionUser.get(hash(token), Date.now()) : null;
+  req.user = user && allowedEmails.has(user.email) ? user : null;
   next();
 }
 
@@ -90,8 +92,12 @@ export function checkOrigin(req, res, next) {
 
 // Stored preferences that no longer pass validation fall back to the defaults, so the client never gets them.
 function storedPrefs(json) {
-  const prefs = normalizePrefs(JSON.parse(json));
-  return prefsError(prefs) ? normalizePrefs({}) : prefs;
+  try {
+    const prefs = normalizePrefs(JSON.parse(json));
+    return prefsError(prefs) ? DEFAULT_PREFS : prefs;
+  } catch {
+    return DEFAULT_PREFS;
+  }
 }
 
 export function sessionView(user) {
@@ -102,14 +108,11 @@ export function sessionView(user) {
     user: {
       name: user.name,
       email: user.email,
-      picture: stmt.pictureOf.get(user.id).picture,
+      picture: stmt.pictureOf.get(user.id)?.picture ?? null,
       prefs: storedPrefs(user.prefs),
     },
   };
 }
-
-
-
 // The picture comes from the issuer only, with a size limit, so a user cannot point the server at other hosts.
 async function fetchPicture(url) {
   if (typeof url !== 'string') return null;
@@ -192,7 +195,7 @@ authRouter.get('/auth/callback', signInLimit, async (req, res) => {
 
   // An unverified address can be typed in by anyone, so only a verified one counts for the allow list.
   const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
-  if (claims.email_verified !== true || !oidc.allowedEmails.includes(email)) {
+  if (claims.email_verified !== true || !allowedEmails.has(email)) {
     return res.redirect('/?login=denied');
   }
 

@@ -24,7 +24,7 @@ Record readings, see consumption per interval, day and month, and find out how l
 |:-:|---|---|
 | 🏠 | **Objects** | Houses or flats, each with any number of meters |
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
-| 💧 | **Water** | Main meter plus garden meter as sub-meter, with house and garden shares |
+| 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
 | 📈 | **Charts** | Per reading, per day, cumulative, per month, per weekday |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
@@ -32,6 +32,13 @@ Record readings, see consumption per interval, day and month, and find out how l
 | 💾 | **Backup** | Whole database as JSON, restored with full validation |
 | 🌍 | **Languages** | German and English, number and date formats per browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
+
+Readings store the local date and minute entered in the form. The browser sends its time zone
+for future-date validation, and API clients can send the same `Time-Zone` header with an IANA
+zone such as `Europe/Berlin`. The API uses the server's time zone when the header is absent.
+
+LPG tank levels come from refills and gauge entries in litres or kilograms. The gas meter
+records consumption in cubic metres. The oil forecast uses an oil counter measured in litres.
 
 ## 🚀 Quick start
 

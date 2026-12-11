@@ -9,13 +9,30 @@ const SERIAL_PATTERN = /^[A-Za-z0-9 ./-]+$/;
 // A validation problem: a stable code the client translates, plus the values its message needs.
 export const problem = (code, params) => ({ code, params });
 
+// Measure the current minute in the browser's zone using the server's clock.
+export function readingWallNow(timeZone, now = new Date()) {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).formatToParts(now);
+      const { year, month, day, hour, minute } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+      return wallMs(`${year}-${month}-${day}T${hour}:${minute}`);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return localWallMs(now);
+}
+
 // Shared by the API and the restore, so both accept exactly the same data. Each check returns a problem or null.
 
-export function dateTimeError(value) {
+export function dateTimeError(value, nowWall = localWallMs()) {
   if (typeof value !== 'string' || !DATE_TIME.test(value) || !isRealDateTime(value)) {
     return problem('date.invalid');
   }
-  if (wallMs(value) > localWallMs() + FUTURE_TOLERANCE_MS) {
+  if (wallMs(value) > nowWall + FUTURE_TOLERANCE_MS) {
     return problem('date.future');
   }
   return null;
@@ -29,7 +46,7 @@ export function noteError(note) {
 }
 
 export function nameError(name) {
-  if (typeof name !== 'string' || name.trim().length < 1 || name.length > 100) {
+  if (typeof name !== 'string' || name.includes('\0') || name.trim().length < 1 || name.length > 100) {
     return problem('name.invalid', { min: 1, max: 100 });
   }
   return null;
@@ -77,8 +94,8 @@ export function densityError(density, kind) {
   return null;
 }
 
-export function validateReading({ read_at, meter, tank_level, note }, meterRow) {
-  const dateError = dateTimeError(read_at);
+export function validateReading({ read_at, meter, tank_level, note }, meterRow, nowWall) {
+  const dateError = dateTimeError(read_at, nowWall);
   if (dateError) return dateError;
   if (!isNumber(meter) || meter < 0) return problem('reading.meterInvalid');
   if (tank_level != null) {
@@ -91,8 +108,8 @@ export function validateReading({ read_at, meter, tank_level, note }, meterRow) 
   return noteError(note);
 }
 
-export function validateTankLevel({ read_at, level, note }, tankSize) {
-  const dateError = dateTimeError(read_at);
+export function validateTankLevel({ read_at, level, note }, tankSize, nowWall) {
+  const dateError = dateTimeError(read_at, nowWall);
   if (dateError) return dateError;
   if (!isNumber(level) || level < 0 || (tankSize != null && level > tankSize)) {
     return problem('tankLevel.invalid');
@@ -100,8 +117,8 @@ export function validateTankLevel({ read_at, level, note }, tankSize) {
   return noteError(note);
 }
 
-export function validateRefill({ filled_at, meter, liters, total_eur, level_after, note }, tankSize) {
-  const dateError = dateTimeError(filled_at);
+export function validateRefill({ filled_at, meter, liters, total_eur, level_after, note }, tankSize, nowWall) {
+  const dateError = dateTimeError(filled_at, nowWall);
   if (dateError) return dateError;
   if (!isOptionalNumber(meter) || (meter ?? 0) < 0) return problem('refill.meterInvalid');
   if (!isNumber(liters) || liters <= 0 || liters > MAX_VALUE) {

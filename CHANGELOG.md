@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Use browser wall time for date input and future-date validation. Keep reporting windows and chart labels consistent across daylight saving changes.
+- Display measured oil and LPG tank levels without requiring earlier refills or counter readings. Keep gas counter values in cubic metres and avoid projecting LPG tank levels from incompatible units.
+- Include every linked water sub-meter in combined readings and split consumption. Show ordinary usage for water meters without children.
+- Keep readings and edits scoped to the selected property while requests are pending. Display API errors and allow keyboard users to leave dialogs predictably.
+- Preserve IDs and tank ownership when migrating legacy data. Reject new counter entries that contradict saved refills, and validate backup rows without scanning every reading per refill.
+- Recheck the OIDC allowlist for existing sessions and recover from invalid stored preferences. Update dependencies and the container base image.
+- Probe an anonymous route on the configured container port and test container startup in CI.
+
+### Changed
+
+- Load the chart library separately from the initial application bundle.
+- Reject malformed digit grouping and numeric overflow in entry forms.
+
 ## [3.0.2] 2026-11-08
 
 ### Fixed

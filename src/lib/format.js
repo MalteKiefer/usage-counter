@@ -1,4 +1,5 @@
 import { DEFAULT_PREFS } from './locale.js';
+import { localWallMs } from './derive.js';
 
 // Number, date and currency formats follow the user's preferences; the app shell sets them once per render.
 let prefs = { locale: DEFAULT_PREFS.locale, dates: DEFAULT_PREFS.dates, currency: DEFAULT_PREFS.currency };
@@ -71,8 +72,8 @@ export function fmtDateTime(readAt) {
 }
 
 // Day and month only, as used on chart axes. The German style keeps the trailing dot.
-export const fmtShortDate = (date) => {
-  const parts = { d: pad(date.getDate()), m: pad(date.getMonth() + 1) };
+export const fmtShortDate = (readAt) => {
+  const parts = { d: readAt.slice(8, 10), m: readAt.slice(5, 7) };
   if (prefs.dates === 'dmy') return `${joinDate('dmy', parts, ['d', 'm'])}.`;
   return joinDate(prefs.dates, parts, ['m', 'd']);
 };
@@ -83,7 +84,7 @@ export function fmtWallDate(wallTime) {
   return joinDate(prefs.dates, {
     d: pad(d.getUTCDate()),
     m: pad(d.getUTCMonth() + 1),
-    y: String(d.getUTCFullYear()),
+    y: String(d.getUTCFullYear()).padStart(4, '0'),
   });
 }
 
@@ -101,27 +102,34 @@ export function weekdayLabel(index, locale = prefs.locale) {
   );
 }
 
-export function nowLocalInput() {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
+export function nowLocalInput(date = new Date()) {
+  return new Date(localWallMs(date)).toISOString().slice(0, 16);
 }
 
 // Reads a number typed in the current locale. A lone decimal sign of the other kind is read as decimal
 // when it is a dot, so "816.613" stays 816.613 even where the dot is a thousands sign.
 export function parseNumber(text) {
   const { group, decimal } = separators();
-  let s = String(text).trim().replace(/[\s\u00a0\u202f']/g, '');
-  if (s.includes(group) && s.includes(decimal)) {
-    const lastDecimal = s.lastIndexOf(decimal);
-    const lastGroup = s.lastIndexOf(group);
-    s = lastDecimal > lastGroup
-      ? s.split(group).join('').replace(decimal, '.')
-      : s.split(decimal).join('').replace(group, '.');
-  } else if (s.includes(decimal)) {
-    s = s.replace(decimal, '.');
-  } else if (s.includes(group)) {
-    s = group === '.' ? s : s.split(group).join('');
+  let value = String(text).trim();
+  if (/\s/.test(group)) value = value.replace(/[ \u00a0\u202f]/g, group);
+  if (group === '’') value = value.replaceAll("'", group);
+
+  let decimalMark = decimal;
+  let groupMark = group;
+  if (value.includes(decimal) && value.lastIndexOf(group) > value.lastIndexOf(decimal)) {
+    [decimalMark, groupMark] = [group, decimal];
+  } else if (!value.includes(decimal) && value.split('.').length === 2) {
+    decimalMark = '.';
   }
-  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+
+  const [whole, fraction, extra] = value.split(decimalMark);
+  if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return NaN;
+  const groups = whole.split(groupMark);
+  if (!/^-?\d+$/.test(groups[0])) return NaN;
+  if (groups.length > 1 && (!/^-?\d{1,3}$/.test(groups[0]) || groups.slice(1).some((g) => !/^\d{3}$/.test(g)))) {
+    return NaN;
+  }
+
+  const parsed = Number(groups.join('') + (fraction === undefined ? '' : `.${fraction}`));
+  return Number.isFinite(parsed) ? parsed : NaN;
 }

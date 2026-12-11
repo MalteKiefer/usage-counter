@@ -5,18 +5,18 @@ import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useT } from '../i18n.js';
 
-// A meter with a garden sub-meter is read together with it, in one request.
-export default function MeterForm({ meter, garden, readings, unit, gaugeUnit, onSave }) {
+// Read the main meter and any linked garden meters in one request.
+export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUnit, onSave }) {
   const t = useT();
   const [readAt, setReadAt] = useState(nowLocalInput);
   const [value, setValue] = useState('');
-  const [gardenValue, setGardenValue] = useState('');
+  const [gardenValues, setGardenValues] = useState({});
   const [gauge, setGauge] = useState('');
   const [note, setNote] = useState('');
 
   const reset = () => {
     setValue('');
-    setGardenValue('');
+    setGardenValues({});
     setGauge('');
     setNote('');
     setReadAt(nowLocalInput());
@@ -33,16 +33,22 @@ export default function MeterForm({ meter, garden, readings, unit, gaugeUnit, on
   function handleSubmit(e) {
     e.preventDefault();
     const main = parseNumber(value);
-    const sub = parseNumber(gardenValue);
     const level = gauge === '' ? null : parseNumber(gauge);
-    if (Number.isNaN(main) || (gardenValue !== '' && Number.isNaN(sub)) || Number.isNaN(level)) {
+    if (!Number.isFinite(main) || (level !== null && !Number.isFinite(level))) {
       fail(t('form.invalidNumber'));
       return;
     }
     const payloads = [{ meter_id: meter.id, read_at: readAt, meter: main, note }];
     if (hasTank) payloads[0].tank_level = level;
-    if (garden && gardenValue !== '') {
-      payloads.push({ meter_id: garden.id, read_at: readAt, meter: sub, note });
+    for (const gardenMeter of gardenMeters) {
+      const input = gardenValues[gardenMeter.id] ?? '';
+      if (input === '') continue;
+      const sub = parseNumber(input);
+      if (!Number.isFinite(sub)) {
+        fail(t('form.invalidNumber'));
+        return;
+      }
+      payloads.push({ meter_id: gardenMeter.id, read_at: readAt, meter: sub, note });
     }
     submit(payloads);
   }
@@ -64,17 +70,19 @@ export default function MeterForm({ meter, garden, readings, unit, gaugeUnit, on
           required
         />
       </label>
-      {garden && (
-        <label>
-          {t('form.gardenMeter', { unit })}
+      {gardenMeters.map((gardenMeter) => (
+        <label key={gardenMeter.id}>
+          {gardenMeters.length === 1
+            ? t('form.gardenMeter', { unit })
+            : t('form.namedGardenMeter', { name: gardenMeter.name, unit })}
           <input
             type="text"
             inputMode="decimal"
-            value={gardenValue}
-            onChange={(e) => setGardenValue(e.target.value)}
+            value={gardenValues[gardenMeter.id] ?? ''}
+            onChange={(e) => setGardenValues({ ...gardenValues, [gardenMeter.id]: e.target.value })}
           />
         </label>
-      )}
+      ))}
       {hasTank && (
         <label>
           {t('form.gaugeOpt', { unit: gaugeUnit })}

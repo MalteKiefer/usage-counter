@@ -4,7 +4,7 @@ import { weekdayAverages } from './derive.js';
 export const SERIES = { flame: '#ff8a3d', teal: '#4fd1c5', violet: '#a78bfa', sky: '#7dd3fc' };
 
 const round = (value, digits) => Math.round(value * 10 ** digits) / 10 ** digits;
-const dayLabel = (iv) => fmtShortDate(iv.end);
+const dayLabel = (iv) => fmtShortDate(iv.to);
 
 function cumulativeChart(intervals, unit, digits, t) {
   const base = intervals.length > 0 ? intervals[0].cumulative - intervals[0].liters : 0;
@@ -99,7 +99,7 @@ export function tankChart(levels, t, unit) {
     digits: 1,
     connectNulls: true,
     series: [{ key: 'value', name: t('chart.tank.name'), color: SERIES.sky }],
-    data: levels.map((p) => ({ label: fmtShortDate(new Date(p.t)), value: p.level == null ? null : round(p.level, 1) })),
+    data: levels.map((p) => ({ label: fmtShortDate(p.t), value: p.level == null ? null : round(p.level, 1) })),
   };
 }
 
