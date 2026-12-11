@@ -18,8 +18,9 @@ async function request(url, options, read = (res) => res.json()) {
   const generation = res.headers.get(DATA_GENERATION);
   // A page must keep its original data identity. An unrelated refresh cannot authorize stale IDs.
   if (url === '/api/objects' && !options?.method && res.ok && !dataGeneration) dataGeneration = generation;
-  const restoring = url === '/api/restore?confirm=replace';
-  if (dataRequest && !restoring && generation && dataGeneration && generation !== dataGeneration) {
+  const replacingGeneration = url === '/api/restore?confirm=replace' ||
+    (url === '/api/water-migration' && options?.method === 'POST' && res.ok);
+  if (dataRequest && !replacingGeneration && generation && dataGeneration && generation !== dataGeneration) {
     window.dispatchEvent(new Event('usage-data-stale'));
     throw new ApiError('data.stale');
   }
@@ -102,3 +103,6 @@ export const previewReadingCsv = (id, rows) => request(`/api/objects/${id}/readi
 export const mergeReadingCsv = (id, rows, preview) => request(`/api/objects/${id}/readings/import`, json('POST', {
   rows, confirm: 'merge', previewId: preview.previewId,
 }));
+
+export const fetchWaterMigration = () => request('/api/water-migration');
+export const applyWaterMigration = (plan) => request('/api/water-migration', json('POST', { plan }));

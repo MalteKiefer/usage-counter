@@ -68,7 +68,7 @@ recovery.
 ### Docker Compose (recommended)
 
 ```bash
-USAGE_COUNTER_VERSION=4.0.0 docker compose up -d
+USAGE_COUNTER_VERSION=4.0.1 docker compose up -d
 ```
 
 Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
@@ -124,7 +124,16 @@ separators. The form shows the stored value before submitting and asks for
 confirmation when the digits look like litres copied as cubic metres. Intervals
 under one hour retain their measured volume and duration without a daily rate.
 
-If older water readings look implausible, run a read-only review:
+After upgrading, the app checks historical water readings for common unit errors and
+unusual intervals. When it finds a possible problem, administrators see a link to
+**Water reading review** in Settings. Compare each proposal with the original meter
+record or photo, select the corrections to apply, and confirm. The app checks the
+current readings again and saves a verified SQLite snapshot before writing. The app
+shows its filename after completion. The snapshot is stored next to the database
+(in `/data` with Docker Compose). Entries without a reliable proposal remain
+available for individual review in **History**.
+
+To review another database or use the command line, run a read-only review:
 
 ```bash
 npm run migrate:water -- --db /path/to/usage.db
@@ -166,7 +175,7 @@ that override unset when building the application from the main branch with
 docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
   -v usage-counter:/data --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:4.0.0
+  ghcr.io/maltekiefer/usage-counter:4.0.1
 ```
 
 ### From source
@@ -204,7 +213,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `4.0.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `4.0.1` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

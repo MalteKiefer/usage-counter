@@ -6,9 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.0.1] 2026-12-11
+
 ### Added
 
-- Review historical water readings with a read-only migration preview and an explicit, transactional correction plan backed by a verified SQLite snapshot.
+- Offer administrators an in-app migration review after upgrade when historical water readings look unusual. Apply selected fixes in one transaction after saving a verified SQLite snapshot. The command-line review remains available.
 
 ### Fixed
 

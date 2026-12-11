@@ -17,6 +17,7 @@ import {
   fetchRefills,
   fetchSession,
   fetchTankLevels,
+  fetchWaterMigration,
   logout,
   savePreferences,
   updateMeter,
@@ -26,6 +27,7 @@ import {
 import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
 import SettingsPage from './components/SettingsPage.jsx';
+import { forgetWaterMigrationReceipt, loadWaterMigrationReceipt } from './components/WaterMigration.jsx';
 import { I18nContext, translator } from './i18n.js';
 import { loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
@@ -63,9 +65,10 @@ const PATHS = {
   'settings-meters': '/settings/meters',
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
+  'settings-water': '/settings/water',
 };
 
-const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access' };
+const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access', water: 'settings-water' };
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -122,6 +125,11 @@ function Main({ user, auth }) {
   const [range, setRange] = useState(RANGES.at(-1));
   const [page, setPage] = useState(pageFromLocation);
   const [stale, setStale] = useState(false);
+  const [waterReview, setWaterReview] = useState(null);
+  const [waterError, setWaterError] = useState(null);
+  const [waterDismissed, setWaterDismissed] = useState(false);
+  const [waterRevision, setWaterRevision] = useState(0);
+  const [waterReceipt] = useState(loadWaterMigrationReceipt);
   const [error, setError] = useState(null);
   const content = useRef(null);
   const focusPage = useRef(false);
@@ -174,6 +182,33 @@ function Main({ user, auth }) {
   const canRecord = canManage || object?.role === 'recorder';
   const canCreateObject = !auth.enabled || Boolean(user?.admin);
   const canBackup = !auth.enabled || Boolean(user?.admin);
+  const canCheckWater = canBackup && objects !== null;
+  useEffect(() => {
+    if (waterReceipt && canBackup) forgetWaterMigrationReceipt();
+  }, [waterReceipt, canBackup]);
+
+  useEffect(() => {
+    if (!canCheckWater) return undefined;
+    let active = true;
+    fetchWaterMigration().then((report) => {
+      if (active) setWaterReview(report);
+    }).catch((failure) => {
+      if (active) setWaterError(failure);
+    });
+    return () => { active = false; };
+  }, [canCheckWater, waterRevision]);
+
+  function refreshWaterReview() {
+    setWaterReview(null);
+    setWaterError(null);
+    setWaterRevision((revision) => revision + 1);
+  }
+
+  function showWaterHistory(reviewObjectId, reviewMeterId) {
+    setObjectId(reviewObjectId);
+    setMeterId(reviewMeterId);
+    navigate('history');
+  }
   const data = loaded?.id === activeObjectId ? loaded.data : null;
   const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
 
@@ -268,6 +303,7 @@ function Main({ user, auth }) {
     correctReading: async (id, values) => {
       await correctReading(id, values);
       await refreshObject();
+      if (canCheckWater) refreshWaterReview();
     },
     saveRefill: async (meterId, body) => {
       await createRefill(meterId, body);
@@ -388,6 +424,17 @@ function Main({ user, auth }) {
               {t('err.data.stale')}{' '}
               <button type="button" onClick={() => window.location.reload()}>{t('data.reload')}</button>
             </div>}
+            {canBackup && !waterDismissed && !stale && settingsSection !== 'water' && waterReview?.issues.length > 0 &&
+              <aside className="banner water-migration-offer" aria-label={t('waterMigration.title')}>
+                <div>
+                  <strong>{t('waterMigration.title')}</strong>
+                  <p>{t('waterMigration.offer')}</p>
+                </div>
+                <div className="water-migration-actions">
+                  <button type="button" className="primary" onClick={() => navigate('settings-water')}>{t('water.reviewOpen')}</button>
+                  <button type="button" className="ghost" onClick={() => setWaterDismissed(true)}>{t('waterMigration.later')}</button>
+                </div>
+              </aside>}
             {settingsSection ? (
               <SettingsPage
                 section={settingsSection}
@@ -400,6 +447,12 @@ function Main({ user, auth }) {
                 onImported={refreshObject}
                 canCreateObject={canCreateObject}
                 canBackup={canBackup}
+                waterReview={waterReview}
+                waterError={waterError}
+                waterReceipt={waterReceipt}
+                waterStale={stale}
+                onRefreshWater={refreshWaterReview}
+                onWaterHistory={showWaterHistory}
                 canAdminister={Boolean(user?.admin)}
                 startWithMeterForm={Boolean(object && !data?.meters.length)}
                 onFirstMeterAdded={(newMeter) => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oil-test-'));
 process.env.DB_PATH = path.join(dir, 'test.db');
@@ -441,4 +442,45 @@ test('reading CSV previews, merges atomically, rejects stale previews and quotes
   assert.ok(exported.includes("\"'=1+2\""));
   assert.ok(exported.includes("\"''quoted\""));
   assert.equal((await getJson(readingsUrl)).length, 2);
+});
+
+test('offers water repair only as a review and applies matching proposals with a private backup', async () => {
+  const clean = await getJson('/api/water-migration');
+  assert.deepEqual(clean.suggestedPlan, []);
+  const object = await (await send('POST', '/api/objects', { name: 'Repair water ledger' })).json();
+  const meter = await (await send('POST', `/api/objects/${object.id}/meters`, { kind: 'water', name: 'Water' })).json();
+  for (const [read_at, value] of [['2020-01-01T10:00', 720], ['2020-01-02T10:00', 720120]]) {
+    assert.equal((await send('POST', '/api/readings', { meter_id: meter.id, read_at, meter: value })).status, 201);
+  }
+  const preview = await getJson('/api/water-migration');
+  assert.equal(preview.suggestedPlan.length, 1);
+  const [proposal] = preview.suggestedPlan;
+  assert.equal(proposal.corrected, 720.12);
+  assert.equal(preview.issues.find(({ id }) => id === proposal.id).objectId, object.id);
+  assert.equal((await send('POST', '/api/water-migration', { plan: [{ ...proposal, extra: true }] })).status, 422);
+  const altered = await send('POST', '/api/water-migration', { plan: [{ ...proposal, corrected: 721 }] });
+  assert.equal(altered.status, 409);
+  assert.equal((await altered.json()).error, 'waterMigration.reviewChanged');
+  assert.equal((await getJson(`/api/objects/${object.id}/readings`)).at(-1).meter, 720120);
+  assert.equal(fs.readdirSync(dir).filter((entry) => entry.includes('before-water-migration')).length, 0);
+
+  const applied = await send('POST', '/api/water-migration', { plan: [proposal] });
+  assert.equal(applied.status, 200);
+  const result = await applied.json();
+  assert.equal(result.corrected, 1);
+  assert.match(result.backup, /^usage-counter-before-water-migration-[a-f0-9-]+\.db$/);
+  const backupPath = path.join(dir, result.backup);
+  assert.equal(fs.statSync(backupPath).mode & 0o777, 0o600);
+  const snapshot = new DatabaseSync(backupPath, { readOnly: true });
+  try {
+    assert.equal(snapshot.prepare('SELECT meter FROM readings WHERE id = ?').get(proposal.id).meter, 720120);
+  } finally {
+    snapshot.close();
+  }
+  assert.equal((await getJson(`/api/objects/${object.id}/readings`)).at(-1).meter, 720.12);
+  assert.equal((await send('POST', '/api/water-migration', { plan: [proposal] })).status, 409);
+  const nextGeneration = applied.headers.get('X-Data-Generation');
+  assert.ok(nextGeneration && nextGeneration !== generation);
+  generation = nextGeneration;
+  assert.deepEqual((await getJson('/api/water-migration')).suggestedPlan, []);
 });

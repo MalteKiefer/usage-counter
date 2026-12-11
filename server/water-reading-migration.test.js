@@ -105,3 +105,15 @@ test('apply preserves an existing backup and works on an older database without 
   await applyWaterReadingPlan(dbPath, suggestedPlan, backupPath + '.new');
   assert.equal(reads()[2], 719.081);
 });
+
+
+test('a session or generation check after the snapshot can cancel all writes', async (t) => {
+  const { db, dbPath, backupPath, reads } = fixture(t);
+  const { suggestedPlan } = previewWaterReadings(dbPath);
+  await assert.rejects(applyWaterReadingPlan(dbPath, suggestedPlan, backupPath, {
+    approve() { throw new Error('Review authorization expired'); },
+  }), /authorization expired/);
+  assert.equal(existsSync(backupPath), false);
+  assert.equal(reads()[2], 719081);
+  assert.equal(db.prepare('SELECT generation FROM backup_state').get().generation, 'original');
+});

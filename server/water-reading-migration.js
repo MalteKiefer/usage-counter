@@ -51,58 +51,82 @@ function scaleCandidate(row, before, previousValue, after) {
   return { id: row.id, meterId: row.meterId, readAt: row.readAt, expected: row.value, corrected };
 }
 
+export function inspectWaterReadings(db, meterId = null) {
+  const series = waterSeries(db, meterId);
+  const issues = [];
+  const suggestedPlan = [];
+  for (const rows of series.values()) {
+    const proposed = new Map();
+    for (const [index, row] of rows.entries()) {
+      const before = rows[index - 1];
+      const interval = before ? row.time - before.time : null;
+      const change = before ? row.value - before.value : null;
+      const rate = interval > 0 ? change * DAY_MS / interval : null;
+      const proposal = scaleCandidate(row, before, before ? proposed.get(before.id) ?? before.value : null, rows[index + 1]);
+      const reasons = [];
+      if (!Number.isFinite(row.time)) reasons.push('invalid-timestamp');
+      if (interval === 0) reasons.push('duplicate-time');
+      if (change < 0) reasons.push('counter-decrease');
+      if (interval > 0 && interval < HOUR_MS && change > 0) reasons.push('short-interval');
+      if (rate >= REVIEW_RATE_M3_PER_DAY) reasons.push('high-daily-rate');
+      if (proposal) {
+        reasons.push('possible-litres-stored-as-cubic-metres');
+        proposed.set(row.id, proposal.corrected);
+        suggestedPlan.push(proposal);
+      }
+      if (reasons.length) issues.push({
+        id: row.id, meterId: row.meterId, meterName: row.meterName, objectId: row.objectId, objectName: row.objectName,
+        timeZone: row.timeZone, readAt: row.readAt, value: row.value,
+        previousReadAt: before?.readAt ?? null, previousValue: before?.value ?? null,
+        intervalMinutes: Number.isFinite(interval) ? interval / 60_000 : null,
+        dailyRate: Number.isFinite(rate) ? rate : null, reasons,
+      });
+    }
+  }
+  return {
+    metersWithReadings: series.size,
+    readings: [...series.values()].reduce((count, rows) => count + rows.length, 0),
+    issues, suggestedPlan,
+  };
+}
+
 export function previewWaterReadings(path, meterId = null) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const series = waterSeries(db, meterId);
-    const issues = [];
-    const suggestedPlan = [];
-    for (const rows of series.values()) {
-      const proposed = new Map();
-      for (const [index, row] of rows.entries()) {
-        const before = rows[index - 1];
-        const interval = before ? row.time - before.time : null;
-        const change = before ? row.value - before.value : null;
-        const rate = interval > 0 ? change * DAY_MS / interval : null;
-        const proposal = scaleCandidate(row, before, before ? proposed.get(before.id) ?? before.value : null, rows[index + 1]);
-        const reasons = [];
-        if (!Number.isFinite(row.time)) reasons.push('invalid-timestamp');
-        if (interval === 0) reasons.push('duplicate-time');
-        if (change < 0) reasons.push('counter-decrease');
-        if (interval > 0 && interval < HOUR_MS && change > 0) reasons.push('short-interval');
-        if (rate >= REVIEW_RATE_M3_PER_DAY) reasons.push('high-daily-rate');
-        if (proposal) {
-          reasons.push('possible-litres-stored-as-cubic-metres');
-          proposed.set(row.id, proposal.corrected);
-          suggestedPlan.push(proposal);
-        }
-        if (reasons.length) issues.push({
-          id: row.id, meterId: row.meterId, meterName: row.meterName, objectName: row.objectName,
-          readAt: row.readAt, value: row.value, previousReadAt: before?.readAt ?? null, previousValue: before?.value ?? null,
-          intervalMinutes: Number.isFinite(interval) ? interval / 60_000 : null,
-          dailyRate: Number.isFinite(rate) ? rate : null, reasons,
-        });
-      }
-    }
-    return {
-      metersWithReadings: series.size,
-      readings: [...series.values()].reduce((count, rows) => count + rows.length, 0),
-      issues, suggestedPlan,
-    };
+    return inspectWaterReadings(db, meterId);
   } finally {
     db.close();
   }
 }
 
+export class WaterMigrationError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const planFields = ['id', 'meterId', 'readAt', 'expected', 'corrected'];
+
+function checkApproval(db, plan) {
+  const eligible = new Map(inspectWaterReadings(db).suggestedPlan.map((row) => [row.id, row]));
+  if (!plan.every((row) => {
+    const proposal = eligible.get(row.id);
+    return proposal && planFields.every((field) => row[field] === proposal[field]);
+  })) throw new WaterMigrationError('waterMigration.reviewChanged', 'A proposed water reading changed since review.');
+}
+
 function checkPlan(plan) {
-  if (!Array.isArray(plan) || !plan.length) throw new Error('The plan must be a non-empty JSON array.');
+  if (!Array.isArray(plan) || !plan.length) {
+    throw new WaterMigrationError('waterMigration.planInvalid', 'The plan must be a non-empty JSON array.');
+  }
   const ids = new Set();
   for (const row of plan) {
     if (!isId(row?.id) || !isId(row.meterId) || typeof row.readAt !== 'string' ||
       !DATE_TIME.test(row.readAt) || !isRealDateTime(row.readAt) ||
       !isNumber(row.expected) || row.expected < 0 || !isNumber(row.corrected) ||
       row.corrected < 0 || row.expected === row.corrected || ids.has(row.id)) {
-      throw new Error('Plan entries require distinct reading IDs, matching meter IDs and timestamps, and two different nonnegative numeric values.');
+      throw new WaterMigrationError('waterMigration.planInvalid', 'Plan entries require distinct reading IDs, matching meter IDs and timestamps, and two different nonnegative numeric values.');
     }
     ids.add(row.id);
   }
@@ -120,22 +144,22 @@ function verifySeries(db, plan) {
     for (const row of rows) {
       const edit = edits.get(row.id);
       if (edit && (edit.readAt !== row.readAt || edit.expected !== row.value)) {
-        throw new Error(`Reading ${row.id} has changed since review. Preview again.`);
+        throw new WaterMigrationError('waterMigration.reviewChanged', `Reading ${row.id} has changed since review. Preview again.`);
       }
       const value = edit?.corrected ?? row.value;
       if (!Number.isFinite(row.time) || !isNumber(value) || value < 0 ||
         (prior && (row.time <= prior.time || value < prior.value))) {
-        throw new Error(`Water meter ${meterId} has invalid chronology or decreasing values near reading ${row.id} after applying the plan.`);
+        throw new WaterMigrationError('waterMigration.reviewChanged', `Water meter ${meterId} has invalid chronology or decreasing values near reading ${row.id} after applying the plan.`);
       }
       if (edit) edits.delete(row.id);
       prior = { time: row.time, value };
     }
-    if (edits.size) throw new Error(`Plan readings do not belong to water meter ${meterId} or no longer exist.`);
+    if (edits.size) throw new WaterMigrationError('waterMigration.reviewChanged', `Plan readings do not belong to water meter ${meterId} or no longer exist.`);
   }
 }
 
 // The write transaction reserves the source while a separate read-only connection takes a WAL-safe snapshot.
-async function saveSnapshot(source, destination) {
+async function saveSnapshot(source, destination, approve) {
   const dir = mkdtempSync(join(dirname(destination), '.water-reading-backup-'));
   const temporary = join(dir, 'snapshot.db');
   try {
@@ -155,22 +179,28 @@ async function saveSnapshot(source, destination) {
     } finally {
       snapshot.close();
     }
+    const actorId = approve?.() ?? null;
     linkSync(temporary, destination);
+    return actorId;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-export async function applyWaterReadingPlan(path, plan, destination) {
+export async function applyWaterReadingPlan(path, plan, destination, { approve } = {}) {
   checkPlan(plan);
+  if (approve && (plan.length > 500 || plan.some((row) => Object.keys(row).length !== planFields.length))) {
+    throw new WaterMigrationError('waterMigration.planInvalid', 'Select between 1 and 500 proposed corrections.');
+  }
   // Opening the source read-only first prevents accidentally creating a new file from a mistyped path.
   const source = new DatabaseSync(path, { readOnly: true });
   source.close();
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
+    if (approve) checkApproval(db, plan);
     verifySeries(db, plan);
-    await saveSnapshot(path, destination);
+    const actorId = await saveSnapshot(path, destination, approve);
     db.exec(`CREATE TABLE IF NOT EXISTS reading_corrections (
       id INTEGER PRIMARY KEY,
       reading_id INTEGER NOT NULL,
@@ -185,13 +215,13 @@ export async function applyWaterReadingPlan(path, plan, destination) {
     const update = db.prepare('UPDATE readings SET meter = ? WHERE id = ? AND meter_id = ? AND read_at = ? AND meter = ?');
     const audit = db.prepare(`
       INSERT INTO reading_corrections (reading_id, object_id, changed_at, user_id, old_value, new_value, old_note, new_note)
-      SELECT r.id, m.object_id, ?, NULL, ?, ?, r.note, r.note FROM readings r JOIN meters m ON m.id = r.meter_id WHERE r.id = ?
+      SELECT r.id, m.object_id, ?, ?, ?, ?, r.note, r.note FROM readings r JOIN meters m ON m.id = r.meter_id WHERE r.id = ?
     `);
     for (const row of plan) {
       if (update.run(row.corrected, row.id, row.meterId, row.readAt, row.expected).changes !== 1) {
         throw new Error(`Reading ${row.id} did not match the reviewed plan.`);
       }
-      audit.run(Date.now(), row.expected, row.corrected, row.id);
+      audit.run(Date.now(), actorId, row.expected, row.corrected, row.id);
     }
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'backup_state' AND type = 'table'").get()) {
       db.prepare('UPDATE backup_state SET generation = ? WHERE id = 1').run(randomUUID());
