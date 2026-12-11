@@ -141,17 +141,20 @@ export function parseNumber(text) {
   return Number.isFinite(parsed) ? parsed : NaN;
 }
 
-// A water meter's decimal mark has the same meaning irrespective of the browser's locale.
-// Do not interpret a single comma or dot as a thousands separator for water counter values.
-export function parseWaterReading(text) {
+// Inputs that request ungrouped decimals accept a dot or comma regardless of the browser's locale.
+export function parseDecimalInput(text) {
   const clean = text.trim();
   if (/^\d+(?:[.,]\d+)?$/.test(clean)) return Number(clean.replace(',', '.'));
   return NaN;
 }
 
-export function formatWaterInput(value) {
-  return cached(`water-input:${prefs.locale}`, () => new Intl.NumberFormat(prefs.locale, {
+export const parseWaterReading = parseDecimalInput;
+
+export function formatDecimalInput(value) {
+  return cached(`decimal-input:${prefs.locale}`, () => new Intl.NumberFormat(prefs.locale, {
     useGrouping: false,
     maximumFractionDigits: 20,
   })).format(value);
 }
+
+export const formatWaterInput = formatDecimalInput;

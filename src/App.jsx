@@ -20,6 +20,7 @@ import {
   fetchWaterMigration,
   logout,
   savePreferences,
+  updateGasTariff,
   updateMeter,
   updateObject,
   errorText,
@@ -66,9 +67,10 @@ const PATHS = {
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
   'settings-water': '/settings/water',
+  'settings-energy': '/settings/energy',
 };
 
-const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access', water: 'settings-water' };
+const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access', water: 'settings-water', energy: 'settings-energy' };
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -358,6 +360,12 @@ function Main({ user, auth }) {
     await refreshObject();
   }
 
+  async function saveGasTariff(id, tariff) {
+    const updated = await updateGasTariff(id, tariff);
+    await refreshObject();
+    return updated;
+  }
+
   async function removeMeter(id) {
     await deleteMeter(id);
     await refreshObject();
@@ -467,6 +475,9 @@ function Main({ user, auth }) {
                 onDeleteObject={removeObject}
                 onAddMeter={addMeter}
                 onUpdateMeter={updateMeterInfo}
+                onSaveGasTariff={saveGasTariff}
+                preferredMeterId={meter?.id}
+                dataStale={stale}
                 onDeleteMeter={removeMeter}
                 onRestored={restoredBackup}
               />

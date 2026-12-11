@@ -63,6 +63,7 @@ export const deleteObject = (id) => request(`/api/objects/${id}`, { method: 'DEL
 export const fetchMeters = (objectId) => request(`/api/objects/${objectId}/meters`);
 export const createMeter = (objectId, meter) => request(`/api/objects/${objectId}/meters`, json('POST', meter));
 export const updateMeter = (id, meter) => request(`/api/meters/${id}`, json('PUT', meter));
+export const updateGasTariff = (id, tariff) => request(`/api/meters/${id}/gas-tariff`, json('PUT', { tariff }));
 export const deleteMeter = (id) => request(`/api/meters/${id}`, { method: 'DELETE' });
 
 export const fetchReadings = (objectId) => request(`/api/objects/${objectId}/readings`);
@@ -103,6 +104,8 @@ export const previewReadingCsv = (id, rows) => request(`/api/objects/${id}/readi
 export const mergeReadingCsv = (id, rows, preview) => request(`/api/objects/${id}/readings/import`, json('POST', {
   rows, confirm: 'merge', previewId: preview.previewId,
 }));
+
+export const fetchEnergyPrices = () => request('/api/energy-prices');
 
 export const fetchWaterMigration = () => request('/api/water-migration');
 export const applyWaterMigration = (plan) => request('/api/water-migration', json('POST', { plan }));

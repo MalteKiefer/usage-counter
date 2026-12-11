@@ -316,3 +316,37 @@
   align-items: center;
   gap: 0.55rem;
 }
+
+.settings-energy {
+  display: grid;
+  gap: 1.15rem;
+}
+
+.settings-energy h2,
+.settings-energy .muted {
+  margin: 0;
+}
+
+.energy-tariff-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.energy-tariff-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.energy-tariff-form .settings-field input {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.65rem;
+  font: inherit;
+  font-weight: 450;
+}
+
+.settings-energy :is(.settings-field, .energy-tariff-form > p) {
+  max-width: 40rem;
+}

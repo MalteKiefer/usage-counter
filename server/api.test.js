@@ -305,6 +305,44 @@ test('meters take a serial number, gas is a kind, and serial numbers are checked
   assert.equal((await send('PUT', '/api/meters/9999', { name: 'x' })).status, 404);
 });
 
+test('validates, saves and removes tariffs only on natural gas meters', async () => {
+  const meter = await (await send('POST', `/api/objects/${objectId}/meters`, { kind: 'gas', name: 'Erdgas' })).json();
+  assert.equal(meter.gasTariff, null);
+  const route = `/api/meters/${meter.id}/gas-tariff`;
+  const tariff = {
+    pricePerKwh: 0.1053, annualBasePrice: 0, calorificValue: 11.157, conditionNumber: 0.9486, validFrom: '2024-02-29',
+  };
+  assert.equal((await send('PUT', route, { tariff }, undefined, { 'X-Data-Generation': 'superseded' })).status, 409);
+  for (const bad of [
+    {},
+    { tariff: { ...tariff, pricePerKwh: '0.1053' } },
+    { tariff: { ...tariff, annualBasePrice: -1 } },
+    { tariff: { ...tariff, calorificValue: 0 } },
+    { tariff: { ...tariff, conditionNumber: 0 } },
+    { tariff: { ...tariff, validFrom: '2023-02-29' } },
+    { tariff: { ...tariff, currency: 'USD' } },
+  ]) {
+    const response = await send('PUT', route, bad);
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).error, 'gasTariff.invalid');
+  }
+  assert.equal((await send('PUT', `/api/meters/${meters.oil}/gas-tariff`, { tariff })).status, 422);
+  const saved = await send('PUT', route, { tariff });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).gasTariff, tariff);
+  assert.deepEqual((await getJson(`/api/objects/${objectId}/meters`)).find(({ id }) => id === meter.id).gasTariff, tariff);
+  const renamed = await send('PUT', `/api/meters/${meter.id}`, { name: 'Erdgas Keller' });
+  assert.deepEqual((await renamed.json()).gasTariff, tariff);
+
+  const conversion = await send('PUT', `/api/meters/${meter.id}`, { tank_size: 1000 });
+  assert.equal(conversion.status, 422);
+  assert.equal((await conversion.json()).error, 'gasTariff.removeBeforeTank');
+  assert.equal((await (await send('PUT', route, { tariff: null })).json()).gasTariff, null);
+  assert.equal((await send('PUT', `/api/meters/${meter.id}`, { tank_size: 1000 })).status, 200);
+  assert.equal((await send('PUT', route, { tariff })).status, 422);
+  assert.equal((await send('DELETE', `/api/meters/${meter.id}`)).status, 204);
+});
+
 test('only tank meters take refills, and a gas tank can be added and kept', async () => {
   const direct = await (await send('POST', `/api/objects/${objectId}/meters`, { kind: 'gas', name: 'Gas direkt' })).json();
   assert.equal(direct.tank_size, null);

@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { db } from './db.js';
+import { db, deserializeMeter } from './db.js';
 import { config } from './config.js';
 import { isId } from './validation.js';
 import { isTankMeter } from '../src/lib/meters.js';
@@ -16,6 +16,7 @@ import {
   tankError,
   tankUnitError,
   densityError,
+  gasTariffError,
   readingWallNow,
   observationInput,
   validateReading,
@@ -24,6 +25,7 @@ import {
 } from './rules.js';
 import { BackupError, exportBackup, previewBackup, restoreBackup } from './backup.js';
 import { dataGeneration, recoveryBackup } from './backup-state.js';
+import { getEnergyPrices } from './energy-prices.js';
 import { applyWaterReadingPlan, inspectWaterReadings, WaterMigrationError } from './water-reading-migration.js';
 import { MAX_CSV_ROWS, classifyReadingCsv, exportReadingCsv, insertReadingCsv } from './reading-import.js';
 import { authEnabled, authRouter, checkOrigin, loadUser, requireLogin, sessionView } from './auth.js';
@@ -56,15 +58,16 @@ const stmt = {
   updateObject: db.prepare('UPDATE objects SET name = ?, time_zone = ? WHERE id = ?'),
   removeObject: db.prepare('DELETE FROM objects WHERE id = ?'),
   metersOf: db.prepare(
-    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density FROM meters WHERE object_id = ? ORDER BY id',
+    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters WHERE object_id = ? ORDER BY id',
   ),
   meterById: db.prepare(
-    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density FROM meters WHERE id = ?',
+    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters WHERE id = ?',
   ),
   insertMeter: db.prepare(
     'INSERT INTO meters (object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   ),
   updateMeter: db.prepare('UPDATE meters SET name = ?, serial = ?, tank_size = ?, tank_unit = ?, tank_density = ? WHERE id = ?'),
+  updateGasTariff: db.prepare('UPDATE meters SET gas_tariff = ? WHERE id = ?'),
   removeMeter: db.prepare('DELETE FROM meters WHERE id = ?'),
   readingsOf: db.prepare(`
     SELECT r.id, r.meter_id, m.kind, r.read_at, r.meter, r.tank_level, r.note
@@ -403,6 +406,10 @@ if (authEnabled) {
 }
 app.use('/api', requireLogin, requireGeneration);
 
+app.get('/api/energy-prices', async (_req, res) => {
+  res.json(await getEnergyPrices());
+});
+
 // Objects (houses, flats, ...) and their meters. Tanks belong to meters.
 
 app.get('/api/objects', (req, res) => {
@@ -442,7 +449,7 @@ app.delete('/api/objects/:id', requireAdmin, (req, res) => {
 
 app.get('/api/objects/:id/meters', requireObjectAccess('object', 'viewer'), (req, res) => {
   if (!objectOr404(Number(req.params.id), res)) return;
-  res.json(stmt.metersOf.all(Number(req.params.id)));
+  res.json(stmt.metersOf.all(Number(req.params.id)).map(deserializeMeter));
 });
 
 app.post('/api/objects/:id/meters', requireObjectAccess('object', 'manager'), (req, res) => {
@@ -477,7 +484,7 @@ app.post('/api/objects/:id/meters', requireObjectAccess('object', 'manager'), (r
     body.tank_unit ?? 'l',
     body.tank_density ?? null,
   );
-  res.status(201).json(stmt.meterById.get(Number(info.lastInsertRowid)));
+  res.status(201).json(deserializeMeter(stmt.meterById.get(Number(info.lastInsertRowid))));
 });
 
 app.put('/api/meters/:id', requireObjectAccess('meter', 'manager'), (req, res) => {
@@ -497,6 +504,9 @@ app.put('/api/meters/:id', requireObjectAccess('meter', 'manager'), (req, res) =
     tankUnitError(tankUnit, meter.kind) ??
     densityError(density, meter.kind);
   if (error) return sendProblem(res, 422, error);
+  if (tankSize != null && meter.gas_tariff != null) {
+    return sendError(res, 422, 'gasTariff.removeBeforeTank');
+  }
   const hasEntries = stmt.tankEntries.get(meter.id, meter.id, meter.id).n > 0;
   if (tankSize == null && meter.tank_size != null && hasEntries) {
     return sendError(res, 422, 'tank.hasEntries');
@@ -509,7 +519,18 @@ app.put('/api/meters/:id', requireObjectAccess('meter', 'manager'), (req, res) =
     return sendError(res, 422, 'tankSize.belowLevel', { level: highest });
   }
   stmt.updateMeter.run(name.trim(), serial?.trim() || null, tankSize, tankUnit, density, meter.id);
-  res.json(stmt.meterById.get(meter.id));
+  res.json(deserializeMeter(stmt.meterById.get(meter.id)));
+});
+
+app.put('/api/meters/:id/gas-tariff', requireObjectAccess('meter', 'manager'), (req, res) => {
+  const meter = isId(Number(req.params.id)) ? stmt.meterById.get(Number(req.params.id)) : null;
+  if (!meter) return sendError(res, 404, 'not_found');
+  if (meter.kind !== 'gas' || isTankMeter(meter)) return sendError(res, 422, 'gasTariff.meter');
+  const tariff = req.body?.tariff;
+  const error = gasTariffError(tariff, meter);
+  if (error) return sendProblem(res, 422, error);
+  stmt.updateGasTariff.run(tariff === null ? null : JSON.stringify(tariff), meter.id);
+  res.json(deserializeMeter(stmt.meterById.get(meter.id)));
 });
 
 app.delete('/api/meters/:id', requireObjectAccess('meter', 'manager'), removeById(stmt.removeMeter, 'delete_meter'));

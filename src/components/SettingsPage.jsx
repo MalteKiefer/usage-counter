@@ -6,6 +6,7 @@ import { BackupPanel, MeterPanel, ObjectPanel } from './Panels.jsx';
 import ReadingCsv from './ReadingCsv.jsx';
 import AccessSettings from './AccessSettings.jsx';
 import WaterMigration from './WaterMigration.jsx';
+import EnergySettings from './EnergySettings.jsx';
 import './SettingsPage.css';
 
 const SAMPLE_DATE = { dmy: '11.12.2026', ymd: '2026-12-11', mdy: '12/11/2026' };
@@ -166,10 +167,12 @@ export default function SettingsPage({
   startWithMeterForm = false, onFirstMeterAdded, canManage = true, canCreateObject = true,
   canBackup = true, canAdminister = false, canRecord = true, onImported,
   waterReview, waterError, waterReceipt, waterStale, onRefreshWater, onWaterHistory,
+  onSaveGasTariff, preferredMeterId, dataStale,
 }) {
   const t = useT();
   const headingId = useId();
   const sections = ['appearance', 'meters'];
+  if (canManage) sections.push('energy');
   if (canBackup) sections.push('backup', 'water');
   if (canAdminister) sections.push('access');
   const activeSection = sections.includes(section) ? section : 'appearance';
@@ -203,6 +206,9 @@ export default function SettingsPage({
         />
       ))}
       {activeSection === 'meters' && object && <ReadingCsv key={object.id} object={object} canRecord={canRecord} onImported={onImported} />}
+      {activeSection === 'energy' && <EnergySettings key={object?.id ?? 'new'}
+        object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveGasTariff} stale={dataStale}
+      />}
       {activeSection === 'backup' && <BackupPanel onRestored={onRestored} />}
       {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
         report={waterReview}
