@@ -7,7 +7,7 @@ const quantity = (value, unit, digits) => `${fmt(value, digits)} ${unit}`;
 
 export default function MeterOverview({
   meterName, meterKind, objectName, intervals, readingCount, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
-  meterSelector, tankStatus, timeZone, canRecord, onReviewWater, children,
+  meterSelector, tankStatus, energyCosts, timeZone, canRecord, onReviewWater, children,
 }) {
   const t = useT();
   const { unit, dayUnit, digits } = units;
@@ -29,7 +29,7 @@ export default function MeterOverview({
     }
     return totals;
   }, { count: 0, house: 0, garden: 0 });
-  const showDetails = latest || tankStatus;
+  const showDetails = latest || tankStatus || energyCosts;
   const hasInterval = Boolean(latest);
   const showingWindow = range.days !== null;
   const coverage = hasInterval && showingWindow
@@ -131,6 +131,7 @@ export default function MeterOverview({
             )}
 
             {tankStatus}
+            {energyCosts}
           </aside>
         )}
       </div>

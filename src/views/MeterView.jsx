@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import EntryCard from '../components/EntryCard.jsx';
+import EnergyCosts from '../components/EnergyCosts.jsx';
 import Ledger from '../components/Ledger.jsx';
 import MeterForm from '../components/MeterForm.jsx';
 import RefillForm from '../components/RefillForm.jsx';
@@ -8,6 +9,7 @@ import TankCard from '../components/TankCard.jsx';
 import TankLevelForm from '../components/TankLevelForm.jsx';
 import TankLevelSummary from '../components/TankLevelSummary.jsx';
 import { DAY_MS, buildIntervals, localWallMs, measuredIntervals, wallMs, windowStats } from '../lib/derive.js';
+import { availableOilLitres } from '../lib/energyCosts.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { forecast, gaugePoints, levelHistory, projectTankLevel, tankState, usageSinceRefill } from '../lib/tank.js';
 import { tankUnitLabel, unitsFor } from '../lib/units.js';
@@ -84,6 +86,7 @@ export default function MeterView({
   const { unit, dayUnit } = units;
   const tank = isTankMeter(meter);
   const useTankCounter = meter.kind === 'oil';
+  const naturalGas = meter.kind === 'gas' && !tank;
   const water = meter.kind === 'water';
   const tankSize = meter.tank_size;
   const tankUnit = tankUnitLabel(meter.tank_unit);
@@ -198,6 +201,14 @@ export default function MeterView({
           onReviewWater={waterNeedsReview ? () => onPage('history') : undefined}
           meterSelector={meterSelector}
           tankStatus={tankStatus}
+          energyCosts={(useTankCounter || naturalGas) && <EnergyCosts
+            meter={meter}
+            intervals={visible}
+            timeZone={timeZone}
+            canManage={canManage}
+            onTariffs={() => onPage('settings-energy')}
+            suggestedLitres={availableOilLitres(tankSize, projection?.level ?? state?.level)}
+          />}
           canRecord={canRecord}
           timeZone={timeZone}
         >

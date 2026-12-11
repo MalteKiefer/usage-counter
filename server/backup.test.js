@@ -60,7 +60,7 @@ test('exports the whole database with format and version', async () => {
   assert.match(res.headers.get('content-disposition'), /^attachment; filename="usage-counter-backup-\d{4}-\d{2}-\d{2}\.json"$/);
   const backup = await res.json();
   assert.equal(backup.format, 'usage-counter-backup');
-  assert.equal(backup.version, 3);
+  assert.equal(backup.version, 4);
   assert.equal(backup.data.objects.length, 1);
   assert.equal(backup.data.meters.length, 2);
   assert.equal(backup.data.readings.length, 2);
@@ -223,14 +223,33 @@ test('restore refuses bodies above the 25 MB limit', async () => {
   assert.equal(res.status, 413);
 });
 
-test('backup keeps serial numbers and gas meters', async () => {
+test('backup keeps natural gas tariffs and restores older meters without one', async () => {
   const house = await (await send('POST', '/api/objects', { name: 'Gashaus' })).json();
   const gas = await (await send('POST', `/api/objects/${house.id}/meters`, { kind: 'gas', name: 'Gas', serial: 'G-1' })).json();
+  const tariff = {
+    pricePerKwh: 0.1053, annualBasePrice: 137.5, calorificValue: 11.157, conditionNumber: 0.9486, validFrom: '2024-02-29',
+  };
+  const path = `/api/meters/${gas.id}/gas-tariff`;
+  assert.equal((await send('PUT', path, { tariff })).status, 200);
   const backup = await getJson('/api/backup');
-  assert.equal(backup.data.meters.find((m) => m.id === gas.id).serial, 'G-1');
-  const res = await send('POST', '/api/restore?confirm=replace', backup);
-  assert.equal(res.status, 200);
-  const restored = (await getJson(`/api/objects/${house.id}/meters`)).find((m) => m.id === gas.id);
+  const gasBackup = backup.data.meters.find((m) => m.id === gas.id);
+  assert.deepEqual(gasBackup.gasTariff, tariff);
+  assert.equal(gasBackup.serial, 'G-1');
+  const wrongMeter = structuredClone(backup);
+  wrongMeter.data.meters.find((m) => m.id === gas.id).tank_size = 1000;
+  assert.equal((await send('POST', '/api/restore?confirm=replace', wrongMeter)).status, 422);
+
+  const old = structuredClone(backup);
+  old.version = 3;
+  for (const meter of old.data.meters) delete meter.gasTariff;
+  assert.equal((await send('POST', '/api/restore?confirm=replace', old)).status, 200);
+  const restoredMeter = async () => (await getJson(`/api/objects/${house.id}/meters`)).find((m) => m.id === gas.id);
+  assert.equal((await restoredMeter()).gasTariff, null);
+  const recovery = await getJson('/api/backup/recovery');
+  assert.deepEqual(recovery.data.meters.find((m) => m.id === gas.id).gasTariff, tariff);
+  assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
+  const restored = await restoredMeter();
+  assert.deepEqual(restored.gasTariff, tariff);
   assert.equal(restored.kind, 'gas');
   assert.equal(restored.serial, 'G-1');
 });

@@ -235,3 +235,26 @@
   font-weight: 650;
   margin-block-start: 0.35rem;
 }
+
+.dashboard-energy .dashboard-energy-quantity {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  color: var(--text);
+  font-size: 0.88rem;
+}
+
+.dashboard-energy-quantity input {
+  min-width: 0;
+  max-width: 100%;
+  width: 9.5rem;
+}
+
+.dashboard-energy button {
+  margin-block: 0.55rem 0.45rem;
+  white-space: normal;
+}
+
+.dashboard-energy a {
+  text-decoration: underline;
+}

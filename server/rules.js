@@ -105,6 +105,29 @@ export function densityError(density, kind) {
   return null;
 }
 
+const gasTariffFields = {
+  pricePerKwh: [0, 100],
+  annualBasePrice: [0, MAX_VALUE],
+  calorificValue: [1, 25],
+  conditionNumber: [0.1, 2],
+};
+
+export function gasTariffError(tariff, meter) {
+  if (tariff === null) return null;
+  if (meter.kind !== 'gas' || isTankMeter(meter)) return problem('gasTariff.meter');
+  if (typeof tariff !== 'object' || !tariff || Array.isArray(tariff) ||
+    Object.keys(tariff).length !== Object.keys(gasTariffFields).length + 1 ||
+    typeof tariff.validFrom !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(tariff.validFrom) ||
+    !isRealDateTime(`${tariff.validFrom}T00:00`)) {
+    return problem('gasTariff.invalid');
+  }
+  for (const [field, [min, max]] of Object.entries(gasTariffFields)) {
+    const value = tariff[field];
+    if (!isNumber(value) || value < min || value > max) return problem('gasTariff.invalid');
+  }
+  return null;
+}
+
 export function validateReading({ read_at, meter, tank_level, note }, meterRow, nowWall) {
   const dateError = dateTimeError(read_at, nowWall);
   if (dateError) return dateError;

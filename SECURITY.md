@@ -31,6 +31,17 @@ applying corrections. The command-line water reading migration opens the databas
 plan requires local database access and creates a verified private SQLite snapshot before
 writing. Store that snapshot outside build inputs and protect it like the live database.
 
+## Energy price sources and tariffs
+
+The server downloads published German averages over HTTPS from fixed European
+Commission and Eurostat endpoints. It sends no account details, meter data, addresses
+or postcodes. Outbound requests have time and size limits. The heating oil parser
+reads the required spreadsheet members in memory.
+
+Tariffs are scoped to their properties. Administrators and property managers can
+edit tariffs. Gas tariffs are included in unencrypted data backups and should be
+protected with the rest of the property data.
+
 ## Authentication and diagnostics
 
 Google Workspace OpenID Connect verifies the token signature, the issuer, the hosted domain and the verified email. SAML verifies a signed response against locally configured, time-valid signing certificates and binds the request to the browser. SAML accepts overlapping keys from a second metadata file only for the same identity provider.

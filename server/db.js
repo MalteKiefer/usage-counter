@@ -323,6 +323,14 @@ if (!columnNames('objects').includes('time_zone')) {
 if (!columnNames('refills').includes('currency')) {
   db.exec('ALTER TABLE refills ADD COLUMN currency TEXT');
 }
+if (!columnNames('meters').includes('gas_tariff')) {
+  db.exec(`ALTER TABLE meters ADD COLUMN gas_tariff TEXT
+    CHECK (gas_tariff IS NULL OR (kind = 'gas' AND tank_size IS NULL AND json_valid(gas_tariff)))`);
+}
+
+export function deserializeMeter({ gas_tariff, ...meter }) {
+  return { ...meter, gasTariff: gas_tariff == null ? null : JSON.parse(gas_tariff) };
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS reading_corrections (

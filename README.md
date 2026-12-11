@@ -26,7 +26,8 @@ Record readings, compare measured intervals, and estimate how long a heating oil
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
-| | **Gas** | Cumulative gas readings and optional LPG tank records |
+| | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
+| | **Energy costs** | Estimated oil delivery and natural gas costs, with source and reference period |
 | 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
@@ -55,6 +56,29 @@ Oil levels distinguish recorded gauge values, refill anchors, estimates based on
 and projections based on the observed daily rate. The app shows the last observed tank level
 alongside its estimate, when available. LPG tank levels come from refills and gauge entries in
 litres or kilograms. Consumption in cubic metres stays a separate gas meter measurement.
+
+### Energy prices and cost estimates
+
+- **Heating oil:** Choose a delivery volume in the oil overview. The estimate uses the
+  German average consumer price including taxes from the European Commission's
+  [Weekly Oil Bulletin](https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en).
+  Local offers may vary with delivery location, volume, and conditions.
+- **Natural gas:** In **Settings → Prices and tariffs**, select a meter without an LPG
+  tank and enter the gross tariff price per kWh, annual base charge, effective date,
+  calorific value, and condition number from the gas bill. The app converts measured
+  cubic metres to kWh and adds the base charge in proportion to the measured period.
+  It keeps one tariff per meter. Its rates apply from the effective date.
+- **Gas reference:** The overview includes the German household average for
+  20 to 199 GJ of annual consumption, including taxes, from
+  [Eurostat](https://ec.europa.eu/eurostat/databrowser/view/NRG_PC_202/default/table?lang=en).
+  This is a semiannual reference for natural gas. The estimate based on it
+  uses the published unit price without adding another base charge.
+
+Market prices are in EUR. The overview shows the source and observation date or
+reporting period. The server refreshes public prices as needed and marks cached
+values when a refresh fails. Saved delivery receipts keep the amounts entered
+with the transaction. JSON backups use format 4 to include gas tariffs. The app
+can still restore backups in formats 1 through 3.
 
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times

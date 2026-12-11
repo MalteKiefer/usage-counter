@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { db, deserializeMeter } from './db.js';
 import { dataGeneration, recordRestore } from './backup-state.js';
 import { chronologyKey, validTimeZone } from '../src/lib/time.js';
 import { isId } from './validation.js';
@@ -11,14 +11,15 @@ import {
   tankError,
   tankUnitError,
   densityError,
+  gasTariffError,
   validateReading,
   validateRefill,
   validateTankLevel,
 } from './rules.js';
 
 export const BACKUP_FORMAT = 'usage-counter-backup';
-// Version 3 adds property time zones, UTC timestamps and transaction currencies.
-export const BACKUP_VERSION = 3;
+// Version 4 preserves natural gas tariffs on their meters.
+export const BACKUP_VERSION = 4;
 const MAX_RESTORE_ID = Math.floor(Number.MAX_SAFE_INTEGER / 2);
 
 const METER_KINDS = ['oil', 'water', 'power', 'gas'];
@@ -40,7 +41,7 @@ const TABLES = ['objects', 'meters', 'readings', 'refills', 'tank_levels'];
 
 const EXPORT_QUERIES = {
   objects: 'SELECT id, name, time_zone FROM objects ORDER BY id',
-  meters: 'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density FROM meters ORDER BY id',
+  meters: 'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters ORDER BY id',
   readings: 'SELECT id, meter_id, read_at, meter, tank_level, note FROM readings ORDER BY id',
   refills: 'SELECT id, meter_id, filled_at, meter, liters, total_eur, currency, level_after, note FROM refills ORDER BY id',
   tank_levels: 'SELECT id, meter_id, read_at, level, note FROM tank_levels ORDER BY id',
@@ -71,7 +72,7 @@ export function exportBackup(limit) {
       append(tableSeparator + JSON.stringify(table) + ':[');
       let rowSeparator = '';
       for (const row of db.prepare(sql).iterate()) {
-        append(rowSeparator + JSON.stringify(row));
+        append(rowSeparator + JSON.stringify(table === 'meters' ? deserializeMeter(row) : row));
         rowSeparator = ',';
       }
       append(']');
@@ -183,7 +184,7 @@ export function parseBackup(input) {
     fail('backup.notBackup');
   }
   const body = input.version === 1 && input.data && typeof input.data === 'object' ? upgradeV1(input) : input;
-  if (body.version !== BACKUP_VERSION && body.version !== 2) fail('backup.version', { version: body.version });
+  if (![2, 3, BACKUP_VERSION].includes(body.version)) fail('backup.version', { version: body.version });
   const data = body.data;
   if (!data || typeof data !== 'object') fail('backup.noData');
   for (const table of TABLES) rowsOf(data, table);
@@ -205,7 +206,8 @@ export function parseBackup(input) {
       serialError(m.serial, m.kind) ??
       tankError(m.tank_size ?? null, m.kind) ??
       tankUnitError(m.tank_unit, m.kind) ??
-      densityError(m.tank_density, m.kind)
+      densityError(m.tank_density, m.kind) ??
+      gasTariffError(m.gasTariff ?? null, m)
     );
   });
   for (const m of meters) {
@@ -319,7 +321,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
   const data = parseBackup(body);
   const insertObject = db.prepare('INSERT INTO objects (id, name, time_zone) VALUES (?, ?, ?)');
   const insertMeter = db.prepare(
-    'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const insertReading = db.prepare(
     'INSERT INTO readings (id, meter_id, read_at, meter, tank_level, note) VALUES (?, ?, ?, ?, ?, ?)',
@@ -357,6 +359,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
         m.tank_size ?? null,
         m.tank_unit ?? 'l',
         m.tank_density ?? null,
+        m.gasTariff == null ? null : JSON.stringify(m.gasTariff),
       );
     }
     for (const r of data.readings) {
