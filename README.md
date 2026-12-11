@@ -111,6 +111,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `BACKUP_LIMIT_MB` | `25` | Largest backup that can be exported or restored, 1 to 100 |
 | `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
+| `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
 | `USAGE_COUNTER_VERSION` | `3.0.2` | Image tag used by Docker Compose |
 
@@ -121,10 +122,13 @@ mount these files under `/run/secrets/`.
 
 ### Single sign-on
 
-With `OIDC_ENABLED=true` the app shows a login screen and protects data endpoints with a session.
-`GET /api/session` remains available to report the sign-in state. The app uses OpenID Connect
-with PKCE, state and nonce. Authorized users share the data and keep their own language, number,
-date and currency choices.
+Enable one sign-in method per installation. The app shows a login screen and protects data
+endpoints with a session. `GET /api/session` remains available to report the sign-in state.
+Authorized users share the data and keep their own language, number, date and currency choices.
+
+### OpenID Connect
+
+The app uses PKCE, state and nonce for OpenID Connect sign-in.
 
 | Variable | Meaning |
 |---|---|
@@ -145,7 +149,7 @@ date and currency choices.
 3. In `docker-compose.yml`, uncomment `OIDC_CLIENT_SECRET_FILE`, the service `secrets` block and the top level `secrets` block.
 4. Set `OIDC_ENABLED=true`, the issuer, client ID, redirect URL and allowed mail addresses in `.env`, then run `docker compose up -d`.
 
-#### Google Workspace setup
+#### Google Workspace OpenID Connect setup
 
 1. In a Google Cloud project owned by the Workspace organization, configure the [Google Auth Platform application](https://support.google.com/cloud/answer/10311615) with an **Internal** audience.
 2. Create an OAuth client of type **Web application** and register the exact redirect URI, such as `https://usage.example.com/auth/callback`. Use the same URI for `OIDC_REDIRECT_URL`.
@@ -165,13 +169,47 @@ The app uses Google's fixed issuer for this provider. It validates the ID token 
 the signed `hd` claim with the configured Workspace domain, and requires a verified email on the
 allowlist. See the [Google OpenID Connect guide](https://developers.google.com/identity/openid-connect/openid-connect).
 
-The session cookie is `HttpOnly` and `SameSite=Lax`, and it is `Secure` when the redirect URL uses `https`. Only a hash of the session token is stored. Writes from other origins are refused. Behind a reverse proxy, add the public host name to `ALLOWED_HOSTS`.
+### Google Workspace SAML setup
+
+1. In Google Admin, go to **Apps → Web and mobile apps → Add app → Add custom SAML app**.
+   Download the Google identity provider metadata XML. See the [Google Admin guide](https://support.google.com/a/answer/6087519).
+2. Enter the values below, using the public HTTPS host of your installation.
+
+| Google Admin field | Value |
+|---|---|
+| ACS URL | `https://usage.example.com/auth/saml/callback` |
+| Entity ID | `https://usage.example.com/auth/saml/metadata` |
+| Signed response | Enabled |
+| Name ID format | `EMAIL` (email address) |
+| Name ID | **Basic Information → Primary email** |
+| Start URL, attribute mappings and group membership | Leave empty |
+
+3. Enable the app for the intended users in **User access**. Google Admin controls who can use the
+   SAML app, and Usage Counter allows only the primary email addresses configured below.
+4. Save the downloaded XML as `secrets/google-idp-metadata.xml` for Docker Compose. Uncomment
+   `SAML_IDP_METADATA_FILE` and the `saml_idp_metadata` entries in both Compose secrets blocks.
+   When starting the server directly, set `SAML_IDP_METADATA_FILE` to the path to the downloaded XML.
+5. Apply the environment below, restart the app and start sign-in from Usage Counter.
+
+```dotenv
+OIDC_ENABLED=false
+SAML_ENABLED=true
+SAML_ACS_URL=https://usage.example.com/auth/saml/callback
+OIDC_ALLOWED_EMAILS=alice@example.com,bob@example.com
+ALLOWED_HOSTS=usage.example.com
+```
+
+Update the local metadata file and restart the app when Google rotates its signing certificate.
+The app validates signed responses using the downloaded certificates, checks the issuer, audience
+and recipient, and accepts only responses to a sign-in initiated by the same browser.
+
+Session cookies are `HttpOnly` and `SameSite=Lax`. They are `Secure` for HTTPS sign-in. Only a
+hash of the session token is stored. Behind a reverse proxy, add the public host name to `ALLOWED_HOSTS`.
 
 ## 🔒 Security
 
 > [!WARNING]
-> Without `OIDC_ENABLED=true` the API has **no authentication**. Run it on a trusted host only, keep the loopback binding,
-> or enable single sign-on.
+> When single sign-on is disabled, the API has **no authentication**. Enable single sign-on before exposing the app publicly.
 
 - Requests are rejected unless the Host header matches `localhost`, `127.0.0.1`, `::1` or `ALLOWED_HOSTS`. This blocks DNS rebinding.
 - Security headers: Content-Security-Policy, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.

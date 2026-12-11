@@ -99,3 +99,46 @@ test('OIDC sign-in requires exact openid and email scopes', () => {
   }
   assert.doesNotThrow(() => loadConfig({ ...googleWorkspace, OIDC_SCOPES: 'openid email' }));
 });
+
+test('Google SAML requires an explicit allowlist, HTTPS callback and local metadata', () => {
+  const env = { SAML_ENABLED: 'true', OIDC_ALLOWED_EMAILS: 'alice@example.org' };
+  const pathEnv = { ...env, SAML_IDP_METADATA_FILE: '/missing' };
+  assert.equal(loadConfig({}).saml.enabled, false);
+  assert.throws(() => loadConfig({ SAML_ENABLED: 'yes' }), /SAML_ENABLED/);
+  assert.throws(() => loadConfig({ ...env, OIDC_ENABLED: 'true' }), /either OIDC_ENABLED or SAML_ENABLED/);
+  assert.throws(() => loadConfig({ ...env, OIDC_ALLOWED_EMAILS: '' }), /OIDC_ALLOWED_EMAILS/);
+  assert.throws(() => loadConfig(env), /SAML_IDP_METADATA_FILE/);
+  for (const address of [
+    '', 'http://example.org/auth/saml/callback', 'https://example.org/login',
+    'https://example.org/auth/saml/callback?test=1', 'https://example.org/auth/saml/callback#fragment',
+    'https://user@example.org/auth/saml/callback',
+  ]) {
+    assert.throws(() => loadConfig({ ...pathEnv, SAML_ACS_URL: address }), /SAML_ACS_URL/);
+  }
+});
+
+test('Google SAML rejects malformed XML and non-Google metadata', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'saml-cfg-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'metadata.xml');
+  const env = {
+    SAML_ENABLED: 'true',
+    SAML_ACS_URL: 'https://example.org/auth/saml/callback',
+    SAML_IDP_METADATA_FILE: file,
+    OIDC_ALLOWED_EMAILS: 'alice@example.org',
+  };
+  const ns = 'urn:oasis:names:tc:SAML:2.0:metadata';
+  const descriptor = (issuer, attributes = '') =>
+    `<EntityDescriptor xmlns="${ns}" entityID="${issuer}" ${attributes}/>`;
+  for (const [xml, message] of [
+    ['<!DOCTYPE EntityDescriptor><EntityDescriptor/>', /DTD or entity/],
+    ['<Element', /valid XML/],
+    ['<Element/>', /EntityDescriptor/],
+    [descriptor('https://other.example.org/o/saml2?idpid=test'), /Google Workspace IdP/],
+    [descriptor('https://accounts.google.com/o/saml2?idpid=test', 'validUntil="2000-01-01T00:00:00Z"'), /expired/],
+    [' '.repeat(128 * 1024 + 1), /128 KB/],
+  ]) {
+    fs.writeFileSync(file, xml);
+    assert.throws(() => loadConfig(env), message);
+  }
+});
