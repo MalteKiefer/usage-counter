@@ -21,7 +21,7 @@ export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUn
     setNote('');
     setReadAt(nowLocalInput());
   };
-  const { error, saving, submit, fail } = useSubmit(onSave, reset);
+  const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
   const hasTank = isTankMeter(meter);
   const isMainWater = meter.kind === 'water' && meter.sub_of == null;
@@ -54,51 +54,53 @@ export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUn
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
-      <label>
-        {t('form.dateTime')}
-        <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
-      </label>
-      <label>
-        {label}
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={last ? t('form.last', { v: fmt(last.meter, 3) }) : label}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          required
-        />
-      </label>
-      {gardenMeters.map((gardenMeter) => (
-        <label key={gardenMeter.id}>
-          {gardenMeters.length === 1
-            ? t('form.gardenMeter', { unit })
-            : t('form.namedGardenMeter', { name: gardenMeter.name, unit })}
-          <input
-            type="text"
-            inputMode="decimal"
-            value={gardenValues[gardenMeter.id] ?? ''}
-            onChange={(e) => setGardenValues({ ...gardenValues, [gardenMeter.id]: e.target.value })}
-          />
-        </label>
-      ))}
-      {hasTank && (
+    <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
+      <fieldset className="record-fields" disabled={saving}>
         <label>
-          {t('form.gaugeOpt', { unit: gaugeUnit })}
+          {t('form.dateTime')}
+          <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
+        </label>
+        <label>
+          {label}
           <input
             type="text"
             inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(420, 0) })}
-            value={gauge}
-            onChange={(e) => setGauge(e.target.value)}
+            placeholder={last ? t('form.last', { v: fmt(last.meter, 3) }) : label}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            required
           />
         </label>
-      )}
-      <label>
-        {t('form.note')}
-        <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
+        {gardenMeters.map((gardenMeter) => (
+          <label key={gardenMeter.id}>
+            {gardenMeters.length === 1
+              ? t('form.gardenMeter', { unit })
+              : t('form.namedGardenMeter', { name: gardenMeter.name, unit })}
+            <input
+              type="text"
+              inputMode="decimal"
+              value={gardenValues[gardenMeter.id] ?? ''}
+              onChange={(e) => setGardenValues({ ...gardenValues, [gardenMeter.id]: e.target.value })}
+            />
+          </label>
+        ))}
+        {hasTank && (
+          <label>
+            {t('form.gaugeOpt', { unit: gaugeUnit })}
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={t('form.example', { v: fmt(420, 0) })}
+              value={gauge}
+              onChange={(e) => setGauge(e.target.value)}
+            />
+          </label>
+        )}
+        <label>
+          {t('form.note')}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      </fieldset>
 
       {preview && (
         <div className={`preview ${preview.invalid ? 'invalid' : ''}`}>
@@ -115,11 +117,14 @@ export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUn
           )}
         </div>
       )}
-      {error && <div className="banner error">{error}</div>}
+      {error && <div className="banner error" role="alert">{error}</div>}
 
-      <button type="submit" className="primary" disabled={saving}>
-        {saving ? t('common.saving') : t('form.saveReading')}
-      </button>
+      <div className="record-actions">
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? t('common.saving') : t('form.saveReading')}
+        </button>
+        {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
+      </div>
     </form>
   );
 }

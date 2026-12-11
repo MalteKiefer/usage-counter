@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Reject malformed digit grouping and numeric overflow in entry forms.
 - Consolidate meter summaries around measured consumption, exact coverage, daily rates and a comparison with the preceding interval.
 - Replace bar and area charts with time-scaled lines and a paginated table. Show water splits only where the readings support them.
+- Redesign the application around dedicated overview, meter, history and settings pages. Keep the active property in view and show live format previews before saving display preferences.
 
 ## [3.0.2] 2026-11-08
 

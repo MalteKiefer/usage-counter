@@ -1,23 +1,22 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate, parseNumber } from '../lib/format.js';
-import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
+import { useSubmit } from '../lib/useSubmit.js';
 
 export default function TankCard({ tankSize, unit, equivalent, state, reach, rate, meterUnit, unitDay, lastRefill, sinceRefill, onSaveTank }) {
   const t = useT();
+  const capacityId = useId();
   const [size, setSize] = useState(tankSize ?? '');
-  const [error, setError] = useState(null);
+  const { error, saving, saved, submit, fail } = useSubmit(onSaveTank);
 
-  async function submit(e) {
+  function saveCapacity(e) {
     e.preventDefault();
-    setError(null);
-    try {
-      const value = parseNumber(size);
-      if (Number.isNaN(value)) throw new Error(t('form.invalidNumber'));
-      await onSaveTank(value);
-    } catch (err) {
-      setError(errorText(err, t));
+    const value = parseNumber(size);
+    if (!Number.isFinite(value)) {
+      fail(t('form.invalidNumber'));
+      return;
     }
+    submit(value);
   }
 
   const pct = state && tankSize ? Math.min(100, Math.max(0, (state.level / tankSize) * 100)) : null;
@@ -71,21 +70,23 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
 
       <details className="tank-settings">
         <summary>{t('tank.size')}</summary>
-        <form className="tank-size" onSubmit={submit}>
-          <label>
-            {t('tank.size')} ({unit})
-            <div className="inline">
-              <input
-                type="text"
-                inputMode="decimal"
-                placeholder={t('form.example', { v: fmt(3000, 0) })}
-                value={size}
-                onChange={(e) => setSize(e.target.value)}
-                required
-              />
-              <button type="submit" className="ghost">{t('object.save')}</button>
-            </div>
-          </label>
+        <form className="tank-size" onSubmit={saveCapacity} aria-busy={saving}>
+          <label htmlFor={capacityId}>{t('tank.size')} ({unit})</label>
+          <div className="tank-capacity">
+            <input
+              id={capacityId}
+              type="text"
+              inputMode="decimal"
+              placeholder={t('form.example', { v: fmt(3000, 0) })}
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              disabled={saving}
+              required
+            />
+            <button type="submit" className="ghost" disabled={saving}>
+              {saving ? t('common.saving') : t('common.save')}
+            </button>
+          </div>
         </form>
         {equivalent && (
           <p className="muted small">
@@ -93,6 +94,7 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
           </p>
         )}
         {error && <div className="banner error" role="alert">{error}</div>}
+        {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
       </details>
     </section>
   );

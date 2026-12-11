@@ -1,0 +1,262 @@
+.settings-page {
+  --settings-label-width: minmax(9rem, 0.9fr);
+  --settings-control-width: minmax(11rem, 1.15fr);
+  display: grid;
+  align-content: start;
+  gap: 1.5rem;
+  max-width: 62rem;
+}
+
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-nav button {
+  margin-bottom: -1px;
+  padding: 0.85rem 0.65rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.settings-nav button:hover,
+.settings-nav button[aria-current='page'] {
+  color: var(--accent);
+}
+
+.settings-nav button[aria-current='page'] {
+  border-bottom-color: var(--accent);
+}
+
+.settings-appearance {
+  display: grid;
+  gap: 1.4rem;
+}
+
+.settings-appearance-grid {
+  display: grid;
+  grid-template-columns: minmax(21rem, 1.6fr) minmax(10.5rem, 1fr);
+  align-items: start;
+  gap: clamp(1.25rem, 3vw, 2rem);
+}
+
+.settings-field {
+  display: grid;
+  grid-template-columns: var(--settings-label-width) var(--settings-control-width);
+  align-items: center;
+  gap: 0.65rem 1rem;
+  border-bottom: 1px solid var(--border);
+  padding: 0.8rem 0;
+  font-weight: 600;
+}
+
+.settings-field:first-child {
+  padding-top: 0;
+}
+
+.settings-field select {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.65rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 450;
+}
+
+.settings-preview {
+  border-radius: 0.65rem;
+  background: #eaf2e9;
+  padding: clamp(1rem, 2.5vw, 1.45rem);
+}
+
+.settings-preview h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.25rem;
+}
+
+.settings-preview dl {
+  margin: 0;
+}
+
+.settings-preview dl > div {
+  display: grid;
+  gap: 0.3rem;
+  padding-block: 0.75rem;
+}
+
+.settings-preview dl > div + div {
+  border-top: 1px solid var(--border);
+}
+
+.settings-preview dt {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.settings-preview dd {
+  margin: 0;
+  font-size: 1.11rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.25rem;
+}
+
+.settings-success {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-management {
+  display: grid;
+}
+
+.settings-page .panel {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-management > :last-child:not(:first-child) {
+  margin-top: 1.4rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.4rem;
+}
+
+.settings-management :is(.form, .grid-2) {
+  grid-template-columns: 1fr;
+}
+
+.settings-management .form {
+  max-width: 36rem;
+}
+
+.settings-management .form label {
+  display: grid;
+  grid-template-columns: var(--settings-label-width) var(--settings-control-width);
+  align-items: center;
+  gap: 0.45rem 1rem;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 550;
+}
+
+.settings-management .form label > :is(input, select, span) {
+  grid-column: 2;
+}
+
+.settings-management .form label > :is(input, select) {
+  min-width: 0;
+  font: inherit;
+  font-weight: 450;
+}
+
+.settings-management .form > button {
+  justify-self: start;
+}
+
+.settings-management .form button {
+  white-space: normal;
+}
+
+.settings-management .inline {
+  flex-wrap: wrap;
+}
+
+.settings-create {
+  margin-top: 1rem;
+}
+
+.settings-create summary {
+  width: fit-content;
+  padding: 0.5rem 0;
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.settings-create[open] .panel {
+  padding-top: 0.8rem;
+}
+
+.settings-backup .backup-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  border-block-start: 1px solid var(--border);
+  padding-block: 1rem;
+}
+
+.settings-backup .backup-row h3,
+.settings-backup .backup-row p {
+  margin: 0;
+}
+
+.settings-backup .backup-row p {
+  margin-top: 0.35rem;
+}
+
+.settings-backup .backup-row h3 {
+  font-size: 1rem;
+}
+
+@media (max-width: 790px) {
+  .settings-appearance-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .settings-page {
+    gap: 1.1rem;
+  }
+
+  .settings-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+  }
+
+  .settings-nav button {
+    padding: 0.75rem 0.15rem;
+    text-align: center;
+    font-size: clamp(0.69rem, 3.3vw, 0.82rem);
+    overflow-wrap: normal;
+  }
+
+  .settings-field,
+  .settings-management .form label,
+  .settings-backup .backup-row {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-management .form label > :is(input, select, span) {
+    grid-column: auto;
+  }
+
+  .settings-backup .backup-row button {
+    justify-self: start;
+  }
+}

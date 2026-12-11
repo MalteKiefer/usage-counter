@@ -20,7 +20,7 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
     setNote('');
     setFilledAt(nowLocalInput());
   };
-  const { error, saving, submit, fail } = useSubmit(onSave, reset);
+  const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
   const litersNum = parseNumber(liters);
   const totalNum = parseNumber(total);
@@ -47,56 +47,58 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit}>
-      <label>
-        {t('form.dateTime')}
-        <input type="datetime-local" value={filledAt} onChange={(e) => setFilledAt(e.target.value)} required />
-      </label>
-      <label>
-        {t('form.refillMeter', { unit: meterUnit })}
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={t('form.example', { v: fmt(2119.3, 1) })}
-          value={meter}
-          onChange={(e) => setMeter(e.target.value)}
-        />
-      </label>
-      <label>
-        {t('form.liters')} ({unit})
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={t('form.example', { v: fmt(2500, 0) })}
-          value={liters}
-          onChange={(e) => setLiters(e.target.value)}
-          required
-        />
-      </label>
-      <label>
-        {t('form.total')}
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={t('form.example', { v: fmt(2100.5, 2) })}
-          value={total}
-          onChange={(e) => setTotal(e.target.value)}
-        />
-      </label>
-      <label>
-        {t('form.levelAfter', { unit })}
-        <input
-          type="text"
-          inputMode="decimal"
-          placeholder={t('form.emptyFull')}
-          value={levelAfter}
-          onChange={(e) => setLevelAfter(e.target.value)}
-        />
-      </label>
-      <label>
-        {t('form.note')}
-        <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
+    <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
+      <fieldset className="record-fields" disabled={saving}>
+        <label>
+          {t('form.dateTime')}
+          <input type="datetime-local" value={filledAt} onChange={(e) => setFilledAt(e.target.value)} required />
+        </label>
+        <label>
+          {t('form.refillMeter', { unit: meterUnit })}
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder={t('form.example', { v: fmt(2119.3, 1) })}
+            value={meter}
+            onChange={(e) => setMeter(e.target.value)}
+          />
+        </label>
+        <label>
+          {t('form.liters')} ({unit})
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder={t('form.example', { v: fmt(2500, 0) })}
+            value={liters}
+            onChange={(e) => setLiters(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          {t('form.total')}
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder={t('form.example', { v: fmt(2100.5, 2) })}
+            value={total}
+            onChange={(e) => setTotal(e.target.value)}
+          />
+        </label>
+        <label>
+          {t('form.levelAfter', { unit })}
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder={t('form.emptyFull')}
+            value={levelAfter}
+            onChange={(e) => setLevelAfter(e.target.value)}
+          />
+        </label>
+        <label>
+          {t('form.note')}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      </fieldset>
 
       {pricePerLiter !== null && Number.isFinite(pricePerLiter) && (
         <div className="preview">
@@ -104,11 +106,14 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
           <span className="muted"> {t('form.perLiter', { unit })}</span>
         </div>
       )}
-      {error && <div className="banner error">{error}</div>}
+      {error && <div className="banner error" role="alert">{error}</div>}
 
-      <button type="submit" className="primary" disabled={saving}>
-        {saving ? t('common.saving') : t('form.saveRefill')}
-      </button>
+      <div className="record-actions">
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? t('common.saving') : t('form.saveRefill')}
+        </button>
+        {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
+      </div>
     </form>
   );
 }

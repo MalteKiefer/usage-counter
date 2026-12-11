@@ -5,9 +5,9 @@ import { fmt, fmtDateTime, fmtShortDate, fmtWallDate } from '../lib/format.js';
 import { useT } from '../i18n.js';
 import './ChartTabs.css';
 
-const axis = { stroke: 'var(--muted)', fontSize: 11, tickLine: false, axisLine: false };
+const axis = { stroke: 'var(--muted)', fontSize: 12, tickLine: false, axisLine: false };
 const seriesLabels = { total: 'trend.total', house: 'trend.house', garden: 'trend.garden', level: 'trend.tank' };
-const seriesColors = { total: 'var(--teal)', house: 'var(--teal)', garden: 'var(--flame)', level: '#7dd3fc' };
+const seriesColors = { total: 'var(--accent)', house: 'var(--accent)', garden: '#8b5500', level: '#235579' };
 const HALF_DAY_MS = 43_200_000;
 const ROWS_PER_PAGE = 10;
 
@@ -23,6 +23,7 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
   const headingId = useId();
   const descriptionId = useId();
   const [active, setActive] = useState('usage');
+  const [view, setView] = useState('line');
   const usage = useMemo(() => usageTrend(intervals), [intervals]);
   const tankLevels = useMemo(() => tankTrend(levels), [levels]);
   const choices = [
@@ -38,46 +39,50 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
   const hasData = selected.data.some((row) => selected.keys.some((key) => row[key] != null));
 
   return (
-    <section className="card trend" aria-labelledby={headingId}>
-      <div className="ledger-head trend-heading">
-        <h2 id={headingId}>{t('trend.title')}</h2>
+    <section className="trend" aria-labelledby={headingId}>
+      <header className="trend-heading">
+        <h2 id={headingId}>{t(selected.id === 'tank' ? 'trend.tankTitle' : 'trend.title')}</h2>
+        <div className="trend-display" role="group" aria-label={t('trend.display')}>
+          <button type="button" aria-pressed={view === 'line'} onClick={() => setView('line')}>{t('trend.line')}</button>
+          <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('trend.table')}</button>
+        </div>
+      </header>
+      <div className="trend-description">
         {choices.length > 1 && (
-          <div className="tabs" role="group" aria-label={t('trend.choice')}>
-            {choices.map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={selected.id === id}
-                className={selected.id === id ? 'active' : ''}
-                onClick={() => setActive(id)}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
+          <label className="trend-series-control">
+            {t('trend.choice')}
+            <select value={selected.id} onChange={(event) => setActive(event.target.value)}>
+              {choices.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
+            </select>
+          </label>
         )}
+        <p className="muted small" id={descriptionId}>{t(selected.hint)}</p>
       </div>
-      <p className="muted small" id={descriptionId}>{t(selected.hint)}</p>
 
-      {hasData ? (
-        <>
-          <ul className="trend-legend" aria-label={t('trend.series')}>
-            {selected.keys.map((key) => (
-              <li key={key}>
-                <span className={`trend-swatch trend-swatch-${key}`} style={{ borderColor: seriesColors[key] }} aria-hidden="true" />
-                {t(seriesLabels[key])} <span className="muted">({selected.unit})</span>
-              </li>
-            ))}
-          </ul>
-          <div className="trend-plot">
-            <TrendPlot chart={selected} describedBy={descriptionId} t={t} />
-          </div>
-        </>
-      ) : (
-        <p className="empty">{t('trend.empty')}</p>
+      {view === 'line' && (
+        hasData ? (
+          <>
+            {selected.keys.length > 1 ? (
+              <ul className="trend-legend" aria-label={t('trend.series')}>
+                {selected.keys.map((key) => (
+                  <li key={key}>
+                    <span className={`trend-swatch trend-swatch-${key}`} style={{ borderColor: seriesColors[key] }} aria-hidden="true" />
+                    {t(seriesLabels[key])} <span className="muted">({selected.unit})</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="trend-unit">{selected.unit}</p>}
+            <div className="trend-plot">
+              <TrendPlot chart={selected} describedBy={descriptionId} t={t} />
+            </div>
+          </>
+        ) : <p className="empty">{t('trend.empty')}</p>
       )}
-
-      {selected.data.length > 0 && <TrendDetails key={selected.id} chart={selected} t={t} />}
+      {view === 'table' && (
+        selected.data.length > 0
+          ? <TrendDetails key={selected.id} chart={selected} t={t} />
+          : <p className="empty">{t('trend.emptyTable')}</p>
+      )}
     </section>
   );
 }
@@ -124,7 +129,7 @@ function TrendPlot({ chart, describedBy, t }) {
           tickFormatter={(value) => fmt(value, chart.digits)}
         />
         <Tooltip
-          contentStyle={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8 }}
+          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8 }}
           labelStyle={{ color: 'var(--text)', whiteSpace: 'normal' }}
           labelFormatter={(value) => {
             const point = pointByTime.get(Number(value));
@@ -153,7 +158,6 @@ function TrendPlot({ chart, describedBy, t }) {
 }
 
 function TrendDetails({ chart, t }) {
-  const [open, setOpen] = useState(false);
   const [page, setPage] = useState(0);
   const pages = Math.ceil(chart.data.length / ROWS_PER_PAGE);
   const currentPage = Math.min(page, pages - 1);
@@ -161,45 +165,40 @@ function TrendDetails({ chart, t }) {
   const rows = chart.data.slice(Math.max(0, end - ROWS_PER_PAGE), end).reverse();
 
   return (
-    <details className="trend-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>{t('trend.values')}</summary>
-      {open && (
-        <>
-          <div className="table-wrap">
-            <table aria-label={t('trend.values')}>
-              <thead>
-                <tr>
-                  <th scope="col">{t(chart.id === 'tank' ? 'col.date' : 'trend.interval')}</th>
-                  {chart.keys.map((key) => (
-                    <th scope="col" className="num" key={key}>{t(seriesLabels[key])} ({chart.unit})</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.time}>
-                    <th scope="row">{formatPoint(row, t)}</th>
-                    {chart.keys.map((key) => (
-                      <td className="num" key={key}>{row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits)}</td>
-                    ))}
-                  </tr>
+    <div className="trend-details">
+      <div className="table-wrap" role="region" aria-label={t('trend.values')} tabIndex={0}>
+        <table aria-label={t('trend.values')}>
+          <thead>
+            <tr>
+              <th scope="col">{t(chart.id === 'tank' ? 'col.date' : 'trend.interval')}</th>
+              {chart.keys.map((key) => (
+                <th scope="col" className="num" key={key}>{t(seriesLabels[key])} ({chart.unit})</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.time}>
+                <th scope="row">{formatPoint(row, t)}</th>
+                {chart.keys.map((key) => (
+                  <td className="num" key={key}>{row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits)}</td>
                 ))}
-              </tbody>
-            </table>
-          </div>
-          {pages > 1 && (
-            <div className="trend-pagination">
-              <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
-                {t('trend.newer')}
-              </button>
-              <span role="status" className="muted small">{t('trend.page', { page: currentPage + 1, pages })}</span>
-              <button type="button" className="ghost" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>
-                {t('trend.older')}
-              </button>
-            </div>
-          )}
-        </>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div className="trend-pagination">
+          <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+            {t('trend.newer')}
+          </button>
+          <span role="status" className="muted small">{t('trend.page', { page: currentPage + 1, pages })}</span>
+          <button type="button" className="ghost" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>
+            {t('trend.older')}
+          </button>
+        </div>
       )}
-    </details>
+    </div>
   );
 }

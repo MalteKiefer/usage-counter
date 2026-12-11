@@ -40,6 +40,10 @@ zone such as `Europe/Berlin`. The API uses the server's time zone when the heade
 Period totals include complete intervals between readings. The overview shows the actual
 measurement dates, so gaps at the edges of a selected period stay visible.
 
+Use the sidebar to switch between the overview, meter entry, reading history, and settings.
+Settings groups appearance, property and meter management, and backup and restore. The
+appearance page previews number, date, and currency formats before saving them.
+
 LPG tank levels come from refills and gauge entries in litres or kilograms. The gas meter
 records consumption in cubic metres. The oil forecast uses an oil counter measured in litres.
 

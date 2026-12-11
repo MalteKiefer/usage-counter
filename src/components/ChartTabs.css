@@ -2,51 +2,96 @@
   min-width: 0;
 }
 
+.trend-heading,
+.trend-description,
+.trend-series-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.85rem;
+}
+
 .trend-heading {
-  margin-bottom: 8px;
+  justify-content: space-between;
+  margin-bottom: 0.8rem;
+}
+
+.trend-heading h2 {
+  font-size: clamp(1.12rem, 1.8vw, 1.44rem);
+  font-weight: 670;
+}
+
+.trend-description p {
+  margin: 0;
+}
+
+.trend-series-control {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.trend-series-control select {
+  width: auto;
+  max-width: 100%;
+}
+
+.trend-display {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 2px;
+}
+
+.trend-display button {
+  background: transparent;
+  border: 0;
+  border-radius: 0.35rem;
+  padding: 0.42rem 0.68rem;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.trend-display button[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+}
+
+.trend-unit,
+.trend-legend {
+  margin: 1.05rem 0 0.35rem;
+  font-size: 0.82rem;
+  color: var(--muted);
 }
 
 .trend-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
+  gap: 0.35rem 1rem;
   padding: 0;
-  margin: 16px 0 8px;
   list-style: none;
-  font-size: 0.82rem;
 }
 
 .trend-swatch {
   display: inline-block;
   vertical-align: middle;
   width: 18px;
-  margin-right: 6px;
-  border-top: 2px solid;
+  margin-inline-end: 6px;
+  border-block-start: 2px solid;
 }
 
 .trend-swatch-garden {
-  border-top-style: dashed;
+  border-block-start-style: dashed;
 }
 
 .trend-plot {
   min-width: 0;
-  height: clamp(14rem, 27vw, 19rem);
+  height: clamp(15rem, 27vw, 22rem);
   overflow: clip;
 }
 
 .trend-details {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-  margin-top: 12px;
-}
-
-.trend-details summary {
-  cursor: pointer;
-  width: fit-content;
-}
-
-.trend-details .table-wrap {
-  margin-top: 10px;
+  margin-block-start: 1rem;
 }
 
 .trend-details tbody th {
@@ -63,8 +108,8 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px 12px;
-  margin-top: 12px;
+  gap: 0.5rem 0.75rem;
+  margin-block-start: 0.75rem;
 }
 
 @media (max-width: 520px) {
@@ -75,7 +120,7 @@
 
   .trend-details th,
   .trend-details td {
-    padding: 8px 6px;
+    padding: 0.5rem 0.38rem;
     white-space: normal;
   }
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import EntryCard from '../components/EntryCard.jsx';
 import Ledger from '../components/Ledger.jsx';
 import MeterForm from '../components/MeterForm.jsx';
@@ -7,13 +7,13 @@ import MeterOverview from '../components/MeterOverview.jsx';
 import TankCard from '../components/TankCard.jsx';
 import TankLevelForm from '../components/TankLevelForm.jsx';
 import { DAY_MS, buildIntervals, localWallMs, measuredIntervals, wallMs, windowStats } from '../lib/derive.js';
-import { fmt, fmtDateTime, fmtMoney } from '../lib/format.js';
+import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { forecast, levelHistory, tankState, usageSinceRefill } from '../lib/tank.js';
-import { tankUnitLabel } from '../lib/units.js';
+import { tankUnitLabel, unitsFor } from '../lib/units.js';
 import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter } from '../lib/meters.js';
-import { unitsFor } from '../lib/units.js';
 import { pairWater } from '../lib/water.js';
 import { useT } from '../i18n.js';
+import './Dashboard.css';
 
 const RATE_DAYS = 90;
 const ChartTabs = lazy(() => import('../components/ChartTabs.jsx'));
@@ -71,9 +71,13 @@ const gaugeColumns = (tankUnit) => [
 ];
 
 // One meter of the selected object. Its readings, charts and forms; a tank belongs to its meter.
-export default function MeterView({ meter, meters, readings, refills, tankLevels, range, ranges, onRange, actions }) {
+export default function MeterView({
+  meter, meters, readings, refills, tankLevels, range, ranges, onRange, actions,
+  page = 'overview', objectName, onPage, meterSelector,
+}) {
   const t = useT();
-  const units = useMemo(() => unitsFor(meter.kind, t), [meter.kind, t]);
+  const headingId = useId();
+  const units = unitsFor(meter.kind, t);
   const { unit, dayUnit } = units;
   const tank = isTankMeter(meter);
   const useTankCounter = meter.kind === 'oil';
@@ -142,6 +146,109 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
     });
   }, [levels, range.days, nowWall]);
 
+  if (page === 'overview') {
+    const tankStatus = tank && (
+      <section>
+        <h2>{t('trend.tank')}</h2>
+        {state
+          ? <>
+              <p className="dashboard-detail-value">{fmt(state.level)} {tankUnit}</p>
+              <p className="dashboard-note">{t('tank.approx', { date: fmtDateTime(state.asOf) })}</p>
+            </>
+          : <p className="dashboard-note">{t('tank.needs')}</p>}
+        {reach && <p className="dashboard-note">{t('tank.reach', {
+          date: fmtWallDate(reach.runsOut),
+          days: fmt(Math.round(reach.daysLeft)),
+          rate: `${fmt(rate)} ${dayUnit}`,
+        })}</p>}
+      </section>
+    );
+    return (
+      <div className="dashboard">
+        <MeterOverview
+          meterName={meter.name}
+          meterKind={meter.kind}
+          objectName={objectName}
+          intervals={visible}
+          lastReading={mine.at(-1)}
+          units={units}
+          hasGarden={hasGarden}
+          range={range}
+          ranges={ranges}
+          onRange={onRange}
+          onAddReading={() => onPage('meters')}
+          meterSelector={meterSelector}
+          tankStatus={tankStatus}
+        >
+          <Suspense fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
+            <ChartTabs intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit} hasGarden={hasGarden} tank={tank} />
+          </Suspense>
+        </MeterOverview>
+      </div>
+    );
+  }
+
+  const pageHeader = (
+    <header className="dashboard-page-header">
+      <p className="dashboard-context">{objectName} <span aria-hidden="true">/</span> {meter.name}</p>
+      <div className="dashboard-page-title">
+        <h1 id={headingId}>{t(page === 'history' ? 'ledger.title' : 'dashboard.metersTitle')}</h1>
+        {meterSelector}
+      </div>
+    </header>
+  );
+
+  if (page === 'history') {
+    const ledgerTabs = tank
+      ? [
+          {
+            id: 'readings',
+            label: t('ledger.readings'),
+            endpoint: 'readings',
+            rows: withIntervals(mine, intervals),
+            columns: readingColumns(units, [anzeigerColumn(tankUnit)]),
+          },
+          { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit) },
+          { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit) },
+        ]
+      : hasGarden
+        ? [
+            {
+              id: 'readings',
+              label: t('ledger.main'),
+              endpoint: 'readings',
+              rows: withIntervals(mine, intervals),
+              columns: readingColumns(units),
+            },
+            ...gardenMeters.map((gardenMeter) => {
+              const rows = readingsByMeter.get(gardenMeter.id) ?? [];
+              return {
+                id: `garden-${gardenMeter.id}`,
+                label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
+                endpoint: 'readings',
+                rows: withIntervals(rows, buildIntervals(rows)),
+                columns: readingColumns(units),
+              };
+            }),
+          ]
+        : [
+            {
+              id: 'readings',
+              label: t('ledger.readings'),
+              endpoint: 'readings',
+              rows: withIntervals(mine, intervals),
+              columns: readingColumns(units),
+            },
+          ];
+
+    return (
+      <div className="dashboard">
+        {pageHeader}
+        <Ledger tabs={ledgerTabs} onDelete={actions.remove} headingId={headingId} />
+      </div>
+    );
+  }
+
   const meterForm = (
     <MeterForm
       meter={meter}
@@ -168,69 +275,13 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
       ]
     : [{ id: 'reading', label: t('form.reading'), node: meterForm }];
 
-  const ledgerTabs = tank
-    ? [
-        {
-          id: 'readings',
-          label: t('ledger.readings'),
-          endpoint: 'readings',
-          rows: withIntervals(mine, intervals),
-          columns: readingColumns(units, [anzeigerColumn(tankUnit)]),
-        },
-        { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit) },
-        { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit) },
-      ]
-    : hasGarden
-      ? [
-          {
-            id: 'readings',
-            label: t('ledger.main'),
-            endpoint: 'readings',
-            rows: withIntervals(mine, intervals),
-            columns: readingColumns(units),
-          },
-          ...gardenMeters.map((gardenMeter) => {
-            const rows = readingsByMeter.get(gardenMeter.id) ?? [];
-            return {
-              id: `garden-${gardenMeter.id}`,
-              label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
-              endpoint: 'readings',
-              rows: withIntervals(rows, buildIntervals(rows)),
-              columns: readingColumns(units),
-            };
-          }),
-        ]
-      : [
-          {
-            id: 'readings',
-            label: t('ledger.readings'),
-            endpoint: 'readings',
-            rows: withIntervals(mine, intervals),
-            columns: readingColumns(units),
-          },
-        ];
-
   return (
-    <div className="view">
-      <MeterOverview
-        meterName={meter.name}
-        intervals={visible}
-        lastReading={mine.at(-1)}
-        units={units}
-        hasGarden={hasGarden}
-        range={range}
-        ranges={ranges}
-        onRange={onRange}
-      />
-      <Suspense fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
-        <ChartTabs intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit} hasGarden={hasGarden} tank={tank} />
-      </Suspense>
-
+    <div className="dashboard">
+      {pageHeader}
       {tank ? (
-        <div className="split">
+        <div className="dashboard-entry-split">
           <EntryCard tabs={entryTabs} />
           <TankCard
-            key={`${meter.id}-${tankSize}`}
             tankSize={tankSize}
             unit={tankUnit}
             equivalent={tankEquivalent}
@@ -245,10 +296,8 @@ export default function MeterView({ meter, meters, readings, refills, tankLevels
           />
         </div>
       ) : (
-        <EntryCard tabs={entryTabs} />
+        <div className="dashboard-entry-form"><EntryCard tabs={entryTabs} /></div>
       )}
-
-      <Ledger tabs={ledgerTabs} onDelete={actions.remove} />
     </div>
   );
 }

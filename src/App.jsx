@@ -22,10 +22,9 @@ import {
   updateObject,
   errorText,
 } from './api.js';
-import { BackupPanel, MeterPanel, ObjectPanel, SettingsPanel } from './components/Panels.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
-import Modal from './components/Modal.jsx';
+import SettingsPage from './components/SettingsPage.jsx';
 import { I18nContext, translator } from './i18n.js';
 import { loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
@@ -48,13 +47,28 @@ const DELETE_ENDPOINTS = {
   'tank-levels': deleteTankLevel,
 };
 
-const PANEL_TITLES = {
-  'object-new': 'object.new',
-  'object-edit': 'object.edit',
-  meters: 'meter.manage',
-  backup: 'backup.button',
-  settings: 'settings.title',
+const NAVIGATION = [
+  { page: 'overview', icon: 'home', label: 'nav.overview' },
+  { page: 'meters', icon: 'gauge', label: 'nav.meters' },
+  { page: 'history', icon: 'file-description', label: 'nav.history' },
+  { page: 'settings', icon: 'settings', label: 'settings.title' },
+];
+
+const PATHS = {
+  overview: '/',
+  meters: '/meters',
+  history: '/history',
+  settings: '/settings',
+  'settings-meters': '/settings/meters',
+  'settings-backup': '/settings/backup',
 };
+
+const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup' };
+
+function pageFromLocation() {
+  const path = window.location.pathname.replace(/\/$/, '') || '/';
+  return Object.keys(PATHS).find((page) => PATHS[page] === path) ?? 'overview';
+}
 
 async function loadObjectData(id) {
   const [meters, readings, refills, levels] = await Promise.all([
@@ -79,7 +93,7 @@ export default function App() {
   }, []);
 
   if (sessionError) return <div className="banner error">{errorText(sessionError, t)}</div>;
-  if (!session) return null;
+  if (!session) return <p className="app-loading" role="status">{t('app.loading')}</p>;
   if (session.auth.enabled && !session.user) {
     return (
       <I18nContext.Provider value={t}>
@@ -104,28 +118,45 @@ function Main({ user }) {
   const [dataVersion, setDataVersion] = useState(0);
   const [meterId, setMeterId] = useState(null);
   const [range, setRange] = useState(RANGES.at(-1));
-  const [panel, setPanel] = useState(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [page, setPage] = useState(pageFromLocation);
   const [error, setError] = useState(null);
-  const menuToggle = useRef(null);
+  const content = useRef(null);
+  const focusPage = useRef(false);
   const objectLoader = useRef(null);
   const objectListRequest = useRef(0);
 
+  const settingsSection = Object.keys(SETTINGS_PAGES).find((section) => SETTINGS_PAGES[section] === page);
+  const activePage = settingsSection ? 'settings' : page;
+
   useEffect(() => {
-    if (!menuOpen) return undefined;
-    const close = (e) => {
-      if (!e.target.closest?.('.menu')) setMenuOpen(false);
+    const readLocation = () => {
+      focusPage.current = true;
+      setPage(pageFromLocation());
     };
-    const onKey = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
+    window.addEventListener('popstate', readLocation);
+    return () => window.removeEventListener('popstate', readLocation);
+  }, []);
+
+  useEffect(() => {
+    if (focusPage.current) {
+      focusPage.current = false;
+      content.current?.focus();
+      window.scrollTo(0, 0);
+    }
+  }, [page]);
+
+  function navigate(nextPage) {
+    if (nextPage === page) return;
+    window.history.pushState(null, '', PATHS[nextPage]);
+    focusPage.current = !settingsSection || !Object.values(SETTINGS_PAGES).includes(nextPage);
+    setPage(nextPage);
+  }
+
+  function followLink(event, nextPage) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(nextPage);
+  }
 
   const object = objects?.find((o) => o.id === objectId) ?? null;
   const activeObjectId = object?.id ?? null;
@@ -134,8 +165,9 @@ function Main({ user }) {
 
   useEffect(() => {
     document.documentElement.lang = prefs.lang;
-    document.title = t('app.title');
-  }, [prefs.lang, t]);
+    const label = NAVIGATION.find((item) => item.page === activePage).label;
+    document.title = `${t(label)} | ${t('app.title')}`;
+  }, [activePage, prefs.lang, t]);
 
   const refreshObjects = useCallback((preferredId) => {
     const request = ++objectListRequest.current;
@@ -193,10 +225,12 @@ function Main({ user }) {
     if (loader?.id === activeObjectId && loader.version === dataVersion) return loader.refresh();
   }
 
-  function changePrefs(next) {
-    savePrefs(next);
-    setPrefs(next);
-    if (user) queuePrefs(() => savePreferences(next)).catch(setError);
+  async function changePrefs(next) {
+    await queuePrefs(async () => {
+      if (user) await savePreferences(next);
+      savePrefs(next);
+      setPrefs(next);
+    });
   }
 
   async function signOut() {
@@ -207,15 +241,6 @@ function Main({ user }) {
       setError(err);
     }
   }
-
-  // Focus moves to the menu button first, so the dialog returns focus there when it closes.
-  function openPanel(name) {
-    menuToggle.current?.focus();
-    setMenuOpen(false);
-    setPanel(name);
-  }
-
-  const closePanel = useCallback(() => setPanel(null), []);
 
   const actions = {
     // Several meters at one moment go in one request, so either all or none are saved.
@@ -287,117 +312,80 @@ function Main({ user }) {
     await refreshObject();
   }
 
+  const meterSelector = data?.meters.length > 1 && (
+    <label className="shell-meter-select">
+      <span className="visually-hidden">{t('nav.meter')}</span>
+      <select value={meter?.id ?? ''} onChange={(event) => setMeterId(Number(event.target.value))}>
+        {data.meters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label>
+  );
+
   return (
     <I18nContext.Provider value={t}>
       <ConfirmProvider t={t}>
-      <div className="app" lang={prefs.lang}>
-        <header className="appbar">
-          <h1 className="brand">
-            <span className="flame">🔥</span> {t('app.title')}
-          </h1>
-          {user && (
-            <div className="user">
-              {user.picture && <img src={user.picture} alt="" width="28" height="28" />}
-              <span className="user-name">{user.name}</span>
-              <button className="ghost" onClick={signOut}>{t('user.logout')}</button>
-            </div>
-          )}
-          <div className="menu">
-            <button
-              ref={menuToggle}
-              className="ghost"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {t('menu.manage')} ▾
-            </button>
-              {menuOpen && (
-                <div className="menu-list" role="menu">
-                  {object && (
-                    <button role="menuitem" onClick={() => openPanel('object-edit')}>{t('object.edit')}</button>
-                  )}
-                  {data && (
-                    <button role="menuitem" onClick={() => openPanel('meters')}>{t('meter.manage')}</button>
-                  )}
-                  <button role="menuitem" onClick={() => openPanel('backup')}>{t('backup.button')}</button>
-                  <button role="menuitem" onClick={() => openPanel('settings')}>{t('settings.title')}</button>
-                </div>
-              )}
-            </div>
-        </header>
-
-        <section className="card toolbar">
-          <div className="object-controls">
-            <label>
-              {t('object.label')}
+        <a className="skip-link" href="#main-content">{t('nav.skip')}</a>
+        <div className="app-shell" lang={prefs.lang}>
+          <aside className="app-sidebar">
+            <a className="brand" href={PATHS.overview} onClick={(event) => followLink(event, 'overview')}>
+              <img src="/icons/droplet.svg" width="26" height="26" alt="" />
+              {t('app.title')}
+            </a>
+            <label className="object-picker">
+              <span>{t('object.label')}</span>
               <select
                 value={objectId ?? ''}
-                onChange={(e) => setObjectId(Number(e.target.value))}
+                onChange={(event) => setObjectId(Number(event.target.value))}
                 disabled={!objects?.length}
               >
-                {objects?.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
+                {!objects?.length && <option value="">{t('nav.noObject')}</option>}
+                {objects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
-            <button className={object ? 'ghost' : 'primary'} onClick={() => openPanel('object-new')}>+ {t('object.new')}</button>
-          </div>
-          {data?.meters.length > 0 && (
-            <nav className="tabs main-tabs" role="tablist" aria-label={t('meter.manage')}>
-              {data.meters.map((m) => (
-                <button
-                  key={m.id}
-                  role="tab"
-                  aria-selected={meter?.id === m.id}
-                  className={meter?.id === m.id ? 'active' : ''}
-                  onClick={() => setMeterId(m.id)}
+            <nav className="app-nav" aria-label={t('nav.title')}>
+              {NAVIGATION.map((item) => (
+                <a
+                  key={item.page}
+                  href={PATHS[item.page]}
+                  aria-current={activePage === item.page ? 'page' : undefined}
+                  onClick={(event) => followLink(event, item.page)}
                 >
-                  {m.name}
-                  {m.name !== t(`kind.${m.kind}`) && <span className="small"> · {t(`kind.${m.kind}`)}</span>}
-                </button>
+                  <img src={`/icons/${item.icon}.svg`} alt="" width="21" height="21" />
+                  <span>{t(item.label)}</span>
+                </a>
               ))}
             </nav>
-          )}
-        </section>
+            <div className="sidebar-footer">
+              {user && (
+                <div className="sidebar-account">
+                  {user.picture && <img src={user.picture} alt="" width="28" height="28" />}
+                  <span>{user.name}</span>
+                  <button type="button" className="ghost" onClick={signOut}>{t('user.logout')}</button>
+                </div>
+              )}
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('footer.version')} {__APP_VERSION__}</a>
+            </div>
+          </aside>
 
-        {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
-
-        {panel && (
-          <Modal title={t(PANEL_TITLES[panel])} onClose={closePanel}>
-            {panel === 'object-new' && <ObjectPanel onSave={saveObject} onClose={closePanel} />}
-            {panel === 'object-edit' && object && (
-              <ObjectPanel
-                key={object.id}
+          <main className="app-main" id="main-content" ref={content} tabIndex={-1}>
+            {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
+            {settingsSection ? (
+              <SettingsPage
+                section={settingsSection}
+                onSection={(section) => navigate(SETTINGS_PAGES[section])}
+                prefs={prefs}
+                onSavePrefs={changePrefs}
                 object={object}
-                onSave={saveObject}
-                onDelete={removeObject}
-                onClose={closePanel}
+                loadingObjects={!objects && !error}
+                meters={data?.meters ?? null}
+                onSaveObject={saveObject}
+                onDeleteObject={removeObject}
+                onAddMeter={addMeter}
+                onUpdateMeter={updateMeterInfo}
+                onDeleteMeter={removeMeter}
+                onRestored={restoredBackup}
               />
-            )}
-            {panel === 'meters' && data && (
-              <MeterPanel
-                meters={data.meters}
-                onAdd={addMeter}
-                onUpdate={updateMeterInfo}
-                onDelete={removeMeter}
-              />
-            )}
-            {panel === 'backup' && <BackupPanel onRestored={restoredBackup} onClose={closePanel} />}
-            {panel === 'settings' && (
-              <SettingsPanel prefs={prefs} onChange={changePrefs} onClose={closePanel} />
-            )}
-          </Modal>
-        )}
-
-        {objects && !object && <p className="muted">{t('app.noObject')}</p>}
-        {!error && (!objects || (object && !data)) && <p className="muted" role="status">{t('app.loading')}</p>}
-
-        {data && (
-          <>
-            {data.meters.length === 0 && <p className="muted">{t('app.noMeter')}</p>}
-            {meter && (
+            ) : meter ? (
               <MeterView
                 key={meter.id}
                 meter={meter}
@@ -409,17 +397,28 @@ function Main({ user }) {
                 ranges={RANGES}
                 onRange={setRange}
                 actions={actions}
+                page={page}
+                onPage={navigate}
+                objectName={object.name}
+                meterSelector={meterSelector}
               />
+            ) : (
+              <section className="shell-empty">
+                <h1>{t(NAVIGATION.find((item) => item.page === page).label)}</h1>
+                {!error && (!objects || (object && !data)) ? (
+                  <p className="muted" role="status">{t('app.loading')}</p>
+                ) : objects && (!object || data) && (
+                  <>
+                    <p className="muted">{t(object ? 'app.noMeter' : 'app.noObject')}</p>
+                    <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                      {t(object ? 'meter.manage' : 'object.new')}
+                    </a>
+                  </>
+                )}
+              </section>
             )}
-          </>
-        )}
-        <footer className="app-footer">
-          <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('app.title')}</a>
-          <span>
-            {t('footer.version')} {__APP_VERSION__}
-          </span>
-        </footer>
-      </div>
+          </main>
+        </div>
       </ConfirmProvider>
     </I18nContext.Provider>
   );

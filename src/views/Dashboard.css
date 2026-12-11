@@ -1,0 +1,230 @@
+.dashboard {
+  display: grid;
+  gap: 1.75rem;
+  min-width: 0;
+}
+
+.dashboard-page-header {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.dashboard-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.dashboard-actions,
+.dashboard-filters,
+.dashboard-page-title,
+.dashboard-period {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem 0.85rem;
+}
+
+.dashboard-actions {
+  justify-content: space-between;
+  margin-top: 0.85rem;
+}
+
+.dashboard-page-title {
+  justify-content: space-between;
+}
+
+.dashboard-period {
+  gap: 0.55rem;
+  font-size: 0.9rem;
+}
+
+.dashboard-period select,
+.dashboard-filters .shell-meter-select select {
+  width: auto;
+  max-width: 100%;
+}
+
+.dashboard-filters .shell-meter-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.85rem;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.dashboard-filters .shell-meter-select select {
+  max-width: min(13rem, 100%);
+}
+
+.dashboard-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  border-block: 1px solid var(--border);
+  padding-block: 1.6rem;
+  margin: 0;
+}
+
+.dashboard-metrics > div {
+  padding-inline: clamp(0.65rem, 1.5vw, 1.75rem);
+  border-inline-start: 1px solid var(--border);
+  min-width: 0;
+}
+
+.dashboard-metrics > div:first-child {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+
+.dashboard-metrics > div:last-child {
+  padding-inline-end: 0;
+}
+
+.dashboard-metrics dt {
+  color: var(--muted);
+  font-size: clamp(0.85rem, 1.25vw, 0.95rem);
+}
+
+.dashboard-metrics dd {
+  margin-inline-start: 0;
+}
+
+.dashboard-metric-value,
+.dashboard-detail-value {
+  margin: 0.3rem 0 0;
+  font-size: clamp(1.35rem, 3.35vw, 2.1rem);
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: -0.026em;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-metric-primary {
+  color: var(--accent);
+  font-size: clamp(2.35rem, 5.5vw, 3.4rem);
+}
+
+.dashboard-detail-value {
+  color: var(--accent);
+  font-size: clamp(1.35rem, 2.3vw, 2rem);
+}
+
+.dashboard-note {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.dashboard-analysis {
+  min-width: 0;
+}
+
+.dashboard-analysis-with-details {
+  display: grid;
+  grid-template-columns: minmax(0, 2.25fr) minmax(9.75rem, 1fr);
+  gap: clamp(1rem, 3vw, 2.2rem);
+  align-items: start;
+}
+
+.dashboard-details {
+  display: grid;
+  gap: 1.25rem;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: clamp(1rem, 3vw, 1.7rem);
+  min-width: 0;
+}
+
+.dashboard-details section + section {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1.1rem;
+}
+
+.dashboard-details h2 {
+  font-size: 1.1rem;
+  font-weight: 660;
+}
+
+.dashboard-water-values {
+  margin: 0.45rem 0 0;
+}
+
+.dashboard-water-values > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.65rem;
+  padding-block: 0.45rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.dashboard-water-values dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dashboard-entry-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.dashboard-entry-form {
+  max-width: 46rem;
+}
+
+@media (max-width: 800px) {
+  .dashboard-analysis-with-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-details {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+    padding: 1.1rem 0 0;
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  }
+
+  .dashboard-details section + section {
+    border-block-start: 0;
+    padding-block-start: 0;
+  }
+}
+
+@media (max-width: 650px) {
+  .dashboard {
+    gap: 1.35rem;
+  }
+
+  .dashboard-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 1rem;
+    padding-block: 1.05rem;
+  }
+
+  .dashboard-metrics > div:first-child {
+    grid-column: 1 / -1;
+    border-block-end: 1px solid var(--border);
+    padding: 0 0 0.9rem;
+  }
+
+  .dashboard-metrics > div:nth-child(2) {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .dashboard-entry-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
