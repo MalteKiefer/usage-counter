@@ -7,8 +7,22 @@ export class ApiError extends Error {
   }
 }
 
+let dataGeneration;
+const DATA_GENERATION = 'X-Data-Generation';
+
 async function request(url, options, read = (res) => res.json()) {
-  const res = await fetch(url, options);
+  const dataRequest = !['/api/session', '/api/me/preferences', '/auth/logout'].includes(url);
+  const headers = new Headers(options?.headers);
+  if (dataRequest && dataGeneration) headers.set(DATA_GENERATION, dataGeneration);
+  const res = await fetch(url, { ...options, headers });
+  const generation = res.headers.get(DATA_GENERATION);
+  // A page must keep its original data identity. An unrelated refresh cannot authorize stale IDs.
+  if (url === '/api/objects' && !options?.method && res.ok && !dataGeneration) dataGeneration = generation;
+  const restoring = url === '/api/restore?confirm=replace';
+  if (dataRequest && !restoring && generation && dataGeneration && generation !== dataGeneration) {
+    window.dispatchEvent(new Event('usage-data-stale'));
+    throw new ApiError('data.stale');
+  }
   if (res.status === 204) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => null);
@@ -51,6 +65,7 @@ export const deleteMeter = (id) => request(`/api/meters/${id}`, { method: 'DELET
 
 export const fetchReadings = (objectId) => request(`/api/objects/${objectId}/readings`);
 export const createReadings = (readings) => request('/api/readings', json('POST', readings));
+export const correctReading = (id, reading) => request(`/api/readings/${id}`, json('PUT', reading));
 export const deleteReading = (id) => request(`/api/readings/${id}`, { method: 'DELETE' });
 
 export const fetchRefills = (objectId) => request(`/api/objects/${objectId}/refills`);
@@ -61,7 +76,10 @@ export const fetchTankLevels = (objectId) => request(`/api/objects/${objectId}/t
 export const createTankLevel = (meterId, entry) => request(`/api/meters/${meterId}/tank-levels`, json('POST', entry));
 export const deleteTankLevel = (id) => request(`/api/tank-levels/${id}`, { method: 'DELETE' });
 
-export const fetchBackup = () => request('/api/backup', undefined, (res) => res.blob());
+export const fetchBackup = (recovery = false) => request(recovery ? '/api/backup/recovery' : '/api/backup', undefined, (res) => res.blob());
+
+export const previewBackup = (text) =>
+  request('/api/restore/preview', { method: 'POST', headers: jsonHeaders(), body: text });
 
 export const restoreBackup = (text) =>
   request('/api/restore?confirm=replace', { method: 'POST', headers: jsonHeaders(), body: text });
@@ -69,3 +87,17 @@ export const restoreBackup = (text) =>
 export const fetchSession = () => request('/api/session');
 export const savePreferences = (prefs) => request('/api/me/preferences', json('PUT', prefs));
 export const logout = () => request('/auth/logout', { method: 'POST' });
+
+export const fetchAccess = () => request('/api/admin/access');
+export const revokeSessions = (id) => request(`/api/admin/users/${id}/revoke-sessions`, { method: 'POST' });
+export const setAccountDisabled = (id, disabled) => request(`/api/admin/users/${id}/disabled`, json('PUT', { disabled }));
+export const setObjectAccess = (objectId, userId, role) => request(
+  `/api/admin/access/${objectId}/${userId}`,
+  role ? json('PUT', { role }) : { method: 'DELETE' },
+);
+
+export const exportReadingCsv = (id) => request(`/api/objects/${id}/readings.csv`, undefined, (res) => res.blob());
+export const previewReadingCsv = (id, rows) => request(`/api/objects/${id}/readings/import/preview`, json('POST', { rows }));
+export const mergeReadingCsv = (id, rows, preview) => request(`/api/objects/${id}/readings/import`, json('POST', {
+  rows, confirm: 'merge', previewId: preview.previewId,
+}));

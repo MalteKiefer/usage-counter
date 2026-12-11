@@ -1,22 +1,42 @@
-import { DAY_MS, elapsedDays, localWallMs, wallMs } from './derive.js';
+import { DAY_MS, elapsedDays, localWallMs } from './derive.js';
+import { chronologyKey } from './time.js';
 
 // A refill without level_after leaves the tank full.
 const startLevel = (refill, tankSize) => refill.level_after ?? tankSize;
 
-// Meter value taken in exactly this minute, or null.
-const meterAt = (readings, readAt) => readings.find((r) => r.read_at === readAt)?.meter ?? null;
+const refillMeter = (readings, refill, timeZone) => refill.meter
+  ?? readings.find((r) => chronologyKey(r.read_at, timeZone) === chronologyKey(refill.filled_at, timeZone))?.meter
+  ?? null;
 
-// Meter value at a refill: typed in with the refill, else the reading taken in the same minute.
-const refillMeter = (readings, refill) => refill.meter ?? meterAt(readings, refill.filled_at);
+// A measured level can anchor the oil calculation if the counter is known at that moment.
+function counterAt(readings, time) {
+  let first = 0;
+  let end = readings.length;
+  while (first < end) {
+    const middle = Math.floor((first + end) / 2);
+    if (readings[middle].time < time) first = middle + 1;
+    else end = middle;
+  }
+  const next = readings[first];
+  if (next?.time === time) return next.meter;
+  const previous = readings[first - 1];
+  if (!previous || !next) return null;
+  const share = (time - previous.time) / (next.time - previous.time);
+  return previous.meter + (next.meter - previous.meter) * share;
+}
 
-// Gauge observations: gauge readings and standalone entries. Entries without a same-minute reading keep meter null.
-export function gaugePoints(readings, tankLevels = []) {
-  const meterByTime = new Map(readings.map((r) => [r.read_at, r.meter]));
+export function gaugePoints(readings, tankLevels = [], timeZone, useCounter = true) {
+  const counterReadings = useCounter && tankLevels.length
+    ? readings.map((r) => ({ time: chronologyKey(r.read_at, timeZone), meter: r.meter }))
+    : [];
   const fromReadings = readings
     .filter((r) => r.tank_level != null)
-    .map((r) => ({ t: r.read_at, level: r.tank_level, meter: r.meter }));
-  const fromEntries = tankLevels.map((g) => ({ t: g.read_at, level: g.level, meter: meterByTime.get(g.read_at) ?? null }));
-  return [...fromReadings, ...fromEntries].sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+    .map((r) => ({ t: r.read_at, time: chronologyKey(r.read_at, timeZone), level: r.tank_level, meter: r.meter }));
+  const fromEntries = tankLevels.map((g) => {
+    const time = chronologyKey(g.read_at, timeZone);
+    return { t: g.read_at, time, level: g.level, meter: counterAt(counterReadings, time) };
+  });
+  return [...fromReadings, ...fromEntries].sort((a, b) => a.time - b.time);
 }
 
 function estimate(reading, anchor) {
@@ -24,72 +44,86 @@ function estimate(reading, anchor) {
   return Math.max(0, anchor.level - Math.max(0, reading.meter - anchor.meter));
 }
 
-// Estimated level at the last observation, counted from the latest refill or gauge.
-export function tankState(readings, refills, tankSize, tankLevels = [], useCounter = true) {
+// Best known tank level at the last observation, using the oil counter when its baseline is known.
+export function tankState(readings, refills, tankSize, tankLevels = [], useCounter = true, timeZone) {
   const refill = refills.at(-1);
   const last = readings.at(-1);
-  const gauges = gaugePoints(readings, tankLevels);
+  const gauges = gaugePoints(readings, tankLevels, timeZone, useCounter);
   const newest = gauges.at(-1);
-  const gaugeAfterRefill = newest && (!refill || newest.t >= refill.filled_at);
-  if (gaugeAfterRefill && (!useCounter || !last || newest.t >= last.read_at)) {
-    return { level: newest.level, asOf: newest.t };
-  }
-  if (refill && (!useCounter || !last || refill.filled_at > last.read_at)) {
-    const start = startLevel(refill, tankSize);
-    return start == null ? null : { level: start, asOf: refill.filled_at };
-  }
-  if (!last) return null;
-  const measured = gauges.findLast((g) => g.meter != null && (!refill || g.t >= refill.filled_at));
-  const anchor = measured ?? (refill && { level: startLevel(refill, tankSize), meter: refillMeter(readings, refill) });
+  const refillTime = refill ? chronologyKey(refill.filled_at, timeZone) : -Infinity;
+  const readingTime = last ? chronologyKey(last.read_at, timeZone) : -Infinity;
+  const gaugeState = newest ? { level: newest.level, asOf: newest.t, source: 'measured' } : null;
+  const refillLevel = refill ? startLevel(refill, tankSize) : null;
+  const refillState = refillLevel == null ? null : { level: refillLevel, asOf: refill.filled_at, source: 'refill' };
+  const lastObservation = newest && newest.time >= refillTime ? gaugeState : refillState;
+  if (!useCounter || readingTime <= Math.max(refillTime, newest?.time ?? -Infinity)) return lastObservation;
+
+  const measured = gauges.findLast((g) => g.meter != null && g.time >= refillTime);
+  const anchor = measured ?? (refillState && { level: refillLevel, meter: refillMeter(readings, refill, timeZone) });
   const level = estimate(last, anchor);
-  if (level != null) return { level, asOf: last.read_at };
-  return gaugeAfterRefill ? { level: newest.level, asOf: newest.t } : null;
+  return level == null ? lastObservation : { level, asOf: last.read_at, source: 'estimated' };
+}
+
+// Project only the time after the last known level. Any prior counter consumption is already included.
+export function projectTankLevel(state, perDay, nowWall, timeZone, useCounter = true) {
+  if (!useCounter || !state || !Number.isFinite(perDay) || perDay <= 0) return null;
+  const days = (nowWall - chronologyKey(state.asOf, timeZone)) / DAY_MS;
+  if (!Number.isFinite(days) || days <= 0) return null;
+  return {
+    level: Math.max(0, state.level - perDay * days),
+    asOf: new Date(nowWall).toISOString().slice(0, 16) + (timeZone ? 'Z' : ''),
+  };
 }
 
 // Level at every reading, gauge observation and refill, sorted by time.
-export function levelHistory(readings, refills, tankSize, tankLevels = [], useCounter = true) {
-  const gauges = gaugePoints(readings, tankLevels);
-  const points = refills.map((f) => ({ t: f.filled_at, level: startLevel(f, tankSize) }));
-  points.push(...gauges.map((g) => ({ t: g.t, level: g.level })));
+export function levelHistory(readings, refills, tankSize, tankLevels = [], useCounter = true, timeZone) {
+  const gauges = gaugePoints(readings, tankLevels, timeZone, useCounter);
+  const recordedRefills = refills.map((refill) => ({
+    t: refill.filled_at, time: chronologyKey(refill.filled_at, timeZone),
+    level: startLevel(refill, tankSize), source: 'refill', meter: refill.meter,
+  }));
+  const points = [...recordedRefills, ...gauges.map((g) => ({ ...g, source: 'measured' }))];
   if (useCounter) {
-    const meterByTime = new Map(readings.map((r) => [r.read_at, r.meter]));
+    const byTime = readings.map((reading) => ({ ...reading, time: chronologyKey(reading.read_at, timeZone) }));
+    const meterByTime = new Map(byTime.map((r) => [r.time, r.meter]));
     let refillIndex = 0;
     let gaugeIndex = 0;
     let anchor = null;
-    for (const reading of readings) {
-      while (refillIndex < refills.length && refills[refillIndex].filled_at <= reading.read_at) {
-        const refill = refills[refillIndex++];
-        anchor = { t: refill.filled_at, level: startLevel(refill, tankSize), meter: refill.meter ?? meterByTime.get(refill.filled_at) };
+    for (const reading of byTime) {
+      while (refillIndex < recordedRefills.length && recordedRefills[refillIndex].time <= reading.time) {
+        const refill = recordedRefills[refillIndex++];
+        anchor = { ...refill, meter: refill.meter ?? meterByTime.get(refill.time) };
       }
-      while (gaugeIndex < gauges.length && gauges[gaugeIndex].t <= reading.read_at) {
+      while (gaugeIndex < gauges.length && gauges[gaugeIndex].time <= reading.time) {
         const gauge = gauges[gaugeIndex++];
-        if (gauge.meter != null && (!anchor || gauge.t >= anchor.t)) anchor = gauge;
+        if (gauge.meter != null && (!anchor || gauge.time >= anchor.time)) anchor = gauge;
       }
-      if (gauges[gaugeIndex - 1]?.t !== reading.read_at && anchor?.t !== reading.read_at) {
-        points.push({ t: reading.read_at, level: estimate(reading, anchor) });
+      if (gauges[gaugeIndex - 1]?.time !== reading.time && anchor?.time !== reading.time) {
+        const level = estimate(reading, anchor);
+        points.push({ t: reading.read_at, time: reading.time, level, source: level === null ? null : 'estimated' });
       }
     }
   }
-  return points.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+  return points.sort((a, b) => a.time - b.time).map(({ t, level, source }) => ({ t, level, source }));
 }
 
 // Meter use and days since the latest refill, or null without a meter value at the refill.
-export function usageSinceRefill(readings, refills) {
+export function usageSinceRefill(readings, refills, timeZone) {
   const refill = refills.at(-1);
   const last = readings.at(-1);
   if (!refill || !last) return null;
-  if (refill.filled_at > last.read_at) return { liters: 0, days: 0, perDay: null };
-  const meter = refillMeter(readings, refill);
+  const days = elapsedDays(refill.filled_at, last.read_at, timeZone);
+  if (days < 0) return { liters: 0, days: 0, perDay: null };
+  const meter = refillMeter(readings, refill, timeZone);
   if (meter == null) return null;
   const liters = last.meter - meter;
-  const days = elapsedDays(refill.filled_at, last.read_at);
   return { liters, days, perDay: days > 0 ? liters / days : null };
 }
 
 // Days from `nowWall` until the tank runs empty at a constant daily rate.
-export function forecast(state, perDay, nowWall = localWallMs()) {
+export function forecast(state, perDay, nowWall = localWallMs(), timeZone) {
   if (!state || !(perDay > 0)) return null;
-  const runsOut = wallMs(state.asOf) + (state.level / perDay) * DAY_MS;
+  const runsOut = chronologyKey(state.asOf, timeZone) + (state.level / perDay) * DAY_MS;
   if (Number.isNaN(new Date(runsOut).getTime())) return null;
   return { runsOut, daysLeft: Math.max(0, (runsOut - nowWall) / DAY_MS) };
 }

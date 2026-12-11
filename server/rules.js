@@ -1,4 +1,5 @@
 import { localWallMs, wallMs } from '../src/lib/derive.js';
+import { CURRENCIES } from '../src/lib/locale.js';
 import { DENSITY_RANGE, isTankMeter, SERIAL_KINDS, TANK_UNITS } from '../src/lib/meters.js';
 import { isNumber, isOptionalNumber, isRealDateTime, DATE_TIME } from './validation.js';
 
@@ -32,7 +33,8 @@ export function dateTimeError(value, nowWall = localWallMs()) {
   if (typeof value !== 'string' || !DATE_TIME.test(value) || !isRealDateTime(value)) {
     return problem('date.invalid');
   }
-  if (wallMs(value) > nowWall + FUTURE_TOLERANCE_MS) {
+  const cutoff = value.endsWith('Z') ? Date.now() : nowWall;
+  if (wallMs(value) > cutoff + FUTURE_TOLERANCE_MS) {
     return problem('date.future');
   }
   return null;
@@ -117,7 +119,7 @@ export function validateTankLevel({ read_at, level, note }, tankSize, nowWall) {
   return noteError(note);
 }
 
-export function validateRefill({ filled_at, meter, liters, total_eur, level_after, note }, tankSize, nowWall) {
+export function validateRefill({ filled_at, meter, liters, total_eur, currency, level_after, note }, tankSize, nowWall) {
   const dateError = dateTimeError(filled_at, nowWall);
   if (dateError) return dateError;
   if (!isOptionalNumber(meter) || (meter ?? 0) < 0) return problem('refill.meterInvalid');
@@ -125,6 +127,7 @@ export function validateRefill({ filled_at, meter, liters, total_eur, level_afte
     return problem('refill.amount', { max: MAX_VALUE });
   }
   if (!isOptionalNumber(total_eur) || (total_eur ?? 0) < 0) return problem('refill.price');
+  if (currency != null && !CURRENCIES.includes(currency)) return problem('refill.currency');
   if (!isOptionalNumber(level_after) || (level_after ?? 0) < 0) return problem('refill.level');
   if (level_after != null && tankSize != null && level_after > tankSize) {
     return problem('refill.levelAboveTank');

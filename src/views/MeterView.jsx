@@ -6,12 +6,14 @@ import RefillForm from '../components/RefillForm.jsx';
 import MeterOverview from '../components/MeterOverview.jsx';
 import TankCard from '../components/TankCard.jsx';
 import TankLevelForm from '../components/TankLevelForm.jsx';
+import TankLevelSummary from '../components/TankLevelSummary.jsx';
 import { DAY_MS, buildIntervals, localWallMs, measuredIntervals, wallMs, windowStats } from '../lib/derive.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
-import { forecast, levelHistory, tankState, usageSinceRefill } from '../lib/tank.js';
+import { forecast, gaugePoints, levelHistory, projectTankLevel, tankState, usageSinceRefill } from '../lib/tank.js';
 import { tankUnitLabel, unitsFor } from '../lib/units.js';
 import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter } from '../lib/meters.js';
 import { pairWater } from '../lib/water.js';
+import { chronologyKey, formatObservation } from '../lib/time.js';
 import { useT } from '../i18n.js';
 import './Dashboard.css';
 
@@ -23,10 +25,10 @@ const withIntervals = (rows, intervals) => {
   return rows.map((r) => ({ ...r, iv: byId.get(r.id) ?? null }));
 };
 
-function readingColumns(units, extra = []) {
+function readingColumns(units, timeZone, extra = []) {
   const { unit, digits } = units;
   return [
-    { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at) },
+    { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at, timeZone) },
     { key: 'meter', label: 'col.meter', num: true, render: (r) => `${fmt(r.meter, digits)} ${unit}` },
     ...extra,
     { key: 'usage', label: 'col.usage', num: true, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : 'n/a') },
@@ -44,16 +46,16 @@ const anzeigerColumn = (tankUnit) => ({
   render: (r) => (r.tank_level != null ? `ca. ${fmt(r.tank_level)} ${tankUnit}` : 'n/a'),
 });
 
-const refillColumns = (tankUnit, meterUnit) => [
-  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.filled_at) },
+const refillColumns = (tankUnit, meterUnit, timeZone) => [
+  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.filled_at, timeZone) },
   { key: 'meter', label: 'col.meter', num: true, render: (r) => (r.meter != null ? `${fmt(r.meter, 3)} ${meterUnit}` : 'n/a') },
   { key: 'amount', label: 'col.amount', num: true, render: (r) => `${fmt(r.liters)} ${tankUnit}` },
-  { key: 'price', label: 'col.price', num: true, render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur) : 'n/a') },
+  { key: 'price', label: 'col.price', num: true, render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur, r.currency ?? 'EUR') : 'n/a') },
   {
     key: 'ppl',
     label: 'col.pricePerLiter',
     num: true,
-    render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur / r.liters) : 'n/a'),
+    render: (r) => (r.total_eur != null ? fmtMoney(r.total_eur / r.liters, r.currency ?? 'EUR') : 'n/a'),
   },
   {
     key: 'levelAfter',
@@ -64,8 +66,8 @@ const refillColumns = (tankUnit, meterUnit) => [
   { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
 ];
 
-const gaugeColumns = (tankUnit) => [
-  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at) },
+const gaugeColumns = (tankUnit, timeZone) => [
+  { key: 'date', label: 'col.date', render: (r) => fmtDateTime(r.read_at, timeZone) },
   { key: 'level', label: 'col.level', num: true, render: (r) => `ca. ${fmt(r.level)} ${tankUnit}` },
   { key: 'note', label: 'col.note', muted: true, render: (r) => r.note },
 ];
@@ -73,7 +75,7 @@ const gaugeColumns = (tankUnit) => [
 // One meter of the selected object. Its readings, charts and forms; a tank belongs to its meter.
 export default function MeterView({
   meter, meters, readings, refills, tankLevels, range, ranges, onRange, actions,
-  page = 'overview', objectName, onPage, meterSelector,
+  page = 'overview', objectName, onPage, meterSelector, timeZone, currency, canRecord = true, canManage = true,
 }) {
   const t = useT();
   const headingId = useId();
@@ -110,54 +112,66 @@ export default function MeterView({
     [meters, meter.id, water],
   );
   const hasGarden = gardenMeters.length > 0;
-  const intervals = useMemo(() => buildIntervals(mine), [mine]);
+  const intervals = useMemo(() => buildIntervals(mine, timeZone), [mine, timeZone]);
   const paired = useMemo(
-    () => (hasGarden ? pairWater(intervals, gardenMeters.map((m) => readingsByMeter.get(m.id) ?? [])) : intervals),
-    [hasGarden, intervals, gardenMeters, readingsByMeter],
+    () => (hasGarden ? pairWater(intervals, gardenMeters.map((m) => readingsByMeter.get(m.id) ?? []), timeZone) : intervals),
+    [hasGarden, intervals, gardenMeters, readingsByMeter, timeZone],
   );
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000);
+    if (page === 'history') return undefined;
+    const timer = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(timer);
-  }, []);
-  const nowWall = localWallMs(now);
-  const visible = useMemo(() => measuredIntervals(paired, range.days, nowWall), [paired, range.days, nowWall]);
+  }, [page]);
+  const nowWall = timeZone ? now.getTime() : localWallMs(now);
+  const visible = useMemo(() => measuredIntervals(paired, range.days, nowWall, timeZone), [paired, range.days, nowWall, timeZone]);
   const rate = useMemo(
-    () => (useTankCounter ? windowStats(intervals, RATE_DAYS, now).perDay ?? windowStats(intervals, null).perDay : null),
-    [intervals, now, useTankCounter],
+    () => (useTankCounter ? windowStats(intervals, RATE_DAYS, now, timeZone).perDay ?? windowStats(intervals, null).perDay : null),
+    [intervals, now, useTankCounter, timeZone],
   );
   const state = useMemo(
-    () => (tank ? tankState(mine, tankRefills, tankSize, tankGauges, useTankCounter) : null),
-    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter],
+    () => (tank ? tankState(mine, tankRefills, tankSize, tankGauges, useTankCounter, timeZone) : null),
+    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter, timeZone],
   );
-  const reach = forecast(state, rate, nowWall);
+  const measured = useMemo(
+    () => (tank ? gaugePoints(mine, tankGauges, timeZone, false).at(-1) : null),
+    [tank, mine, tankGauges, timeZone],
+  );
+  const projection = projectTankLevel(state, rate, nowWall, timeZone, useTankCounter);
+  const reach = forecast(state, rate, nowWall, timeZone);
+  const reachDate = reach && fmtWallDate(timeZone
+    ? wallMs(formatObservation(new Date(reach.runsOut).toISOString().slice(0, 16) + 'Z', timeZone))
+    : reach.runsOut);
   const levels = useMemo(
-    () => (tank ? levelHistory(mine, tankRefills, tankSize, tankGauges, useTankCounter) : []),
-    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter],
+    () => (tank ? levelHistory(mine, tankRefills, tankSize, tankGauges, useTankCounter, timeZone) : []),
+    [tank, mine, tankRefills, tankSize, tankGauges, useTankCounter, timeZone],
   );
-  const since = useMemo(() => (tank ? usageSinceRefill(mine, tankRefills) : null), [tank, mine, tankRefills]);
+  const since = useMemo(() => (tank ? usageSinceRefill(mine, tankRefills, timeZone) : null), [tank, mine, tankRefills, timeZone]);
 
   const visibleLevels = useMemo(() => {
     if (range.days === null) return levels;
     const start = nowWall - range.days * DAY_MS;
     return levels.filter(({ t }) => {
-      const time = wallMs(t);
+      const time = chronologyKey(t, timeZone);
       return time >= start && time <= nowWall;
     });
-  }, [levels, range.days, nowWall]);
+  }, [levels, range.days, nowWall, timeZone]);
 
   if (page === 'overview') {
     const tankStatus = tank && (
       <section>
         <h2>{t('trend.tank')}</h2>
-        {state
-          ? <>
-              <p className="dashboard-detail-value">{fmt(state.level)} {tankUnit}</p>
-              <p className="dashboard-note">{t('tank.approx', { date: fmtDateTime(state.asOf) })}</p>
-            </>
-          : <p className="dashboard-note">{t('tank.needs')}</p>}
+        <TankLevelSummary
+          state={state}
+          projection={projection}
+          measured={measured}
+          rate={`${fmt(rate)} ${dayUnit}`}
+          tankSize={tankSize}
+          unit={tankUnit}
+          timeZone={timeZone}
+        />
         {reach && <p className="dashboard-note">{t('tank.reach', {
-          date: fmtWallDate(reach.runsOut),
+          date: reachDate,
           days: fmt(Math.round(reach.daysLeft)),
           rate: `${fmt(rate)} ${dayUnit}`,
         })}</p>}
@@ -170,6 +184,7 @@ export default function MeterView({
           meterKind={meter.kind}
           objectName={objectName}
           intervals={visible}
+          readingCount={mine.length}
           lastReading={mine.at(-1)}
           units={units}
           hasGarden={hasGarden}
@@ -179,10 +194,12 @@ export default function MeterView({
           onAddReading={() => onPage('meters')}
           meterSelector={meterSelector}
           tankStatus={tankStatus}
+          canRecord={canRecord}
+          timeZone={timeZone}
         >
-          <Suspense fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
-            <ChartTabs intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit} hasGarden={hasGarden} tank={tank} />
-          </Suspense>
+          {(visible.length > 0 || visibleLevels.length > 0) && <Suspense fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
+            <ChartTabs intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit} hasGarden={hasGarden} tank={tank} timeZone={timeZone} />
+          </Suspense>}
         </MeterOverview>
       </div>
     );
@@ -206,10 +223,10 @@ export default function MeterView({
             label: t('ledger.readings'),
             endpoint: 'readings',
             rows: withIntervals(mine, intervals),
-            columns: readingColumns(units, [anzeigerColumn(tankUnit)]),
+            columns: readingColumns(units, timeZone, [anzeigerColumn(tankUnit)]),
           },
-          { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit) },
-          { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit) },
+          { id: 'refills', label: t('ledger.refills'), endpoint: 'refills', rows: tankRefills, columns: refillColumns(tankUnit, unit, timeZone) },
+          { id: 'gauge', label: t('ledger.gauge'), endpoint: 'tank-levels', rows: tankGauges, columns: gaugeColumns(tankUnit, timeZone) },
         ]
       : hasGarden
         ? [
@@ -218,7 +235,7 @@ export default function MeterView({
               label: t('ledger.main'),
               endpoint: 'readings',
               rows: withIntervals(mine, intervals),
-              columns: readingColumns(units),
+              columns: readingColumns(units, timeZone),
             },
             ...gardenMeters.map((gardenMeter) => {
               const rows = readingsByMeter.get(gardenMeter.id) ?? [];
@@ -226,8 +243,8 @@ export default function MeterView({
                 id: `garden-${gardenMeter.id}`,
                 label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
                 endpoint: 'readings',
-                rows: withIntervals(rows, buildIntervals(rows)),
-                columns: readingColumns(units),
+                rows: withIntervals(rows, buildIntervals(rows, timeZone)),
+                columns: readingColumns(units, timeZone),
               };
             }),
           ]
@@ -237,14 +254,20 @@ export default function MeterView({
               label: t('ledger.readings'),
               endpoint: 'readings',
               rows: withIntervals(mine, intervals),
-              columns: readingColumns(units),
+              columns: readingColumns(units, timeZone),
             },
           ];
 
     return (
       <div className="dashboard">
         {pageHeader}
-        <Ledger tabs={ledgerTabs} onDelete={actions.remove} headingId={headingId} />
+        <Ledger
+          tabs={ledgerTabs}
+          onDelete={canManage ? actions.remove : undefined}
+          onCorrectReading={canRecord ? actions.correctReading : undefined}
+          headingId={headingId}
+          timeZone={timeZone}
+        />
       </div>
     );
   }
@@ -254,6 +277,8 @@ export default function MeterView({
       meter={meter}
       gardenMeters={gardenMeters}
       readings={mine}
+      readingsByMeter={readingsByMeter}
+      timeZone={timeZone}
       unit={unit}
       gaugeUnit={tankUnit}
       onSave={actions.saveMeters}
@@ -265,12 +290,12 @@ export default function MeterView({
         {
           id: 'refill',
           label: t('form.refill'),
-          node: <RefillForm unit={tankUnit} meterUnit={unit} onSave={(body) => actions.saveRefill(meter.id, body)} />,
+          node: <RefillForm unit={tankUnit} meterUnit={unit} timeZone={timeZone} defaultCurrency={currency} onSave={(body) => actions.saveRefill(meter.id, body)} />,
         },
         {
           id: 'gauge',
           label: t('form.gauge'),
-          node: <TankLevelForm unit={tankUnit} onSave={(body) => actions.saveTankLevel(meter.id, body)} />,
+          node: <TankLevelForm unit={tankUnit} timeZone={timeZone} onSave={(body) => actions.saveTankLevel(meter.id, body)} />,
         },
       ]
     : [{ id: 'reading', label: t('form.reading'), node: meterForm }];
@@ -279,25 +304,29 @@ export default function MeterView({
     <div className="dashboard">
       {pageHeader}
       {tank ? (
-        <div className="dashboard-entry-split">
-          <EntryCard tabs={entryTabs} />
+        <div className={canRecord ? 'dashboard-entry-split' : 'dashboard-entry-form'}>
+          {canRecord && <EntryCard tabs={entryTabs} />}
           <TankCard
             tankSize={tankSize}
             unit={tankUnit}
             equivalent={tankEquivalent}
             state={state}
+            projection={projection}
+            measured={measured}
             reach={reach}
             rate={rate}
             meterUnit={unit}
             unitDay={dayUnit}
             lastRefill={tankRefills.at(-1)}
             sinceRefill={since}
-            onSaveTank={(size) => actions.saveTankSize(meter.id, size)}
+            timeZone={timeZone}
+            reachDate={reachDate}
+            onSaveTank={canManage ? (size) => actions.saveTankSize(meter.id, size) : undefined}
           />
         </div>
-      ) : (
+      ) : canRecord ? (
         <div className="dashboard-entry-form"><EntryCard tabs={entryTabs} /></div>
-      )}
+      ) : <p className="muted">{t('form.readOnly')}</p>}
     </div>
   );
 }

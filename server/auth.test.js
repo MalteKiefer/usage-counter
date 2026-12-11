@@ -114,6 +114,7 @@ before(() => new Promise((resolve) => {
     process.env.OIDC_CLIENT_SECRET = CLIENT_SECRET;
     process.env.OIDC_REDIRECT_URL = `${APP_ORIGIN}/auth/callback`;
     process.env.OIDC_ALLOWED_EMAILS = 'anna@example.org';
+    process.env.TRUSTED_PROXY_CIDRS = '127.0.0.1';
     const { app } = await import('./app.js');
     const { initAuth } = await import('./auth.js');
     await initAuth();
@@ -133,7 +134,7 @@ after(() => new Promise((resolve) => {
   });
 }));
 
-const call = (method, url, { cookie, body, origin = APP_ORIGIN } = {}) =>
+const call = (method, url, { cookie, body, origin = APP_ORIGIN, generation, clientIp } = {}) =>
   fetch(`${base}${url}`, {
     method,
     redirect: 'manual',
@@ -141,6 +142,8 @@ const call = (method, url, { cookie, body, origin = APP_ORIGIN } = {}) =>
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(cookie ? { Cookie: cookie } : {}),
       ...(origin ? { Origin: origin } : {}),
+      ...(generation ? { 'X-Data-Generation': generation } : {}),
+      ...(clientIp ? { 'X-Forwarded-For': clientIp } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -235,20 +238,20 @@ test('Pocket-ID keeps legacy session hashes but refuses a different issuer', asy
 test('a login state works only once', async () => {
   const { callback, loginCookie } = await signIn();
   const replay = await fetch(callback, { redirect: 'manual', headers: { Cookie: loginCookie } });
-  assert.equal(replay.headers.get('location'), '/?login=failed');
+  assert.match(replay.headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
 });
 
 test('callback from another browser is refused and does not use up the sign-in', async () => {
   const { loginCookie, callback } = await startLogin();
   const forged = await fetch(callback, { redirect: 'manual' });
-  assert.equal(forged.headers.get('location'), '/?login=failed');
+  assert.match(forged.headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
   const genuine = await fetch(callback, { redirect: 'manual', headers: { Cookie: loginCookie } });
   assert.equal(genuine.headers.get('location'), '/');
 });
 
 test('mail address not on the allow list gets no session', async () => {
   const { res } = await signIn('eve@example.org');
-  assert.equal(res.headers.get('location'), '/?login=denied');
+  assert.match(res.headers.get('location'), /^\/\?login=denied&ref=[a-f0-9]{16}$/);
   assert.equal(sessionCookieOf(res), null);
 });
 
@@ -269,7 +272,7 @@ test('sessions are refused when their account is no longer allowed', async () =>
 
 test('unverified mail address gets no session', async () => {
   const { res } = await signIn('anna@example.org', { emailVerified: false });
-  assert.equal(res.headers.get('location'), '/?login=denied');
+  assert.match(res.headers.get('location'), /^\/\?login=denied&ref=[a-f0-9]{16}$/);
   assert.equal(sessionCookieOf(res), null);
 });
 
@@ -296,7 +299,10 @@ test('writes need the app origin', async () => {
   const body = { name: 'Haus' };
   assert.equal((await call('POST', '/api/objects', { cookie, body, origin: 'https://evil.test' })).status, 403);
   assert.equal((await call('POST', '/api/objects', { cookie, body, origin: null })).status, 403);
-  assert.equal((await call('POST', '/api/objects', { cookie, body })).status, 201);
+  const data = await call('GET', '/api/objects', { cookie });
+  assert.equal(data.headers.get('cache-control'), 'private, no-store');
+  const generation = data.headers.get('X-Data-Generation');
+  assert.equal((await call('POST', '/api/objects', { cookie, body, generation })).status, 201);
 });
 
 test('preferences are stored per account and validated', async () => {
@@ -348,6 +354,9 @@ test('logout ends the session', async () => {
 
 test('sign-in routes are rate limited', async () => {
   let last;
-  for (let i = 0; i < 61; i += 1) last = await call('GET', '/auth/login');
+  for (let i = 0; i < 61; i += 1) last = await call('GET', '/auth/login', { clientIp: '192.0.2.10' });
   assert.equal(last.status, 429);
+  assert.ok(last.headers.get('retry-after'));
+  assert.equal((await call('GET', '/auth/login', { clientIp: '192.0.2.11' })).status, 302);
+  assert.equal((await call('GET', '/auth/callback', { clientIp: '192.0.2.10' })).status, 303);
 });

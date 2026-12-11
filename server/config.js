@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { googleSamlConfig } from './saml-config.js';
@@ -34,6 +35,34 @@ function boolean(env, name, fallback) {
 
 function list(env, name) {
   return (env[name] ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+function trustedProxies(env) {
+  const values = list(env, 'TRUSTED_PROXY_CIDRS');
+  for (const value of values) {
+    const [address, prefix, extra] = value.split('/');
+    const family = address.includes('%') ? 0 : isIP(address);
+    const bits = family === 4 ? 32 : 128;
+    if (!family || extra !== undefined ||
+      (prefix !== undefined && (!/^[1-9]\d{0,2}$/.test(prefix) || Number(prefix) > bits))) {
+      throw new Error('TRUSTED_PROXY_CIDRS must contain IP addresses or explicit IPv4/IPv6 CIDRs');
+    }
+  }
+  return values;
+}
+
+function authorization(env, oidc, samlEnabled) {
+  const mode = env.AUTH_ACCESS_MODE || 'shared';
+  if (!['shared', 'scoped'].includes(mode)) throw new Error('AUTH_ACCESS_MODE must be shared or scoped');
+  const adminEmails = list(env, 'AUTH_ADMIN_EMAILS').map((email) => email.toLowerCase());
+  const signIn = oidc.enabled || samlEnabled;
+  if (mode === 'scoped' && (!signIn || !adminEmails.length)) {
+    throw new Error('AUTH_ACCESS_MODE=scoped requires sign-in and at least one AUTH_ADMIN_EMAILS account');
+  }
+  if (adminEmails.length && (!signIn || !adminEmails.every((email) => oidc.allowedEmails.includes(email)))) {
+    throw new Error('AUTH_ADMIN_EMAILS requires sign-in and must be included in OIDC_ALLOWED_EMAILS');
+  }
+  return { mode, adminEmails };
 }
 
 function httpsUrl(value) {
@@ -104,6 +133,8 @@ export function loadConfig(env = process.env) {
     host: env.HOST ?? '127.0.0.1',
     dbPath: env.DB_PATH ?? path.join(root, 'usage.db'),
     allowedHosts: list(env, 'ALLOWED_HOSTS'),
+    trustedProxyCidrs: trustedProxies(env),
+    access: authorization(env, oidc, samlEnabled),
     backupLimitMb: integer(env, 'BACKUP_LIMIT_MB', 25, 1, 100),
     oidc,
     saml: samlEnabled ? googleSamlConfig(env) : { enabled: false },

@@ -14,6 +14,7 @@ const CLIENT_ID = 'usage.apps.googleusercontent.com';
 const CLIENT_SECRET = 'test-secret';
 const DOMAIN = 'workspace.example';
 const EMAIL = 'anna@alias.example';
+const MEMBER = 'member@workspace.example';
 const REDIRECT = 'https://usage.example/auth/callback';
 const dir = mkdtempSync(path.join(os.tmpdir(), 'usage-google-auth-'));
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -89,7 +90,9 @@ before(async () => {
   process.env.OIDC_CLIENT_ID = CLIENT_ID;
   process.env.OIDC_CLIENT_SECRET = CLIENT_SECRET;
   process.env.OIDC_REDIRECT_URL = REDIRECT;
-  process.env.OIDC_ALLOWED_EMAILS = EMAIL;
+  process.env.OIDC_ALLOWED_EMAILS = [EMAIL, MEMBER].join(',');
+  process.env.AUTH_ACCESS_MODE = 'scoped';
+  process.env.AUTH_ADMIN_EMAILS = EMAIL;
   mock.method(globalThis, 'fetch', googleFetch);
   const { app } = await import('./app.js');
   const { initAuth } = await import('./auth.js');
@@ -125,7 +128,7 @@ async function signIn(claims = {}, invalidSignature = false) {
     claims,
     invalidSignature,
   });
-  const cookie = login.headers.get('set-cookie').match(/usage_login=[^;]+/)[0];
+  const cookie = login.headers.get('set-cookie').match(/__Host-usage_oidc_login=[^;]+/)[0];
   const query = new URLSearchParams({ code, state: authorization.searchParams.get('state'), iss: ISSUER });
   return call(`/auth/callback?${query}`, cookie);
 }
@@ -136,10 +139,12 @@ test('Google Workspace signs in only with a verified allowlisted address and the
   assert.ok(jwksRequests > 0);
   const cookies = res.headers.get('set-cookie');
   assert.match(cookies, /Secure/);
-  const cookie = cookies.match(/usage_session=[^;]+/)[0];
+  const cookie = cookies.match(/__Host-usage_oidc_session=[^;]+/)[0];
   const session = await (await call('/api/session', cookie)).json();
-  assert.deepEqual(session.auth, { enabled: true, provider: 'google-workspace' });
+  assert.deepEqual(session.auth, { enabled: true, provider: 'google-workspace', accessMode: 'scoped' });
   assert.equal(session.user.email, EMAIL);
+  assert.equal(session.user.admin, true);
+  assert.equal((await (await call('/api/session', cookie.replace('__Host-usage_oidc_session', 'usage_session'))).json()).user, null);
   assert.equal((await call('/api/objects', cookie)).status, 200);
 });
 
@@ -152,8 +157,8 @@ test('Google Workspace rejects absent or mismatched hd, unverified emails, and u
     { email: 'unlisted@workspace.example' },
   ]) {
     const res = await signIn(claims);
-    assert.equal(res.headers.get('location'), '/?login=denied');
-    assert.doesNotMatch(res.headers.get('set-cookie') ?? '', /usage_session/);
+    assert.match(res.headers.get('location'), /^\/\?login=denied&ref=[a-f0-9]{16}$/);
+    assert.doesNotMatch(res.headers.get('set-cookie') ?? '', /__Host-usage_oidc_session/);
   }
 });
 
@@ -164,8 +169,8 @@ test('Google Workspace rejects invalid signatures, audiences and nonces', async 
     await signIn({ nonce: 'wrong-nonce' }),
   ];
   for (const res of invalid) {
-    assert.equal(res.headers.get('location'), '/?login=failed');
-    assert.doesNotMatch(res.headers.get('set-cookie') ?? '', /usage_session/);
+    assert.match(res.headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
+    assert.doesNotMatch(res.headers.get('set-cookie') ?? '', /__Host-usage_oidc_session/);
   }
 });
 
@@ -180,6 +185,122 @@ test('Google Workspace refuses legacy and differently scoped session tokens', as
   insert.run(sessionHash('other-domain-token', CLIENT_ID, 'other.example'), id, expires);
   insert.run(sessionHash('other-client-token', 'former-client.apps.googleusercontent.com', DOMAIN), id, expires);
   for (const token of ['legacy-token', 'other-domain-token', 'other-client-token']) {
-    assert.equal((await call('/api/objects', `usage_session=${token}`)).status, 401);
+    assert.equal((await call('/api/objects', `__Host-usage_oidc_session=${token}`)).status, 401);
+  }
+});
+
+test('scoped access limits reads and writes by property, and administrators can revoke and disable accounts', async () => {
+  async function sessionCookie(response) {
+    assert.equal(response.headers.get('location'), '/');
+    return response.headers.get('set-cookie').match(/__Host-usage_oidc_session=[^;]+/)[0];
+  }
+  const admin = await sessionCookie(await signIn());
+  const memberLogin = { email: MEMBER, sub: 'google-member' };
+  const member = await sessionCookie(await signIn(memberLogin));
+  const otherMemberSession = await sessionCookie(await signIn(memberLogin));
+  const generation = (await call('/api/objects', admin)).headers.get('x-data-generation');
+  const write = (method, url, cookie, body) => nativeFetch(base + url, {
+    method,
+    headers: {
+      Cookie: cookie, Origin: new URL(REDIRECT).origin, 'X-Data-Generation': generation, 'Content-Type': 'application/json',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  const first = await (await write('POST', '/api/objects', admin, { name: 'First' })).json();
+  const second = await (await write('POST', '/api/objects', admin, { name: 'Second' })).json();
+  const firstMeter = await (await write('POST', `/api/objects/${first.id}/meters`, admin, {
+    kind: 'water', name: 'Water',
+  })).json();
+  const secondMeter = await (await write('POST', `/api/objects/${second.id}/meters`, admin, {
+    kind: 'water', name: 'Water',
+  })).json();
+  assert.ok(firstMeter.id && secondMeter.id);
+  const adminInfo = await (await call('/api/admin/access', admin)).json();
+  const memberId = adminInfo.users.find((user) => user.email === MEMBER).id;
+  assert.equal((await call('/api/admin/access', member)).status, 403);
+  assert.equal((await call('/api/backup', member)).status, 403);
+  const deniedRestore = await nativeFetch(base + '/api/restore/preview', {
+    method: 'POST',
+    headers: { Cookie: member, Origin: new URL(REDIRECT).origin, 'Content-Type': 'application/json' },
+    body: 'invalid JSON',
+  });
+  assert.equal(deniedRestore.status, 403);
+  assert.deepEqual(await (await call('/api/objects', member)).json(), []);
+  assert.equal((await call(`/api/objects/${first.id}/meters`, member)).status, 404);
+
+  const grant = `/api/admin/access/${first.id}/${memberId}`;
+  assert.equal((await nativeFetch(base + grant, {
+    method: 'PUT',
+    headers: {
+      Cookie: admin, Origin: new URL(REDIRECT).origin, 'X-Data-Generation': 'superseded',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ role: 'viewer' }),
+  })).status, 409);
+  assert.equal((await write('PUT', grant, admin, { role: 'viewer' })).status, 204);
+  const memberObjects = await (await call('/api/objects', member)).json();
+  assert.deepEqual(memberObjects.map(({ id, role }) => [id, role]), [[first.id, 'viewer']]);
+  assert.equal((await call(`/api/objects/${first.id}/meters`, member)).status, 200);
+  assert.equal((await call(`/api/objects/${second.id}/readings`, member)).status, 404);
+  const reading = { meter_id: firstMeter.id, meter: 1, read_at: '2024-01-01T10:00' };
+  assert.equal((await write('POST', '/api/readings', member, reading)).status, 404);
+  assert.equal((await write('PUT', grant, admin, { role: 'recorder' })).status, 204);
+  assert.equal((await write('POST', '/api/readings', member, [reading, { ...reading, meter_id: secondMeter.id }])).status, 404);
+  assert.deepEqual(await (await call(`/api/objects/${first.id}/readings`, admin)).json(), []);
+  const recorded = await write('POST', '/api/readings', member, reading);
+  assert.equal(recorded.status, 201);
+  const readId = (await recorded.json()).id;
+  assert.equal((await write('DELETE', `/api/readings/${readId}`, member)).status, 404);
+  assert.equal((await write('PUT', grant, admin, { role: 'manager' })).status, 204);
+  assert.equal((await write('DELETE', `/api/readings/${readId}`, member)).status, 204);
+  assert.equal((await write('DELETE', `/api/objects/${first.id}`, member)).status, 403);
+
+  assert.equal((await write('POST', `/api/admin/users/${memberId}/revoke-sessions`, admin)).status, 204);
+  assert.equal((await call('/api/objects', member)).status, 401);
+  assert.equal((await call('/api/objects', otherMemberSession)).status, 401);
+  const renewed = await sessionCookie(await signIn(memberLogin));
+  assert.equal((await write('PUT', `/api/admin/users/${memberId}/disabled`, admin, { disabled: true })).status, 204);
+  assert.equal((await call('/api/objects', renewed)).status, 401);
+  assert.match((await signIn(memberLogin)).headers.get('location'), /^\/\?login=denied&ref=[a-f0-9]{16}$/);
+  const finalInfo = await (await call('/api/admin/access', admin)).json();
+  assert.equal(finalInfo.users.find((user) => user.id === memberId).disabled, true);
+  assert.equal(finalInfo.grants.length, 0);
+  assert.ok(finalInfo.audit.some(({ action, actor_id }) => action === 'disable_account' && actor_id !== memberId));
+});
+
+test('Google login diagnostics include a reference and exclude OAuth payload and account data', async (t) => {
+  const logger = t.mock.method(console, 'warn', () => {});
+  const sensitiveEmail = 'private@example.test';
+  const refused = await signIn({ email: sensitiveEmail, email_verified: false });
+  const result = new URL(refused.headers.get('location'), REDIRECT);
+  const reference = result.searchParams.get('ref');
+  assert.match(reference, /^[a-f0-9]{16}$/);
+  assert.equal(logger.mock.calls.length, 1);
+  const [line] = logger.mock.calls[0].arguments;
+  assert.deepEqual(JSON.parse(line), {
+    level: 'warn', event: 'auth.login_failed', provider: 'google-workspace',
+    phase: 'authorization', reason: 'oidc_email_unverified', reference,
+  });
+  assert.ok(!line.includes(sensitiveEmail) && !line.includes(CLIENT_SECRET));
+});
+
+test('Google login initiation reports a safe reference on a local state write failure', async (t) => {
+  const { db } = await import('./db.js');
+  const logger = t.mock.method(console, 'warn', () => {});
+  db.exec(`CREATE TEMP TRIGGER mock_login_state_write BEFORE INSERT ON login_states
+    BEGIN SELECT RAISE(ABORT, 'diagnostic test payload'); END`);
+  try {
+    const refused = await call('/auth/login');
+    assert.equal(refused.status, 303);
+    const reference = new URL(refused.headers.get('location'), REDIRECT).searchParams.get('ref');
+    const [line] = logger.mock.calls[0].arguments;
+    assert.deepEqual(JSON.parse(line), {
+      level: 'warn', event: 'auth.login_failed', provider: 'google-workspace',
+      phase: 'start', reason: 'oidc_request_failed', reference,
+    });
+    assert.ok(!line.includes('diagnostic test payload'));
+  } finally {
+    db.exec('DROP TRIGGER mock_login_state_write');
   }
 });

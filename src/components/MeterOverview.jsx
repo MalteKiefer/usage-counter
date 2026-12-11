@@ -5,8 +5,8 @@ import { useT } from '../i18n.js';
 const quantity = (value, unit, digits) => `${fmt(value, digits)} ${unit}`;
 
 export default function MeterOverview({
-  meterName, meterKind, objectName, intervals, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
-  meterSelector, tankStatus, children,
+  meterName, meterKind, objectName, intervals, readingCount, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
+  meterSelector, tankStatus, timeZone, canRecord, children,
 }) {
   const t = useT();
   const { unit, dayUnit, digits } = units;
@@ -28,6 +28,13 @@ export default function MeterOverview({
     return totals;
   }, { count: 0, house: 0, garden: 0 });
   const showDetails = latest || tankStatus;
+  const hasInterval = Boolean(latest);
+  const showingWindow = range.days !== null;
+  const coverage = hasInterval && showingWindow
+    ? t('overview.windowCoverage', { measured: fmt(stats.spanDays, 3), days: fmt(range.days, 0) })
+    : null;
+  const emptyMessage = readingCount === 0 ? 'overview.firstReading'
+    : readingCount === 1 ? 'overview.secondReading' : 'overview.noCompleteInterval';
 
   return (
     <>
@@ -35,7 +42,9 @@ export default function MeterOverview({
         <p className="dashboard-context">{objectName} <span aria-hidden="true">/</span> {t(`kind.${meterKind}`)}</p>
         <h1>{meterName}</h1>
         <div className="dashboard-actions">
-          <button type="button" className="primary" onClick={onAddReading}>{t('dashboard.addReading')}</button>
+          {canRecord && <button type="button" className="primary" onClick={onAddReading}>
+            {t(readingCount === 0 ? 'overview.addFirst' : readingCount === 1 ? 'overview.addSecond' : 'dashboard.addReading')}
+          </button>}
           <div className="dashboard-filters">
             {meterSelector}
             <label className="dashboard-period">
@@ -54,29 +63,30 @@ export default function MeterOverview({
           {latest ? (
             <>
               <dd className="dashboard-metric-value dashboard-metric-primary">{quantity(stats.liters, unit, digits)}</dd>
-              <dd className="dashboard-note">{t('overview.measuredBetween', {
-                from: fmtDateTime(intervals[0].from), to: fmtDateTime(latest.to), days: fmt(stats.spanDays, 2),
+              <dd className="dashboard-note">{t('overview.intervalDates', {
+                from: fmtDateTime(intervals[0].from, timeZone), to: fmtDateTime(latest.to, timeZone),
               })}</dd>
+              <dd className="dashboard-coverage">
+                {coverage ?? t('overview.measuredDuration', { measured: fmt(stats.spanDays, 3) })}
+              </dd>
             </>
           ) : (
-            <dd className="dashboard-note">{t(range.days === null ? 'overview.needTwo' : 'overview.noCompleteInterval')}</dd>
+            <dd className="dashboard-note">{t(emptyMessage)}</dd>
           )}
         </div>
-        <div>
+        {hasInterval && <div>
           <dt>{t('overview.dailyAverage')}</dt>
           <dd className="dashboard-metric-value">
-            {latest ? quantity(stats.perDay, dayUnit, digits) : t('overview.unavailable')}
+            {quantity(stats.perDay, dayUnit, digits)}
           </dd>
-        </div>
-        <div>
+        </div>}
+        {lastReading && <div>
           <dt>{t('overview.lastReading')}</dt>
           <dd className="dashboard-metric-value">
-            {lastReading ? quantity(lastReading.meter, unit, digits) : t('overview.unavailable')}
+            {quantity(lastReading.meter, unit, digits)}
           </dd>
-          {lastReading && (
-            <dd className="dashboard-note"><time dateTime={lastReading.read_at}>{fmtDateTime(lastReading.read_at)}</time></dd>
-          )}
-        </div>
+          <dd className="dashboard-note"><time dateTime={lastReading.read_at}>{fmtDateTime(lastReading.read_at, timeZone)}</time></dd>
+        </div>}
       </dl>
 
       <div className={showDetails ? 'dashboard-analysis dashboard-analysis-with-details' : 'dashboard-analysis'}>
@@ -88,7 +98,7 @@ export default function MeterOverview({
                 <h2>{t('overview.latestInterval')}</h2>
                 <p className="dashboard-detail-value">{quantity(latest.perDay, dayUnit, digits)}</p>
                 <p className="dashboard-note">{t('overview.intervalDates', {
-                  from: fmtDateTime(latest.from), to: fmtDateTime(latest.to),
+                  from: fmtDateTime(latest.from, timeZone), to: fmtDateTime(latest.to, timeZone),
                 })}</p>
                 <p className="dashboard-note">{comparison ?? t('overview.noComparison')}</p>
               </section>

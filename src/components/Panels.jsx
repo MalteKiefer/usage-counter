@@ -1,15 +1,17 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useT } from '../i18n.js';
 import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
 import { tankUnitLabel } from '../lib/units.js';
 import { DEFAULT_LPG_DENSITY, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
-import { errorText, fetchBackup, restoreBackup } from '../api.js';
+import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
 import { confirm } from './ConfirmDialog.jsx';
 
 // Create a new object, or edit the selected one.
 export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = true }) {
   const t = useT();
   const [name, setName] = useState(object?.name ?? '');
+  const zoneList = useId();
+  const [timeZone, setTimeZone] = useState(() => object?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,11 +30,15 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
 
   function submit(e) {
     e.preventDefault();
-    if (!busy) void save(() => onSave({ name }, object?.id ?? null));
+    if (!busy) void save(() => onSave({ name, time_zone: timeZone }, object?.id ?? null));
   }
 
   async function remove() {
-    if (!(await confirm(t('object.deleteConfirm', { name: object.name })))) return;
+    if (!(await confirm(t('object.deleteConfirm', { name: object.name }), {
+      title: t('object.delete'),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+    }))) return;
     await save(() => onDelete(object.id));
   }
 
@@ -44,12 +50,22 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
           {t('object.name')}
           <input type="text" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
+        <label>
+          {t('object.timeZone')}
+          <input value={timeZone} onChange={(event) => setTimeZone(event.target.value)}
+            list={object?.time_zone ? undefined : zoneList} readOnly={Boolean(object?.time_zone)} required />
+          {!object?.time_zone && <datalist id={zoneList}>
+            <option value="UTC" />
+            {Intl.supportedValuesOf('timeZone').map((zone) => <option key={zone} value={zone} />)}
+          </datalist>}
+          <span className="muted small">{t('object.timeZoneHint')}</span>
+        </label>
         {error && <div className="banner error" role="alert">{error}</div>}
         <div className="inline">
           <button type="submit" className="primary" disabled={busy}>
             {object ? t('object.save') : t('object.create')}
           </button>
-          {object && (
+          {object && onDelete && (
             <button type="button" className="ghost danger-text" onClick={remove} disabled={busy}>
               {t('object.delete')}
             </button>
@@ -147,7 +163,11 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
   }
 
   async function remove(meter) {
-    if (!(await confirm(t('meter.deleteConfirm', { name: meter.name })))) return;
+    if (!(await confirm(t('meter.deleteConfirm', { name: meter.name }), {
+      title: t('meter.delete'),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+    }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -235,17 +255,17 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                 {m.serial && <span className="muted small"> · {t('meter.serial')} {m.serial}</span>}
                 {m.sub_of != null && <span className="muted small"> · {nameOf(m.sub_of)}</span>}
               </span>
-              <span className="row-actions">
-                <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>{t('meter.edit')}</button>
-                <button className="icon danger" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
+              {(onUpdate || onDelete) && <span className="row-actions">
+                {onUpdate && <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>{t('meter.edit')}</button>}
+                {onDelete && <button className="icon danger" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
                   ✕
-                </button>
-              </span>
+                </button>}
+              </span>}
             </li>
           ),
         )}
       </ul>
-      <form className="form" onSubmit={submit}>
+      {onAdd && <form className="form" onSubmit={submit}>
         <div className="grid-2">
           <label>
             {t('meter.kind')}
@@ -317,26 +337,26 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
         )}
         {error && <div className="banner error">{error}</div>}
         <button type="submit" className="primary" disabled={busy}>{t('meter.create')}</button>
-      </form>
+      </form>}
     </section>
   );
 }
 
 export function BackupPanel({ onRestored }) {
   const t = useT();
-  const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
   const [restoring, setRestoring] = useState(false);
+  const [preview, setPreview] = useState(null);
   const fileInput = useRef(null);
 
-  async function download() {
+  async function download(recovery = false) {
     setError(null);
     try {
-      const blob = await fetchBackup();
+      const blob = await fetchBackup(recovery);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `usage-counter-backup-${nowLocalInput().slice(0, 10)}.json`;
+      link.download = `usage-counter-${recovery ? 'recovery' : 'backup'}-${nowLocalInput().slice(0, 10)}.json`;
       document.body.append(link);
       link.click();
       link.remove();
@@ -346,18 +366,35 @@ export function BackupPanel({ onRestored }) {
     }
   }
 
-  async function restore(e) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  async function inspect(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
     setError(null);
-    setMessage(null);
-    if (!(await confirm(t('backup.restoreConfirm')))) return;
+    setPreview(null);
     setRestoring(true);
     try {
-      const counts = await restoreBackup(await file.text());
+      if (file.size > 100 * 1024 * 1024) throw new Error(t('backup.localLimit'));
+      const text = await file.text();
+      setPreview({ name: file.name, text, counts: await previewBackup(text) });
+    } catch (err) {
+      setError(errorText(err, t));
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function replace() {
+    if (!(await confirm(t('backup.restoreConfirm'), {
+      title: t('settingsPage.restoreTitle'),
+      confirmLabel: t('backup.restore'),
+      destructive: true,
+    }))) return;
+    setRestoring(true);
+    setError(null);
+    try {
+      await restoreBackup(preview.text);
       await onRestored();
-      setMessage(t('backup.done', counts));
     } catch (err) {
       setError(errorText(err, t));
     } finally {
@@ -373,7 +410,7 @@ export function BackupPanel({ onRestored }) {
           <h3>{t('settingsPage.exportTitle')}</h3>
           <p className="muted">{t('backup.hint')}</p>
         </div>
-        <button type="button" className="primary" onClick={download} disabled={restoring}>{t('backup.download')}</button>
+        <button type="button" className="primary" onClick={() => download()} disabled={restoring}>{t('backup.download')}</button>
       </div>
       <div className="backup-row">
         <div>
@@ -381,11 +418,29 @@ export function BackupPanel({ onRestored }) {
           <p className="muted">{t('settingsPage.restoreHint')}</p>
         </div>
         <button type="button" className="ghost" onClick={() => fileInput.current.click()} disabled={restoring}>
-          {t(restoring ? 'settingsPage.restoring' : 'backup.restore')}
+          {t(restoring ? 'settingsPage.restoring' : 'backup.inspect')}
         </button>
-        <input ref={fileInput} type="file" accept="application/json,.json" onChange={restore} hidden />
+        <input ref={fileInput} type="file" accept="application/json,.json" onChange={inspect} hidden />
       </div>
-      {message && <div className="banner" role="status">{message}</div>}
+      {preview && <section className="panel" aria-label={t('backup.preview')}>
+        <h3>{t('backup.preview')}</h3>
+        <p>{preview.name}</p>
+        <table>
+          <thead><tr><th scope="col">{t('backup.recordType')}</th><th scope="col">{t('backup.current')}</th><th scope="col">{t('backup.incoming')}</th></tr></thead>
+          <tbody>{Object.entries(preview.counts.incoming).map(([key, count]) => (
+            <tr key={key}><th scope="row">{t(`backup.count.${key}`)}</th><td>{fmt(preview.counts.current[key], 0)}</td><td>{fmt(count, 0)}</td></tr>
+          ))}</tbody>
+        </table>
+        <p>{t('backup.recoveryHint')}</p>
+        <div className="inline">
+          <button type="button" className="primary" onClick={replace} disabled={restoring}>{t('backup.restore')}</button>
+          <button type="button" className="ghost" onClick={() => setPreview(null)} disabled={restoring}>{t('common.cancel')}</button>
+        </div>
+      </section>}
+      <div className="backup-row">
+        <div><h3>{t('backup.recoveryTitle')}</h3><p className="muted">{t('backup.recoveryHint')}</p></div>
+        <button type="button" className="ghost" onClick={() => download(true)} disabled={restoring}>{t('backup.recoveryDownload')}</button>
+      </div>
       {error && <div className="banner error" role="alert">{error}</div>}
     </section>
   );

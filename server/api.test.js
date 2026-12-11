@@ -11,15 +11,18 @@ const { app } = await import('./app.js');
 
 let server;
 let base;
+let generation;
 let objectId;
 const meters = {};
 
-before(() => new Promise((resolve) => {
-  server = app.listen(0, '127.0.0.1', () => {
-    base = `http://127.0.0.1:${server.address().port}`;
-    resolve();
+before(async () => {
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve);
   });
-}));
+  base = `http://127.0.0.1:${server.address().port}`;
+  generation = (await fetch(`${base}/api/objects`)).headers.get('X-Data-Generation');
+  assert.ok(generation);
+});
 
 after(() => new Promise((resolve) => {
   server.close(() => {
@@ -28,12 +31,17 @@ after(() => new Promise((resolve) => {
   });
 }));
 
-const send = (method, url, body, raw) =>
-  fetch(`${base}${url}`, {
+async function send(method, url, body, raw, extraHeaders) {
+  const response = await fetch(`${base}${url}`, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Data-Generation': generation, ...extraHeaders },
     body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
   });
+  if (response.ok && url === '/api/restore?confirm=replace') {
+    generation = response.headers.get('X-Data-Generation');
+  }
+  return response;
+}
 
 const getJson = async (url) => (await fetch(`${base}${url}`)).json();
 
@@ -148,11 +156,7 @@ test('reading, refill, gauge and restore use the browser calendar on a UTC serve
   const date = '2026-03-30T00:30';
   const object = await send('POST', '/api/objects', { name: 'Time zone fixture' }).then((res) => res.json());
   const meter = await send('POST', `/api/objects/${object.id}/meters`, { kind: 'oil', name: 'Tank' }).then((res) => res.json());
-  const post = (url, body) => fetch(`${base}${url}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Time-Zone': 'Europe/Berlin' },
-    body: JSON.stringify(body),
-  });
+  const post = (url, body) => send('POST', url, body, undefined, { 'Time-Zone': 'Europe/Berlin' });
 
   try {
     const reading = { meter_id: meter.id, read_at: date, meter: 100 };
@@ -350,4 +354,82 @@ test('gas tanks keep a density in kg per litre, other meters do not', async () =
 test('deleting an object removes its meters', async () => {
   assert.equal((await send('DELETE', `/api/objects/${objectId}`)).status, 204);
   assert.equal((await send('GET', `/api/objects/${objectId}/meters`)).status, 404);
+});
+
+test('keeps both readings in the repeated local hour and displays them in instant order', async () => {
+  const created = await send('POST', '/api/objects', { name: 'Berlin property', time_zone: 'Europe/Berlin' });
+  assert.equal(created.status, 201);
+  const object = await created.json();
+  assert.equal(object.time_zone, 'Europe/Berlin');
+  const added = await send('POST', `/api/objects/${object.id}/meters`, { kind: 'water', name: 'Water' });
+  const meter = await added.json();
+  const early = { meter_id: meter.id, read_at: '2020-10-25T00:30Z', meter: 10 };
+  const late = { ...early, read_at: '2020-10-25T01:30Z', meter: 12 };
+  assert.equal((await send('POST', '/api/readings', late)).status, 201);
+  const reading = await send('POST', '/api/readings', early);
+  assert.equal(reading.status, 201);
+  const row = await reading.json();
+  const rows = await getJson(`/api/objects/${object.id}/readings`);
+  assert.deepEqual(rows.map(({ read_at }) => read_at), [early.read_at, late.read_at]);
+  assert.equal((await send('POST', '/api/readings', { ...early, read_at: '2020-10-25T02:30' })).status, 409);
+  assert.equal((await send('PUT', `/api/readings/${row.id}`, { meter: 13 })).status, 422);
+  const correction = await send('PUT', `/api/readings/${row.id}`, { meter: 11, note: 'Verified' });
+  assert.equal(correction.status, 200);
+  assert.equal((await correction.json()).read_at, early.read_at);
+});
+
+test('rejects invalid time zones and arbitrary refill currency codes', async () => {
+  assert.equal((await send('POST', '/api/objects', { name: 'Invalid zone', time_zone: 'Europe/Unknown' })).status, 422);
+  const property = await send('POST', '/api/objects', { name: 'Currency property', time_zone: 'Europe/Zurich' });
+  assert.equal(property.status, 201);
+  const object = await property.json();
+  const tank = await send('POST', `/api/objects/${object.id}/meters`, { kind: 'oil', name: 'Currency test', tank_size: 750 });
+  assert.equal(tank.status, 201);
+  const { id } = await tank.json();
+  const data = { filled_at: '2020-01-01T04:30Z', liters: 123, total_eur: 100, currency: 'CHF' };
+  const created = await send('POST', `/api/meters/${id}/refills`, data);
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).currency, 'CHF');
+  assert.equal((await send('POST', `/api/meters/${id}/refills`, { ...data, currency: 'ZZZ' })).status, 422);
+});
+
+test('reading CSV previews, merges atomically, rejects stale previews and quotes spreadsheet notes', async () => {
+  const object = await (await send('POST', '/api/objects', { name: 'CSV property' })).json();
+  const other = await (await send('POST', '/api/objects', { name: 'Other property' })).json();
+  const meter = await (await send('POST', `/api/objects/${object.id}/meters`, { kind: 'water', name: 'Water' })).json();
+  const unrelated = await (await send('POST', `/api/objects/${other.id}/meters`, { kind: 'water', name: 'Other' })).json();
+  const readingsUrl = `/api/objects/${object.id}/readings`;
+  const importUrl = readingsUrl + '/import';
+  const baseRow = { meter_id: meter.id, read_at: '2021-01-01T10:00', meter: 1, note: '=1+2' };
+  const second = { ...baseRow, read_at: '2021-02-01T10:00', meter: 2, note: "'quoted" };
+  const outside = { ...baseRow, meter_id: unrelated.id };
+  const preview = (rows) => send('POST', importUrl + '/preview', { rows }).then((res) => res.json());
+  const merge = (rows, previewId) => send('POST', importUrl, { rows, previewId, confirm: 'merge' });
+
+  const conflict = await preview([baseRow, outside]);
+  assert.equal(conflict.rows[1].error.code, 'meter.unknown');
+  assert.equal((await merge([baseRow, outside], conflict.previewId)).status, 409);
+  assert.deepEqual(await getJson(readingsUrl), []);
+
+  const inverted = await preview([baseRow, { ...second, meter: 0 }]);
+  assert.equal(inverted.rows[1].error.code, 'reading.belowPrevious');
+
+  const rows = [baseRow, second];
+  const clean = await preview(rows);
+  assert.deepEqual(clean.rows.map(({ status }) => status), ['new', 'new']);
+  assert.deepEqual(await getJson(readingsUrl), []);
+  assert.equal((await merge([baseRow, { ...second, note: 'changed' }], clean.previewId)).status, 409);
+  assert.equal((await merge(rows, clean.previewId)).status, 200);
+  assert.equal((await merge(rows, clean.previewId)).status, 409);
+  assert.deepEqual((await preview(rows)).rows.map(({ status }) => status), ['unchanged', 'unchanged']);
+  assert.equal((await preview([{ ...baseRow, note: 'overwrite' }])).conflicts, 1);
+
+  const csv = await send('GET', readingsUrl + '.csv');
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('content-type'), /text\/csv/);
+  const exported = await csv.text();
+  assert.ok(exported.includes('meter_id,read_at,meter,note\r\n'));
+  assert.ok(exported.includes("\"'=1+2\""));
+  assert.ok(exported.includes("\"''quoted\""));
+  assert.equal((await getJson(readingsUrl)).length, 2);
 });

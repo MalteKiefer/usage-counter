@@ -14,4 +14,6 @@
 - [ ] No local data, secrets, generated graph files, or `HANDOVER.md` included
 - [ ] Documentation and `CHANGELOG.md` updated where relevant
 
+<!-- For authentication or storage changes, record the affected trust boundaries, migration path and relevant authorization or recovery tests. -->
+
 <!-- For dependency updates, note release eligibility and any affected Docker or workflow checks. -->

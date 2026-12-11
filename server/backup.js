@@ -1,4 +1,6 @@
 import { db } from './db.js';
+import { dataGeneration, recordRestore } from './backup-state.js';
+import { chronologyKey, validTimeZone } from '../src/lib/time.js';
 import { isId } from './validation.js';
 import { isTankMeter } from '../src/lib/meters.js';
 import {
@@ -15,8 +17,9 @@ import {
 } from './rules.js';
 
 export const BACKUP_FORMAT = 'usage-counter-backup';
-// Version 2 keeps the tank on the meter. Version 1 (tank on the object) is converted on restore.
-export const BACKUP_VERSION = 2;
+// Version 3 adds property time zones, UTC timestamps and transaction currencies.
+export const BACKUP_VERSION = 3;
+const MAX_RESTORE_ID = Math.floor(Number.MAX_SAFE_INTEGER / 2);
 
 const METER_KINDS = ['oil', 'water', 'power', 'gas'];
 
@@ -36,20 +39,53 @@ const fail = (code, params) => {
 const TABLES = ['objects', 'meters', 'readings', 'refills', 'tank_levels'];
 
 const EXPORT_QUERIES = {
-  objects: 'SELECT id, name FROM objects ORDER BY id',
+  objects: 'SELECT id, name, time_zone FROM objects ORDER BY id',
   meters: 'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density FROM meters ORDER BY id',
   readings: 'SELECT id, meter_id, read_at, meter, tank_level, note FROM readings ORDER BY id',
-  refills: 'SELECT id, meter_id, filled_at, meter, liters, total_eur, level_after, note FROM refills ORDER BY id',
+  refills: 'SELECT id, meter_id, filled_at, meter, liters, total_eur, currency, level_after, note FROM refills ORDER BY id',
   tank_levels: 'SELECT id, meter_id, read_at, level, note FROM tank_levels ORDER BY id',
 };
 
-// The whole database as one JSON document. Ids are kept, so references stay valid on restore.
-export function exportBackup() {
-  const data = {};
-  for (const [table, sql] of Object.entries(EXPORT_QUERIES)) {
-    data[table] = db.prepare(sql).all().map((row) => ({ ...row }));
+// Build a bounded JSON snapshot incrementally instead of materializing all database rows.
+export function exportBackup(limit) {
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
+  try {
+    let bytes = 0;
+    let chunk = '';
+    const chunks = [];
+    function append(text) {
+      bytes += Buffer.byteLength(text);
+      if (bytes > limit) fail('backup.tooLarge', { limitMb: limit / 1024 / 1024 });
+      chunk += text;
+      if (chunk.length >= 64 * 1024) {
+        chunks.push(chunk);
+        chunk = '';
+      }
+    }
+
+    const metadata = { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: new Date().toISOString() };
+    append(JSON.stringify(metadata).slice(0, -1) + ',"data":{');
+    let tableSeparator = '';
+    for (const [table, sql] of Object.entries(EXPORT_QUERIES)) {
+      append(tableSeparator + JSON.stringify(table) + ':[');
+      let rowSeparator = '';
+      for (const row of db.prepare(sql).iterate()) {
+        append(rowSeparator + JSON.stringify(row));
+        rowSeparator = ',';
+      }
+      append(']');
+      tableSeparator = ',';
+    }
+    append('}}');
+    chunks.push(chunk);
+    const json = chunks.join('');
+    if (ownsTransaction) db.exec('COMMIT');
+    return json;
+  } catch (error) {
+    if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+    throw error;
   }
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: new Date().toISOString(), data };
 }
 
 // Every entry must be a plain object, otherwise field access would fail with a server error.
@@ -65,7 +101,7 @@ function rowsOf(data, table) {
 function checkIds(rows, table) {
   const seen = new Set();
   for (const row of rows) {
-    if (!isId(row.id) || seen.has(row.id)) fail('backup.id', { table, id: row.id });
+    if (!isId(row.id) || row.id > MAX_RESTORE_ID || seen.has(row.id)) fail('backup.id', { table, id: row.id });
     seen.add(row.id);
   }
 }
@@ -132,26 +168,27 @@ export function upgradeV1(body) {
 }
 
 // Checks every row and every reference before anything is written.
-export function parseBackup(input, nowWall) {
+export function parseBackup(input) {
   if (!input || typeof input !== 'object' || input.format !== BACKUP_FORMAT) {
     fail('backup.notBackup');
   }
   const body = input.version === 1 && input.data && typeof input.data === 'object' ? upgradeV1(input) : input;
-  if (body.version !== BACKUP_VERSION) fail('backup.version', { version: body.version });
+  if (body.version !== BACKUP_VERSION && body.version !== 2) fail('backup.version', { version: body.version });
   const data = body.data;
   if (!data || typeof data !== 'object') fail('backup.noData');
   for (const table of TABLES) rowsOf(data, table);
 
   const objects = data.objects;
   checkIds(objects, 'objects');
-  checkRows(objects, 'objects', (o) => nameError(o.name));
-  const objectIds = new Set(objects.map((o) => o.id));
+  checkRows(objects, 'objects', (o) =>
+    nameError(o.name) ?? (o.time_zone == null || validTimeZone(o.time_zone) ? null : problem('time.zoneInvalid')));
+  const objectById = new Map(objects.map((o) => [o.id, o]));
 
   const meters = data.meters;
   checkIds(meters, 'meters');
   const meterById = new Map(meters.map((m) => [m.id, m]));
   checkRows(meters, 'meters', (m) => {
-    if (!objectIds.has(m.object_id)) return problem('backup.missingRef', { ref: 'object', id: m.object_id });
+    if (!objectById.has(m.object_id)) return problem('backup.missingRef', { ref: 'object', id: m.object_id });
     if (!METER_KINDS.includes(m.kind)) return problem('meter.kind');
     return (
       nameError(m.name) ??
@@ -174,12 +211,10 @@ export function parseBackup(input, nowWall) {
   checkRows(readings, 'readings', (r) => {
     const meter = meterById.get(r.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: r.meter_id });
-    return validateReading(r, meter, nowWall);
+    return validateReading(r, meter, Infinity);
   });
   const readingKeys = new Set(readings.map((r) => `${r.meter_id}|${r.read_at}`));
   if (readingKeys.size !== readings.length) fail('backup.duplicate', { table: 'readings' });
-  const series = seriesByMeter(readings);
-  checkSeries(series);
 
   // A tank that is kept has to hold every level already recorded for it, like the API requires.
   const highest = new Map();
@@ -202,23 +237,9 @@ export function parseBackup(input, nowWall) {
     const meter = meterById.get(f.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: f.meter_id });
     if (!isTankMeter(meter)) return problem('meter.noTank');
-    return validateRefill(f, meter.tank_size, nowWall);
+    return validateRefill(f, meter.tank_size, Infinity);
   });
-  for (const f of refills) {
-    if (f.meter == null) continue;
-    const meterSeries = series.get(f.meter_id) ?? [];
-    let first = 0;
-    let end = meterSeries.length;
-    while (first < end) {
-      const middle = Math.floor((first + end) / 2);
-      if (meterSeries[middle].read_at < f.filled_at) first = middle + 1;
-      else end = middle;
-    }
-    const prev = meterSeries[first - 1];
-    const next = meterSeries[meterSeries[first]?.read_at === f.filled_at ? first + 1 : first];
-    const error = neighbourError(prev, next, f.meter);
-    if (error) fail('backup.row', { table: 'refills', id: f.id, cause: error });
-  }
+  checkCounterSeries(readings, refills, (meterId) => objectById.get(meterById.get(meterId).object_id).time_zone);
 
   const levels = data.tank_levels;
   checkIds(levels, 'tank_levels');
@@ -226,7 +247,7 @@ export function parseBackup(input, nowWall) {
     const meter = meterById.get(l.meter_id);
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: l.meter_id });
     if (!isTankMeter(meter)) return problem('meter.noTank');
-    return validateTankLevel(l, meter.tank_size, nowWall);
+    return validateTankLevel(l, meter.tank_size, Infinity);
   });
   const levelKeys = new Set(levels.map((l) => `${l.meter_id}|${l.read_at}`));
   if (levelKeys.size !== levels.length) fail('backup.duplicate', { table: 'tank_levels' });
@@ -234,38 +255,60 @@ export function parseBackup(input, nowWall) {
   return data;
 }
 
-// Backups list rows by id, not by time, so each meter's readings are put in time order first.
-function seriesByMeter(readings) {
+// The regular write routes compare each value with earlier and later readings and refills.
+// Events at the same instant are unordered because legacy data records only the minute.
+function checkCounterSeries(readings, refills, timeZoneOf) {
   const byMeter = new Map();
-  for (const r of readings) {
-    const series = byMeter.get(r.meter_id);
-    if (series) series.push(r);
-    else byMeter.set(r.meter_id, [r]);
+  function add(row, date, table) {
+    const item = { row, at: chronologyKey(date, timeZoneOf(row.meter_id)), table };
+    const series = byMeter.get(row.meter_id);
+    if (series) series.push(item);
+    else byMeter.set(row.meter_id, [item]);
+  }
+  for (const row of readings) add(row, row.read_at, 'readings');
+  for (const row of refills) {
+    if (row.meter != null) add(row, row.filled_at, 'refills');
   }
   for (const series of byMeter.values()) {
-    series.sort((a, b) => (a.read_at < b.read_at ? -1 : a.read_at > b.read_at ? 1 : 0));
-  }
-  return byMeter;
-}
-
-function checkSeries(byMeter) {
-  for (const series of byMeter.values()) {
-    for (let i = 1; i < series.length; i++) {
-      if (series[i].meter < series[i - 1].meter) {
-        fail('backup.row', {
-          table: 'readings',
-          id: series[i].id,
-          cause: neighbourError(series[i - 1], null, series[i].meter),
-        });
+    series.sort((left, right) => left.at - right.at);
+    let at;
+    let previous = null;
+    let maximum = null;
+    for (const item of series) {
+      if (item.at !== at) {
+        previous = maximum ?? previous;
+        maximum = null;
+        at = item.at;
       }
+      const error = neighbourError(previous, null, item.row.meter);
+      if (error) fail('backup.row', { table: item.table, id: item.row.id, cause: error });
+      if (!maximum || item.row.meter > maximum.meter) maximum = item.row;
     }
   }
 }
 
-// Replaces all data with the backup in one transaction. Nothing changes if any step fails.
-export function restoreBackup(body, nowWall) {
-  const data = parseBackup(body, nowWall);
-  const insertObject = db.prepare('INSERT INTO objects (id, name) VALUES (?, ?)');
+function counts(data) {
+  return {
+    objects: data.objects,
+    meters: data.meters,
+    readings: data.readings,
+    refills: data.refills,
+    tankLevels: data.tank_levels,
+  };
+}
+
+export function previewBackup(body) {
+  const data = parseBackup(body);
+  const incoming = counts(Object.fromEntries(TABLES.map((table) => [table, data[table].length])));
+  // Run all counts in one SQLite statement for a consistent view of the current ledger.
+  const current = db.prepare(`SELECT ${TABLES.map((table) => `(SELECT COUNT(*) FROM ${table}) AS ${table}`).join(',')}`).get();
+  return { incoming, current: counts(current) };
+}
+
+// Replace only ledger data. The previous snapshot and new generation commit with the replacement.
+export function restoreBackup(body, limit, generation, onRestore) {
+  const data = parseBackup(body);
+  const insertObject = db.prepare('INSERT INTO objects (id, name, time_zone) VALUES (?, ?, ?)');
   const insertMeter = db.prepare(
     'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
@@ -273,14 +316,17 @@ export function restoreBackup(body, nowWall) {
     'INSERT INTO readings (id, meter_id, read_at, meter, tank_level, note) VALUES (?, ?, ?, ?, ?, ?)',
   );
   const insertRefill = db.prepare(
-    'INSERT INTO refills (id, meter_id, filled_at, meter, liters, total_eur, level_after, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO refills (id, meter_id, filled_at, meter, liters, total_eur, currency, level_after, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const insertLevel = db.prepare('INSERT INTO tank_levels (id, meter_id, read_at, level, note) VALUES (?, ?, ?, ?, ?)');
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    if (generation !== dataGeneration()) fail('data.stale');
+    const recovery = exportBackup(limit);
     db.exec('DELETE FROM readings; DELETE FROM refills; DELETE FROM tank_levels; DELETE FROM meters; DELETE FROM objects;');
-    for (const o of data.objects) insertObject.run(o.id, o.name.trim());
+    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('readings', 'refills', 'tank_levels', 'meters', 'objects')");
+    for (const o of data.objects) insertObject.run(o.id, o.name.trim(), o.time_zone ?? null);
     // Garden meters point at their water meter, so parents go first.
     const meters = [...data.meters.filter((m) => m.sub_of == null), ...data.meters.filter((m) => m.sub_of != null)];
     for (const m of meters) {
@@ -300,9 +346,11 @@ export function restoreBackup(body, nowWall) {
       insertReading.run(r.id, r.meter_id, r.read_at, r.meter, r.tank_level ?? null, r.note ?? '');
     }
     for (const f of data.refills) {
-      insertRefill.run(f.id, f.meter_id, f.filled_at, f.meter ?? null, f.liters, f.total_eur ?? null, f.level_after ?? null, f.note ?? '');
+      insertRefill.run(f.id, f.meter_id, f.filled_at, f.meter ?? null, f.liters, f.total_eur ?? null, f.currency ?? null, f.level_after ?? null, f.note ?? '');
     }
     for (const l of data.tank_levels) insertLevel.run(l.id, l.meter_id, l.read_at, l.level, l.note ?? '');
+    recordRestore(recovery);
+    onRestore();
     db.exec('COMMIT');
   } catch (err) {
     if (db.isTransaction) db.exec('ROLLBACK');
@@ -311,11 +359,5 @@ export function restoreBackup(body, nowWall) {
     throw new BackupError('backup.failed');
   }
 
-  return {
-    objects: data.objects.length,
-    meters: data.meters.length,
-    readings: data.readings.length,
-    refills: data.refills.length,
-    tankLevels: data.tank_levels.length,
-  };
+  return counts(Object.fromEntries(TABLES.map((table) => [table, data[table].length])));
 }

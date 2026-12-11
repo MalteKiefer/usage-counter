@@ -6,6 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.0.0] 2026-12-11
+
+### Breaking
+
+- Data writes require the current `X-Data-Generation` response header. The web app sends it automatically. After a restore, clients must refresh records before retrying a write.
+- New backups use format 3. Restoring version 1 and version 2 backups remains supported.
+- HTTPS OpenID Connect sessions use host-only cookies. Browsers sign in once after upgrading.
+
+### Added
+
+- Scoped property roles, account offboarding, session revocation and an access audit for administrators.
+- Detailed Google sign-in diagnostics with a user-facing reference and bounded server log reason codes.
+- Backup preview with record counts and a recovery snapshot of the previous data.
+- Per-property time zones, UTC measurements and explicit selection during an ambiguous clock change.
+- Transaction currencies on refills, posting of corrected readings, and CSV export and previewed merge.
+- Labels and separate values for gauge measurements, counter estimates and current oil projections.
+
+### Fixed
+
+- Authenticate and authorize before parsing restore requests. Bound restore size, duration and concurrency. Keep restore checks and the data generation change in the replacement transaction.
+- Share chronology constraints across regular writes and restore, and prevent backup IDs from exhausting the supported identifier range.
+- Guard legacy upgrades with an SQLite snapshot and keep protected API results out of shared caches.
+- Respect configured proxy boundaries, use independent throttles for sign-in initiation and callback, and validate active SAML keys during login.
+- Render confirmation dialogs as centered, opaque panels, including in the backup flow. Preserve cancellation and focus behavior.
+- Show selected and measured periods independently, clarify sparse data states, and surface reading errors beside the affected input.
+
+### Changed
+
+- Promote release image tags only after verifying the signed source, successful main-branch checks and image attestation. Allow digest-pinned deployments and constrain Docker build inputs.
+- Improve mobile history, first meter setup, the settings draft and chart tables. Display histories as lines or tables.
+
+
 ## [3.1.0] 2026-12-11
 
 ### Added

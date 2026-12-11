@@ -128,3 +128,28 @@
     width: 54%;
   }
 }
+
+.trend-marker {
+  display: inline-block;
+  vertical-align: 0.06em;
+  width: 0.52rem;
+  height: 0.52rem;
+  margin-inline-end: 0.35rem;
+  border: 1.5px solid #235579;
+  border-radius: 50%;
+  background: #235579;
+}
+
+.trend-marker-refill {
+  border-radius: 0;
+}
+
+.trend-marker-estimated {
+  background: var(--surface);
+}
+
+@media (max-width: 520px) {
+  .trend-details th:first-child {
+    width: auto;
+  }
+}

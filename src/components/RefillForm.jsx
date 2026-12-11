@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { fmt, fmtMoney, nowLocalInput, parseNumber } from '../lib/format.js';
+import { fmt, fmtMoney, parseNumber } from '../lib/format.js';
+import { CURRENCIES } from '../lib/locale.js';
+import { useObservation } from '../lib/useObservation.js';
+import ObservationInput from './ObservationInput.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useT } from '../i18n.js';
 
-export default function RefillForm({ unit, meterUnit, onSave }) {
+export default function RefillForm({ unit, meterUnit, timeZone, defaultCurrency = 'EUR', onSave }) {
   const t = useT();
-  const [filledAt, setFilledAt] = useState(nowLocalInput);
+  const observation = useObservation(timeZone);
+  const [currency, setCurrency] = useState(defaultCurrency);
   const [meter, setMeter] = useState('');
   const [liters, setLiters] = useState('');
   const [total, setTotal] = useState('');
@@ -18,7 +22,7 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
     setTotal('');
     setLevelAfter('');
     setNote('');
-    setFilledAt(nowLocalInput());
+    observation.reset();
   };
   const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
@@ -28,6 +32,10 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
 
   function handleSubmit(e) {
     e.preventDefault();
+    if (!observation.value) {
+      fail(t(observation.gap ? 'form.gapTime' : 'form.chooseTime'));
+      return;
+    }
     const meterNum = meter === '' ? null : parseNumber(meter);
     const totalValue = total === '' ? null : totalNum;
     const levelNum = levelAfter === '' ? null : parseNumber(levelAfter);
@@ -37,10 +45,11 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
       return;
     }
     submit({
-      filled_at: filledAt,
+      filled_at: observation.value,
       meter: meterNum,
       liters: litersNum,
       total_eur: totalValue,
+      currency,
       level_after: levelNum,
       note,
     });
@@ -49,10 +58,7 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
   return (
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
       <fieldset className="record-fields" disabled={saving}>
-        <label>
-          {t('form.dateTime')}
-          <input type="datetime-local" value={filledAt} onChange={(e) => setFilledAt(e.target.value)} required />
-        </label>
+        <ObservationInput observation={observation} timeZone={timeZone} error={observation.gap ? t('form.gapTime') : null} />
         <label>
           {t('form.refillMeter', { unit: meterUnit })}
           <input
@@ -85,6 +91,12 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
           />
         </label>
         <label>
+          {t('form.refillCurrency')}
+          <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            {CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
+          </select>
+        </label>
+        <label>
           {t('form.levelAfter', { unit })}
           <input
             type="text"
@@ -102,7 +114,7 @@ export default function RefillForm({ unit, meterUnit, onSave }) {
 
       {pricePerLiter !== null && Number.isFinite(pricePerLiter) && (
         <div className="preview">
-          <strong>{fmtMoney(pricePerLiter)}</strong>
+          <strong>{fmtMoney(pricePerLiter, currency)}</strong>
           <span className="muted"> {t('form.perLiter', { unit })}</span>
         </div>
       )}

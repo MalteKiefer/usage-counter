@@ -35,42 +35,93 @@ Record readings, compare measured intervals, and estimate how long a heating oil
 | 🌍 | **Languages** | German and English, number and date formats per browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
 
-Readings store the local date and minute entered in the form. The browser sends its time zone
-for future-date validation, and API clients can send the same `Time-Zone` header with an IANA
-zone such as `Europe/Berlin`. The API uses the server's time zone when the header is absent.
-Period totals include complete intervals between readings. The overview shows the actual
-measurement dates, so gaps at the edges of a selected period stay visible.
+Set the time zone in each property's settings. New readings in configured properties store a
+UTC instant and display in the property's time zone. The form distinguishes both occurrences of a
+repeated local time and rejects times skipped by a clock change. Older rows keep the original
+clock reading. Set the property's time zone to enable UTC entry for future observations.
+Period totals use complete intervals between readings and show their actual dates. For properties
+with a time zone, daily rates use elapsed duration.
 
 Use the sidebar to switch between Overview, Meters, History and Settings. In Settings, use
 Appearance to preview language, number, date and currency formats before saving,
 `Objects and meters` to manage properties and their meters, and Backup to export or restore data. The JSON
-backup excludes accounts, sessions and display preferences.
+backup excludes accounts, sessions and display preferences. When a physical meter is replaced,
+create a separate meter and record its starting value. Keep the old meter for its history.
 
-LPG tank levels come from refills and gauge entries in litres or kilograms. The gas meter
-records consumption in cubic metres. The oil forecast uses an oil counter measured in litres.
+Refill prices keep the currency entered with the transaction. Existing refill prices use EUR.
+Appearance settings determine the default currency for a new refill.
+
+Oil levels distinguish recorded gauge values, refill anchors, estimates based on counter readings
+and projections based on the observed daily rate. The app shows the last observed tank level
+alongside its estimate, when available. LPG tank levels come from refills and gauge entries in
+litres or kilograms. Consumption in cubic metres stays a separate gas meter measurement.
+
+In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
+property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
+end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
+before merging. Import supports up to 500 readings per file. Use JSON or SQLite backups for full
+recovery.
 
 ## 🚀 Quick start
 
 ### Docker Compose (recommended)
 
 ```bash
-USAGE_COUNTER_VERSION=3.1.0 docker compose up -d
+USAGE_COUNTER_VERSION=4.0.0 docker compose up -d
 ```
 
 Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
 
-> [!NOTE]
-> [!IMPORTANT]
-> Version 2 renamed the volume to `data`, the database file to `usage.db` and the variable to `DB_PATH`.
-> To keep existing data, copy the old file into the new volume once:
->
-> ```bash
-> docker run --rm -v usage-counter_oil-data:/from -v usage-counter_data:/to alpine \
->   sh -c 'cp /from/oil.db /to/usage.db'
-> ```
+### Upgrade a legacy SQLite volume
 
-The published image examples use release 3.1.0. To run features currently on the main branch,
-build the image from source with `docker compose up -d --build`.
+Version 2 renamed the data volume and database to `data` and `usage.db`.
+Keep the legacy volume intact until you have verified the new instance.
+Stop writes to the old instance, then use SQLite's backup command on the old
+database. Open the source in its original volume with its WAL files present.
+Use an empty destination in the new volume and preserve the application user's
+file ownership.
+
+```bash
+test -f /path/to/old-volume/oil.db &&
+  test ! -e /path/to/new-volume/usage.db &&
+  sqlite3 /path/to/old-volume/oil.db ".backup '/path/to/new-volume/usage.db'" &&
+  sqlite3 -readonly /path/to/new-volume/usage.db 'PRAGMA integrity_check;'
+```
+
+Check for an `ok` integrity result and compare the reading and refill counts
+against the source before starting the new instance. Once the app has run its
+schema migrations, verify the expected objects and meters before retiring the
+old volume. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#the_wal_file)
+
+### Back up and restore
+
+The **Backup** settings section exports the ledger and previews the counts for a
+replacement before changing the database. A successful replacement saves one
+downloadable snapshot of the preceding ledger. The snapshot is replaced on
+the next restore. Keep separate recovery copies off the server.
+
+JSON backups cover ledger records. Restoring them clears permissions assigned
+to the replaced objects. Regrant access to the restored objects after reviewing
+their contents. Keep an independent SQLite backup for full recovery of the
+installation, including accounts and permissions. Run one application instance
+per writable SQLite database. If the
+current ledger is larger than the JSON limit, restore refuses to replace it
+without a recovery snapshot. Review the limit or use a verified offline SQLite
+snapshot and recovery process.
+
+Programmatic writers must send the `X-Data-Generation` header obtained from a
+ledger read such as `GET /api/objects`. After a `409 data.stale` response, reload
+the current records before constructing a new write. This prevents a stale
+client from writing against IDs reused by a restore.
+
+### Pin the published image
+
+The examples use the latest release version. To deploy an immutable reference,
+use the attested image digest from the release workflow and set
+`USAGE_COUNTER_IMAGE=ghcr.io/maltekiefer/usage-counter@sha256:<digest>` in
+`.env`. Verify its provenance against this repository before deploying. Leave
+that override unset when building the application from the main branch with
+`docker compose up -d --build`. [GitHub artifact attestation verification](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/verifying-artifact-attestations)
 
 ### Docker run
 
@@ -78,7 +129,7 @@ build the image from source with `docker compose up -d --build`.
 docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
   -v usage-counter:/data --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:3.1.0
+  ghcr.io/maltekiefer/usage-counter:4.0.0
 ```
 
 ### From source
@@ -108,12 +159,15 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `HOST` | `127.0.0.1` | Interface to bind. The container sets `0.0.0.0` |
 | `DB_PATH` | `./usage.db` | Path of the SQLite database file |
 | `ALLOWED_HOSTS` | *(empty)* | Extra host names accepted in the Host header, comma separated |
+| `TRUSTED_PROXY_CIDRS` | *(empty)* | Proxy addresses or exact CIDRs that overwrite forwarded headers |
+| `AUTH_ACCESS_MODE` | `shared` | Use `scoped` with sign-in and explicit object permissions |
+| `AUTH_ADMIN_EMAILS` | *(empty)* | Allowlisted accounts authorized to administer access and global actions |
 | `BACKUP_LIMIT_MB` | `25` | Largest backup that can be exported or restored, 1 to 100 |
 | `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `3.1.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `4.0.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 
@@ -200,11 +254,28 @@ ALLOWED_HOSTS=usage.example.com
 ```
 
 Update the local metadata file and restart the app when Google rotates its signing certificate.
+Set `SAML_IDP_ROTATION_METADATA_FILE` to an overlapping metadata file from the same Google
+provider during rotation. For Docker Compose, uncomment the rotation metadata file and its secret
+mount. The Access page shows how long currently usable signing keys remain valid.
 The app validates signed responses using the downloaded certificates, checks the issuer, audience
 and recipient, and accepts only responses to a sign-in initiated by the same browser.
 
 Session cookies are `HttpOnly` and `SameSite=Lax`. They are `Secure` for HTTPS sign-in. Only a
 hash of the session token is stored. Behind a reverse proxy, add the public host name to `ALLOWED_HOSTS`.
+
+### Access and login diagnostics
+
+For installations where users need different properties, set `AUTH_ACCESS_MODE=scoped` and add
+one or more allowlisted addresses to `AUTH_ADMIN_EMAILS`. Have a person sign in once, then use
+**Settings → Access** to grant viewer, recorder or manager permission for each property. Accounts
+without grants see an empty property list. The Access page can revoke sessions or disable accounts.
+
+When Google Workspace login fails, the page displays a reference. Search for that reference in
+`docker compose logs app` or the server logs. The structured event identifies the provider,
+processing phase and reason. Proxy access logs should omit authentication query strings.
+
+When serving HTTPS through a reverse proxy, set `TRUSTED_PROXY_CIDRS` to only the immediate proxy
+addresses or a dedicated trusted network. Configure the proxy to overwrite forwarded headers.
 
 ## 🔒 Security
 
