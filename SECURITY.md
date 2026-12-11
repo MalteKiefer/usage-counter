@@ -19,8 +19,9 @@ Reports are reviewed on a best-effort basis. You will receive an answer on the a
 
 ## Known limitations
 
-- The HTTP API has **no authentication yet**. Anyone who can reach it can read and change the data.
-  Run it only on a trusted host, keep the default loopback binding, or put it behind an
+- When OIDC is enabled, API data is shared across authorized accounts. The email allowlist
+  applies to both providers. Google Workspace also requires the configured hosted domain in
+  the signed ID token. With OIDC disabled, keep the default loopback binding or use an
   authenticating reverse proxy.
 - The Host header is checked against `localhost`, `127.0.0.1`, `::1` and the names listed in
   `ALLOWED_HOSTS`. This protects against DNS rebinding, not against users who can reach the port directly.
