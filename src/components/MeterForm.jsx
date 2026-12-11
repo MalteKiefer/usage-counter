@@ -24,11 +24,11 @@ export default function MeterForm({ meter, gardenMeters, readings, unit, gaugeUn
   const { error, saving, submit, fail } = useSubmit(onSave, reset);
 
   const hasTank = isTankMeter(meter);
-  const isWater = meter.kind === 'water';
+  const isMainWater = meter.kind === 'water' && meter.sub_of == null;
   const last = readings.at(-1);
   const valueNum = parseNumber(value);
   const preview = hasTank && value !== '' && readAt && !Number.isNaN(valueNum) ? buildPreview(readings, valueNum, readAt, t) : null;
-  const label = isWater ? t('form.waterMeter', { unit }) : t('form.meterValue', { unit });
+  const label = isMainWater ? t('form.waterMeter', { unit }) : t('form.meterValue', { unit });
 
   function handleSubmit(e) {
     e.preventDefault();

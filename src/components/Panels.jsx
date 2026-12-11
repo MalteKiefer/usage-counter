@@ -238,7 +238,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
               </span>
               <span className="row-actions">
                 <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>{t('meter.edit')}</button>
-                <button className="icon danger" title={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
+                <button className="icon danger" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
                   ✕
                 </button>
               </span>

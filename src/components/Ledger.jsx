@@ -51,6 +51,7 @@ export default function Ledger({ tabs, onDelete }) {
                     <button
                       className="icon danger"
                       title={t('common.delete')}
+                      aria-label={t('common.delete')}
                       onClick={() => onDelete(tab.endpoint, row.id)}
                     >
                       ✕

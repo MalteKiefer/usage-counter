@@ -98,7 +98,7 @@ function Main({ user }) {
   const t = useMemo(() => translator(prefs.lang), [prefs]);
   setFormatPrefs(prefs);
 
-  const [objects, setObjects] = useState([]);
+  const [objects, setObjects] = useState(null);
   const [objectId, setObjectId] = useState(loadSelectedObject);
   const [loaded, setLoaded] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -109,6 +109,7 @@ function Main({ user }) {
   const [error, setError] = useState(null);
   const menuToggle = useRef(null);
   const objectLoader = useRef(null);
+  const objectListRequest = useRef(0);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -126,7 +127,7 @@ function Main({ user }) {
     };
   }, [menuOpen]);
 
-  const object = objects.find((o) => o.id === objectId) ?? null;
+  const object = objects?.find((o) => o.id === objectId) ?? null;
   const activeObjectId = object?.id ?? null;
   const data = loaded?.id === activeObjectId && loaded.version === dataVersion ? loaded.data : null;
   const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
@@ -136,22 +137,30 @@ function Main({ user }) {
     document.title = t('app.title');
   }, [prefs.lang, t]);
 
-  // Load the object list on start; keep the saved selection when it still exists.
-  useEffect(() => {
-    let active = true;
-    fetchObjects()
+  const refreshObjects = useCallback((preferredId) => {
+    const request = ++objectListRequest.current;
+    return fetchObjects()
       .then((rows) => {
-        if (!active) return;
+        if (request !== objectListRequest.current) return;
         setObjects(rows);
-        setObjectId((current) => (rows.some((o) => o.id === current) ? current : (rows[0]?.id ?? null)));
+        setObjectId((current) => {
+          const selected = preferredId ?? current;
+          return rows.some((o) => o.id === selected) ? selected : (rows[0]?.id ?? null);
+        });
       })
       .catch((err) => {
-        if (active) setError(err);
+        if (request === objectListRequest.current) setError(err);
       });
-    return () => {
-      active = false;
-    };
   }, []);
+
+  // Load the object list on start; keep the saved selection when it still exists.
+  useEffect(() => {
+    const request = objectListRequest;
+    void refreshObjects();
+    return () => {
+      request.current++;
+    };
+  }, [refreshObjects]);
 
   // Only the latest request for this selection may publish data or errors.
   useEffect(() => {
@@ -178,19 +187,6 @@ function Main({ user }) {
       objectLoader.current = null;
     };
   }, [activeObjectId, dataVersion]);
-
-  async function refreshObjects(preferredId) {
-    try {
-      const rows = await fetchObjects();
-      setObjects(rows);
-      setObjectId((current) => {
-        const selected = preferredId ?? current;
-        return rows.some((o) => o.id === selected) ? selected : (rows[0]?.id ?? null);
-      });
-    } catch (err) {
-      setError(err);
-    }
-  }
 
   function refreshObject() {
     const loader = objectLoader.current;
@@ -265,6 +261,7 @@ function Main({ user }) {
 
   async function restoredBackup() {
     // Restored objects can reuse the same IDs but have completely different data.
+    setObjects(null);
     setLoaded(null);
     await refreshObjects();
     setDataVersion((version) => version + 1);
@@ -346,9 +343,9 @@ function Main({ user }) {
             <select
               value={objectId ?? ''}
               onChange={(e) => setObjectId(Number(e.target.value))}
-              disabled={!objects.length}
+              disabled={!objects?.length}
             >
-              {objects.map((o) => (
+              {objects?.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}
                 </option>
@@ -358,7 +355,7 @@ function Main({ user }) {
           <button className="primary" onClick={() => openPanel('object-new')}>+ {t('object.new')}</button>
         </section>
 
-        {error && <div className="banner error">{errorText(error, t)}</div>}
+        {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
 
         {panel && (
           <Modal title={t(PANEL_TITLES[panel])} onClose={closePanel}>
@@ -387,7 +384,8 @@ function Main({ user }) {
           </Modal>
         )}
 
-        {!object && <p className="muted">{t('app.noObject')}</p>}
+        {objects && !object && <p className="muted">{t('app.noObject')}</p>}
+        {!error && (!objects || (object && !data)) && <p className="muted" role="status">{t('app.loading')}</p>}
 
         {data && (
           <>
