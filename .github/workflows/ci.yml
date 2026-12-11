@@ -49,12 +49,23 @@ jobs:
           failure-threshold: warning
       - name: Build image
         run: docker build --pull --tag usage-counter:ci .
-      - name: Check image starts and becomes healthy
+      - name: Check image health and frontend routing
         run: |
           container="$(docker run --detach --env PORT=8081 --health-interval=1s --health-start-period=0s usage-counter:ci)"
           trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
           for _ in {1..30}; do
             if [ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy ]; then
+              docker exec "$container" node --input-type=module -e '
+                import assert from "node:assert/strict";
+                const base = "http://127.0.0.1:" + process.env.PORT;
+                for (const route of ["/", "/settings"]) {
+                  const response = await fetch(base + route);
+                  assert.equal(response.status, 200);
+                  assert.match(response.headers.get("content-type") ?? "", /^text\/html/);
+                  assert.ok(response.headers.has("ratelimit"));
+                  await response.text();
+                }
+              '
               exit 0
             fi
             sleep 1

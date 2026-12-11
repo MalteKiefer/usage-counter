@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Update the Node 24 container to its security release and align all CodeQL action pins. Group future CodeQL updates so initialization and analysis advance together.
 - Probe an anonymous route on the configured container port and test container startup in CI.
 - Serve direct links to application pages when the server runs from a hidden directory.
+- Apply a shared rate limit to production frontend assets and direct page links.
 
 ### Changed
 

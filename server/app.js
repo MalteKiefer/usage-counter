@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
@@ -420,6 +421,13 @@ app.use('/api', (_req, res) => sendError(res, 404, 'not_found'));
 
 if (config.nodeEnv === 'production') {
   const assets = path.join(root, 'dist');
+  // Route the frontend through one per-client budget before either handler reads from disk.
+  app.use(rateLimit({
+    windowMs: 60_000,
+    limit: 600,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  }));
   app.use(express.static(assets));
   app.get('/{*splat}', (_req, res) => res.sendFile('index.html', { root: assets }));
 }
