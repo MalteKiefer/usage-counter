@@ -85,7 +85,7 @@ export default function App() {
   if (session.auth.enabled && !session.user) {
     return (
       <I18nContext.Provider value={t}>
-        <LoginScreen />
+        <LoginScreen provider={session.auth.provider} />
       </I18nContext.Provider>
     );
   }

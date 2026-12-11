@@ -58,6 +58,8 @@ export default {
   'login.title': 'Sign in',
   'login.hint': 'Sign-in is handled by Pocket-ID.',
   'login.button': 'Sign in with Pocket-ID',
+  'login.googleHint': 'Sign in with an approved account from your Google Workspace organization.',
+  'login.googleButton': 'Sign in with Google',
   'login.failed': 'Sign-in failed. Please try again.',
   'login.denied': 'This account has no access to this application.',
   'user.logout': 'Sign out',
