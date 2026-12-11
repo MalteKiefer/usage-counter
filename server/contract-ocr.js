@@ -98,6 +98,10 @@ export function collectOcrJobs(spool, now = Date.now()) {
   return jobs;
 }
 
+export function discardOcrJob(spool, meter, revision) {
+  rmSync(jobPath(spool, meter, revision), { recursive: true, force: true });
+}
+
 export function enqueueOcrJob(spool, meter, revision, pdf) {
   mkdirSync(spool, { recursive: true, mode: 0o700 });
   const jobs = collectOcrJobs(spool);

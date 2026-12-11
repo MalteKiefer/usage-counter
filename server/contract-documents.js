@@ -5,7 +5,7 @@ import { loadUser, requireLogin } from './auth.js';
 import { config } from './config.js';
 import { db } from './db.js';
 import { dataGeneration } from './backup-state.js';
-import { enqueueOcrJob, ocrRevision, ocrSpool, readOcrJob } from './contract-ocr.js';
+import { discardOcrJob, enqueueOcrJob, ocrRevision, ocrSpool, readOcrJob } from './contract-ocr.js';
 import { isTankMeter, supportsUtilityTariff } from '../src/lib/meters.js';
 import { isId } from './validation.js';
 
@@ -70,6 +70,19 @@ export function restoreContractDocuments(rows) {
 
 function supportsOcr(meterRow) {
   return supportsUtilityTariff(meterRow) || (meterRow.kind === 'gas' && !isTankMeter(meterRow));
+}
+
+function deletePreviousOcr(meterRow, source) {
+  if (!source) return;
+  try {
+    discardOcrJob(ocrSpool, meterRow, ocrRevision(meterRow, source, dataGeneration()));
+  } catch (error) {
+    console.warn('Contract OCR queue could not discard a replaced document', error.code ?? '');
+  }
+}
+
+function previousOcrSource(req) {
+  return ocrSpool && supportsOcr(req.contractMeter) ? attachment.get(req.contractMeter.id) : null;
 }
 
 export function acceptsOcrRevision(meterRow, revision) {
@@ -152,6 +165,7 @@ export function contractDocumentRouter(requireGeneration) {
   });
   router.put(route, ...guards, limitUploads, admitUpload, loadUser, ...guards, (req, res) => {
     if (!isPdf(req.body)) return res.status(422).json({ error: 'contractDocument.invalid' });
+    const previous = previousOcrSource(req);
     const stored = accessTransaction(() => {
       const id = req.contractMeter.id;
       if (remaining.get(id).bytes + req.body.length > uploadQuota) return null;
@@ -159,6 +173,7 @@ export function contractDocumentRouter(requireGeneration) {
       return metadata.get(id);
     });
     if (!stored) return res.status(413).json({ error: 'contractDocument.capacity' });
+    deletePreviousOcr(req.contractMeter, previous);
     return res.json({ document: stored });
   });
   router.get(route, ...guards, (req, res) => {
@@ -173,7 +188,9 @@ export function contractDocumentRouter(requireGeneration) {
     return res.end(row.pdf);
   });
   router.delete(route, ...guards, (req, res) => {
+    const previous = previousOcrSource(req);
     remove.run(req.contractMeter.id);
+    deletePreviousOcr(req.contractMeter, previous);
     res.status(204).end();
   });
   return router;

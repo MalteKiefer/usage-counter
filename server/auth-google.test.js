@@ -84,6 +84,7 @@ async function googleFetch(url, options) {
 
 before(async () => {
   process.env.DB_PATH = path.join(dir, 'auth.db');
+  process.env.OCR_SPOOL_DIR = path.join(dir, 'ocr');
   process.env.OIDC_ENABLED = 'true';
   process.env.OIDC_PROVIDER = 'google-workspace';
   process.env.OIDC_GOOGLE_WORKSPACE_DOMAIN = DOMAIN;
@@ -243,6 +244,7 @@ test('scoped access limits reads and writes by property, and administrators can 
     body: '%PDF-1.7\nSynthetic fixture\n%%EOF\n',
   });
   assert.equal((await call(contractRoute + '/status')).status, 401);
+  assert.equal((await call(contractRoute + '/ocr')).status, 401);
   assert.equal((await writeContract(admin)).status, 200);
   const adminInfo = await (await call('/api/admin/access', admin)).json();
   const memberId = adminInfo.users.find((user) => user.email === MEMBER).id;
@@ -271,6 +273,8 @@ test('scoped access limits reads and writes by property, and administrators can 
   })).status, 409);
   assert.equal((await write('PUT', grant, admin, { role: 'viewer' })).status, 204);
   assert.equal((await call(contractRoute + '/status', member)).status, 404);
+  assert.equal((await call(contractRoute + '/ocr', member)).status, 404);
+  assert.equal((await write('POST', contractRoute + '/ocr', member)).status, 404);
   assert.equal((await call(contractRoute, member)).status, 404);
   assert.equal((await writeContract(member)).status, 404);
   assert.equal((await write('DELETE', contractRoute, member)).status, 404);
@@ -291,6 +295,7 @@ test('scoped access limits reads and writes by property, and administrators can 
   assert.equal((await write('DELETE', `/api/readings/${readId}`, member)).status, 404);
   assert.equal((await write('PUT', grant, admin, { role: 'manager' })).status, 204);
   assert.equal((await call(contractRoute + '/status', member)).status, 200);
+  assert.equal((await write('POST', contractRoute + '/ocr', member)).status, 202);
   assert.equal((await call(contractRoute, member)).status, 200);
   assert.equal((await writeContract(member)).status, 200);
   assert.equal((await writeContract(member, `/api/meters/${secondMeter.id}/contract-document`)).status, 404);

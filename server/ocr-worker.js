@@ -71,8 +71,9 @@ export async function processOcrJobs(spool, run) {
     const working = claim(directory);
     if (!working) continue;
     let result = { state: 'failed' };
-    const scratch = mkdtempSync(join(tmpdir(), 'usage-ocr-'));
+    let scratch;
     try {
+      scratch = mkdtempSync(join(tmpdir(), 'usage-ocr-'));
       const info = lstatSync(working);
       if (!info.isFile() || info.size < 1 || info.size > OCR_FILE_LIMIT) throw new Error('Invalid OCR input');
       const { text, truncated } = await extractPdf(working, scratch, run);
@@ -80,14 +81,19 @@ export async function processOcrJobs(spool, run) {
     } catch {
       // PDF and helper details may contain sensitive contract data.
     } finally {
-      rmSync(scratch, { recursive: true, force: true });
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
     }
     let body = JSON.stringify(result);
     if (Buffer.byteLength(body) > OCR_RESULT_LIMIT) body = '{"state":"failed"}';
     const temporary = join(directory, 'result.tmp');
-    writeFileSync(temporary, body, { mode: 0o600 });
-    renameSync(temporary, join(directory, 'result.json'));
-    rmSync(working, { force: true });
+    try {
+      writeFileSync(temporary, body, { mode: 0o600 });
+      renameSync(temporary, join(directory, 'result.json'));
+      rmSync(working, { force: true });
+    } catch (error) {
+      // The app may remove the job directory when its document is replaced or deleted.
+      if (error.code !== 'ENOENT') throw error;
+    }
     return true;
   }
   return false;
