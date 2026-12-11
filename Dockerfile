@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# Multi-arch index digest of node:24-alpine, resolved from Docker Hub on 2026-11-08.
+# Multi-arch index digest of node:24-alpine, resolved from Docker Hub on 2026-12-11.
 # Update deliberately: Dependabot proposes new digests for the docker ecosystem.
-ARG NODE_IMAGE=node:24-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8
+ARG NODE_IMAGE=node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app
