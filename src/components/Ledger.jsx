@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
 import { useT } from '../i18n.js';
-import { fmt, fmtDateTime, parseNumber } from '../lib/format.js';
+import { fmt, fmtDateTime, formatWaterInput, parseNumber, parseWaterReading } from '../lib/format.js';
+import { possibleWaterScale } from '../lib/water.js';
+import { confirm } from './ConfirmDialog.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import Modal from './Modal.jsx';
 
@@ -159,21 +161,29 @@ function EntryActions({ row, date, onEdit, onDelete, t }) {
 }
 
 function CorrectReading({ row, date, onClose, onSave, t }) {
-  const initialValue = fmt(row.meter, 15);
+  const water = row.kind === 'water';
+  const initialValue = water ? formatWaterInput(row.meter) : fmt(row.meter, 15);
   const [value, setValue] = useState(initialValue);
   const [note, setNote] = useState(row.note ?? '');
   const { error, saving, submit, fail } = useSubmit(onSave, onClose);
   const title = t('ledger.correct');
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
     const values = {};
     if (value !== initialValue) {
-      const meter = parseNumber(value);
+      const meter = water ? parseWaterReading(value) : parseNumber(value);
       if (!Number.isFinite(meter) || meter < 0) {
         fail(t('form.invalidNumber'));
         return;
       }
+      const alternative = water ? possibleWaterScale(meter, row.meter) : null;
+      if (alternative != null && !(await confirm(t('form.waterCheck', {
+        entered: formatWaterInput(meter), alternative: formatWaterInput(alternative),
+      }), {
+        title: t('form.waterConfirmTitle'),
+        confirmLabel: t('form.waterConfirmKeep'),
+      }))) return;
       values.meter = meter;
       values.expectedMeter = row.meter;
     }
@@ -192,6 +202,9 @@ function CorrectReading({ row, date, onClose, onSave, t }) {
       <form className="form" onSubmit={save} aria-busy={saving}>
         <label>{t('col.meter')}
           <input type="text" inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} disabled={saving} required />
+          {water && <small className="muted">{t('form.waterDecimals')}</small>}
+          {water && value !== initialValue && Number.isFinite(parseWaterReading(value)) &&
+            <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(parseWaterReading(value)) })}</small>}
         </label>
         <label>{t('form.note')}
           <input type="text" maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />

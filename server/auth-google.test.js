@@ -220,6 +220,9 @@ test('scoped access limits reads and writes by property, and administrators can 
   const memberId = adminInfo.users.find((user) => user.email === MEMBER).id;
   assert.equal((await call('/api/admin/access', member)).status, 403);
   assert.equal((await call('/api/backup', member)).status, 403);
+  assert.equal((await call('/api/water-migration', member)).status, 403);
+  assert.equal((await write('POST', '/api/water-migration', member, { plan: [] })).status, 403);
+  assert.equal((await call('/api/water-migration', admin)).status, 200);
   const deniedRestore = await nativeFetch(base + '/api/restore/preview', {
     method: 'POST',
     headers: { Cookie: member, Origin: new URL(REDIRECT).origin, 'Content-Type': 'application/json' },

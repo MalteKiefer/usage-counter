@@ -100,3 +100,18 @@ test('both occurrences of an ambiguous canonical time have distinct displayed of
   assert.equal(fmtDateTime('2026-10-25T01:30Z', 'Europe/Berlin'), '25.10.2026 02:30 UTC+01:00');
   assert.equal(fmtDateTime('2026-10-25T02:30', 'Europe/Berlin'), '25.10.2026 02:30');
 });
+
+test('water readings preserve comma and point decimals in every supported number format', async () => {
+  const { parseWaterReading, formatWaterInput } = await import('./format.js');
+  const { NUMBER_LOCALES } = await import('./locale.js');
+  for (const locale of NUMBER_LOCALES) {
+    setFormatPrefs({ locale, dates: 'dmy', currency: 'EUR' });
+    assert.equal(parseWaterReading('123,456'), 123.456);
+    assert.equal(parseWaterReading('123.456'), 123.456);
+    assert.equal(parseWaterReading(formatWaterInput(123456)), 123456);
+    assert.equal(parseWaterReading(formatWaterInput(123.456)), 123.456);
+  }
+  assert.ok(Number.isNaN(parseWaterReading('1.123,456')));
+  assert.ok(Number.isNaN(parseWaterReading('')));
+  assert.equal(parseWaterReading('1123,456'), 1123.456);
+});

@@ -6,7 +6,7 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 4.0.0   | yes       |
+| 4.0.1   | yes       |
 
 ## Reporting a vulnerability
 
@@ -25,6 +25,11 @@ Reports are reviewed on a best-effort basis. You will receive an answer on the a
 - Access decisions run on the server and apply to direct API requests. A restore replaces property identities and removes their old grants. Review and reapply grants after restoring. Use the access audit to identify the actor and time for removals and administrative changes.
 - Offboard users in the identity provider and in Usage Counter. An administrator can disable a local account, revoke all sessions and clear its object grants. Remove a configured administrator from `AUTH_ADMIN_EMAILS` and the sign-in allowlist before restarting and disabling the old account. SAML uses the primary email as its local identity, so complete offboarding before reassigning an address.
 - Keep backups in protected storage. SQLite and exported backup files are unencrypted. Use a consistent SQLite snapshot for a legacy volume migration.
+
+The in-app water reading review checks administrator access before exposing findings or
+applying corrections. The command-line water reading migration opens the database read-only for preview. Applying a reviewed
+plan requires local database access and creates a verified private SQLite snapshot before
+writing. Store that snapshot outside build inputs and protect it like the live database.
 
 ## Authentication and diagnostics
 

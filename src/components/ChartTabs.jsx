@@ -66,6 +66,7 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
         )}
         <p className="muted small" id={descriptionId}>{t(view === 'line' ? selected.hint
           : selected.id === 'tank' ? 'trend.tankTableHelp' : 'trend.usageTableHelp')}</p>
+        {selected.data.some((row) => row.rateSuppressed) && <p className="muted small">{t('water.rateExplanation')}</p>}
       </div>
 
       {view === 'line' && (
@@ -214,7 +215,8 @@ function TrendDetails({ chart, meterUnit, timeZone, t }) {
                 <th scope="row">{formatPoint(row, timeZone, t)}</th>
                 {chart.id !== 'tank' && (
                   <>
-                    <td className="num">{fmt(row.days, 3)}</td>
+                    <td className="num">{row.rateSuppressed
+                      ? t('water.durationMinutes', { n: fmt(row.days * 24 * 60, 0) }) : fmt(row.days, 3)}</td>
                     <td className="num">{fmt(row.amount, chart.digits)}</td>
                   </>
                 )}

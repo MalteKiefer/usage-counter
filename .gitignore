@@ -5,6 +5,8 @@ dist/
 # local data: never commit the database
 usage.db
 usage.db-*
+usage-counter-before-water-migration-*.db
+.water-reading-backup-*/
 
 # environment and local tooling
 .env

@@ -68,7 +68,7 @@ recovery.
 ### Docker Compose (recommended)
 
 ```bash
-USAGE_COUNTER_VERSION=4.0.0 docker compose up -d
+USAGE_COUNTER_VERSION=4.0.1 docker compose up -d
 ```
 
 Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
@@ -116,6 +116,50 @@ ledger read such as `GET /api/objects`. After a `409 data.stale` response, reloa
 the current records before constructing a new write. This prevents a stale
 client from writing against IDs reused by a restore.
 
+### Review water readings after an upgrade
+
+Enter the full water register in cubic metres. Both `123,456` and `123.456` mean
+123.456 m³, independent of the number format in Settings. Leave out thousands
+separators. The form shows the stored value before submitting and asks for
+confirmation when the digits look like litres copied as cubic metres. Intervals
+under one hour retain their measured volume and duration without a daily rate.
+
+After upgrading, the app checks historical water readings for common unit errors and
+unusual intervals. When it finds a possible problem, administrators see a link to
+**Water reading review** in Settings. Compare each proposal with the original meter
+record or photo, select the corrections to apply, and confirm. The app checks the
+current readings again and saves a verified SQLite snapshot before writing. The app
+shows its filename after completion. The snapshot is stored next to the database
+(in `/data` with Docker Compose). Entries without a reliable proposal remain
+available for individual review in **History**.
+
+To review another database or use the command line, run a read-only review:
+
+```bash
+npm run migrate:water -- --db /path/to/usage.db
+```
+
+With Docker Compose, run `docker compose exec -T app node server/water-reading-migration.js --db /data/usage.db`.
+Use `--meter ID` to review only one water meter. The output shows suspicious
+readings and their neighbors. It may propose dividing a reading by 1,000
+when comparable readings support that interpretation. Short intervals or
+unusually large changes alone do not identify a correct meter value.
+
+Verify each proposed correction against the original meter record or photo and
+save the approved entries from `suggestedPlan` as a JSON array in `plan.json`.
+Each entry includes `id`, `meterId`, `readAt`, `expected` and `corrected`. To
+apply the approved plan, first stop application writes and then run:
+
+```bash
+npm run migrate:water -- --db /path/to/usage.db --apply plan.json --backup /path/to/pre-water-fix.db
+```
+
+Place the backup outside the application's build context. The command checks
+the original value and timestamp, creates a verified SQLite snapshot at a new
+path, and commits the corrections together. Start the server and reload any
+open pages afterward. The app can also correct an individual reading from
+**History**.
+
 ### Pin the published image
 
 The examples use the latest release version. To deploy an immutable reference,
@@ -131,7 +175,7 @@ that override unset when building the application from the main branch with
 docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
   -v usage-counter:/data --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:4.0.0
+  ghcr.io/maltekiefer/usage-counter:4.0.1
 ```
 
 ### From source
@@ -169,7 +213,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `4.0.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `4.0.1` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

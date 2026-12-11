@@ -1,11 +1,13 @@
 import { useEffect, useId, useState } from 'react';
 import { ApiError, errorText } from '../api.js';
 import { elapsedDays } from '../lib/derive.js';
-import { fmt, parseNumber } from '../lib/format.js';
+import { fmt, formatWaterInput, parseNumber, parseWaterReading } from '../lib/format.js';
 import { isTankMeter } from '../lib/meters.js';
 import { chronologyKey } from '../lib/time.js';
 import { useObservation } from '../lib/useObservation.js';
 import { useSubmit } from '../lib/useSubmit.js';
+import { possibleWaterScale } from '../lib/water.js';
+import { confirm } from './ConfirmDialog.jsx';
 import { useT } from '../i18n.js';
 import ObservationInput from './ObservationInput.jsx';
 
@@ -63,20 +65,21 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
   const hasTank = isTankMeter(meter);
   const isMainWater = meter.kind === 'water' && meter.sub_of == null;
   const last = readings.at(-1);
-  const valueNum = parseNumber(value);
+  const parseMeter = meter.kind === 'water' ? parseWaterReading : parseNumber;
+  const valueNum = parseMeter(value);
   const preview = hasTank && value !== '' && observation.value && Number.isFinite(valueNum)
     ? buildPreview(readings, valueNum, observation.value, timeZone, t)
     : null;
   const label = isMainWater ? t('form.waterMeter', { unit }) : t('form.meterValue', { unit });
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
     clearIssue();
     if (!observation.value) {
       setLocalIssue({ field: 'date', message: t(observation.gap ? 'form.gapTime' : 'form.chooseTime') });
       return;
     }
-    const main = parseNumber(value);
+    const main = valueNum;
     const level = gauge === '' ? null : parseNumber(gauge);
     if (!Number.isFinite(main) || main < 0) {
       setLocalIssue({ field: meter.id, message: t('form.invalidNumber') });
@@ -91,12 +94,28 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
     for (const gardenMeter of gardenMeters) {
       const input = gardenValues[gardenMeter.id] ?? '';
       if (input === '') continue;
-      const sub = parseNumber(input);
+      const sub = parseWaterReading(input);
       if (!Number.isFinite(sub) || sub < 0) {
         setLocalIssue({ field: gardenMeter.id, message: t('form.invalidNumber') });
         return;
       }
       payloads.push({ meter_id: gardenMeter.id, read_at: observation.value, meter: sub, note });
+    }
+    if (meter.kind === 'water') {
+      const readingTime = chronologyKey(observation.value, timeZone);
+      const questionable = payloads.flatMap((row) => {
+        const previous = readingsByMeter.get(row.meter_id)?.findLast(
+          (entry) => chronologyKey(entry.read_at, timeZone) < readingTime,
+        );
+        const candidate = possibleWaterScale(row.meter, previous?.meter);
+        return candidate == null ? [] : [t('form.waterCheck', {
+          entered: formatWaterInput(row.meter), alternative: formatWaterInput(candidate),
+        })];
+      });
+      if (questionable.length && !(await confirm(questionable.join(' '), {
+        title: t('form.waterConfirmTitle'),
+        confirmLabel: t('form.waterConfirmKeep'),
+      }))) return;
     }
     setSubmitted(payloads.map((row) => row.meter_id));
     submit(payloads);
@@ -138,6 +157,9 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
             required
           />
           {fieldFeedback(meter.id, last && t('form.last', { v: `${fmt(last.meter, 3)} ${unit}` }))}
+          {meter.kind === 'water' && <small className="muted">{t('form.waterDecimals')}</small>}
+          {meter.kind === 'water' && Number.isFinite(valueNum) &&
+            <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(valueNum) })}</small>}
         </label>
         {gardenMeters.map((gardenMeter) => {
           const previous = readingsByMeter.get(gardenMeter.id)?.at(-1);
@@ -154,6 +176,8 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
                 onChange={(e) => update(setGardenValues, { ...gardenValues, [gardenMeter.id]: e.target.value })}
               />
               {fieldFeedback(gardenMeter.id, previous && t('form.last', { v: `${fmt(previous.meter, 3)} ${unit}` }))}
+              {Number.isFinite(parseWaterReading(gardenValues[gardenMeter.id] ?? '')) &&
+                <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(parseWaterReading(gardenValues[gardenMeter.id])) })}</small>}
             </label>
           );
         })}

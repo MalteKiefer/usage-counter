@@ -277,3 +277,42 @@
 .settings-meter-block .panel {
   margin: 0;
 }
+
+.water-migration-offer,
+.water-migration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.water-migration-offer {
+  justify-content: space-between;
+}
+
+.water-migration-offer p {
+  margin: 0.25rem 0 0;
+}
+
+.water-migration-items {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0;
+  list-style: none;
+}
+
+.water-migration-items li {
+  display: grid;
+  justify-items: start;
+  gap: 0.45rem;
+}
+
+.water-migration-items :is(h3, p) {
+  margin: 0;
+}
+
+.water-migration-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}

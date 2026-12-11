@@ -7,15 +7,16 @@ const rate = (value, days) => {
 
 // Keep the end of each reading interval on the time axis, with the full interval available for inspection.
 export function usageTrend(intervals) {
-  return intervals.map(({ end, from, to, days, liters, house, garden }) => ({
+  return intervals.map(({ end, from, to, days, liters, house, garden, rateSuppressed }) => ({
     time: end,
     from,
     to,
     days,
     amount: liters,
-    total: rate(liters, days),
-    house: rate(house, days),
-    garden: rate(garden, days),
+    total: rateSuppressed ? null : rate(liters, days),
+    house: rateSuppressed ? null : rate(house, days),
+    garden: rateSuppressed ? null : rate(garden, days),
+    ...(rateSuppressed && { rateSuppressed }),
   }));
 }
 

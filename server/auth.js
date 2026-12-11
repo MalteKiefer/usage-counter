@@ -234,6 +234,13 @@ function samlCookie(value, maxAgeSeconds) {
   return setCookie(SAML_COOKIE, value, '/', maxAgeSeconds, 'None');
 }
 
+// Recheck before writing after a provider call or the SAML request parser has yielded.
+function loginPaused(req, res) {
+  if (!req.app.locals.activeWaterMigration) return false;
+  res.status(503).json({ error: 'waterMigration.unavailable' });
+  return true;
+}
+
 function startSession(req, res, identity, previousSessionHash = null) {
   const { issuer, sub, email, name, picture } = identity;
   if (stmt.disabled.get(issuer, sub)) return false;
@@ -256,6 +263,7 @@ async function startSaml(req, res) {
   const provider = samlClient(saml, requestId);
   const url = await provider.getAuthorizeUrlAsync(state, undefined, {});
   const instant = await provider.cacheProvider.getAsync(requestId);
+  if (loginPaused(req, res)) return;
   const now = Date.now();
   stmt.purgeLogins.run(now - SAML_LOGIN_TTL_MS);
   const previous = req.user ? readCookie(req, COOKIE) : null;
@@ -263,7 +271,7 @@ async function startSaml(req, res) {
   res.set('Set-Cookie', samlCookie(state, SAML_LOGIN_TTL_MS / 1000)).redirect(url);
 }
 
-async function startOidc(res) {
+async function startOidc(req, res) {
   stmt.purgeLogins.run(Date.now() - LOGIN_TTL_MS);
   const state = client.randomState();
   const nonce = client.randomNonce();
@@ -278,6 +286,7 @@ async function startOidc(res) {
     code_challenge_method: 'S256',
     ...(google ? { hd: oidc.workspaceDomain } : {}),
   });
+  if (loginPaused(req, res)) return;
   stmt.insertLogin.run(state, nonce, verifier, Date.now(), null);
   if (oidc.cookieSecure) {
     res.append('Set-Cookie', setCookie('usage_login', '', '/auth', 0));
@@ -289,7 +298,7 @@ async function startOidc(res) {
 authRouter.get('/auth/login', loginLimit, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    return await (saml.enabled ? startSaml(req, res) : startOidc(res));
+    return await (saml.enabled ? startSaml(req, res) : startOidc(req, res));
   } catch {
     return failLogin(res, 'start', saml.enabled ? 'saml_request_failed' : 'oidc_request_failed');
   }
@@ -326,6 +335,7 @@ authRouter.get('/auth/callback', callbackLimit, async (req, res) => {
 
   const name = String(claims.name ?? claims.preferred_username ?? email).trim().slice(0, 100);
   const picture = await fetchPicture(claims.picture);
+  if (loginPaused(req, res)) return;
   if (!startSession(req, res, { issuer: claims.iss, sub: claims.sub, email, name: name || email, picture })) {
     return failLogin(res, 'authorization', 'account_disabled', 'denied');
   }
@@ -337,6 +347,7 @@ if (saml.enabled) {
   authRouter.post(/^\/auth\/saml\/callback$/, callbackLimit, samlForm, async (req, res) => {
     if (req.originalUrl !== SAML_CALLBACK) return res.sendStatus(404);
     res.set('Cache-Control', 'no-store');
+    if (loginPaused(req, res)) return;
     if (!req.is('application/x-www-form-urlencoded')) {
       logFailure('callback', 'saml_unsupported_content_type');
       return res.sendStatus(415);
@@ -357,6 +368,7 @@ if (saml.enabled) {
         error instanceof SamlValidationError ? error.reason : 'saml_assertion_validation_failed');
     }
     if (!allowedEmails.has(email)) return failLogin(res, 'authorization', 'account_not_allowlisted', 'denied');
+    if (loginPaused(req, res)) return;
     if (!startSession(req, res, { issuer: samlIssuer, sub: email, email, name: email, picture: null }, login.previous_session_hash)) {
       return failLogin(res, 'authorization', 'account_disabled', 'denied');
     }

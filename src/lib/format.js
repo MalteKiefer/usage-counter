@@ -140,3 +140,18 @@ export function parseNumber(text) {
   const parsed = Number(groups.join('') + (fraction === undefined ? '' : `.${fraction}`));
   return Number.isFinite(parsed) ? parsed : NaN;
 }
+
+// A water meter's decimal mark has the same meaning irrespective of the browser's locale.
+// Do not interpret a single comma or dot as a thousands separator for water counter values.
+export function parseWaterReading(text) {
+  const clean = text.trim();
+  if (/^\d+(?:[.,]\d+)?$/.test(clean)) return Number(clean.replace(',', '.'));
+  return NaN;
+}
+
+export function formatWaterInput(value) {
+  return cached(`water-input:${prefs.locale}`, () => new Intl.NumberFormat(prefs.locale, {
+    useGrouping: false,
+    maximumFractionDigits: 20,
+  })).format(value);
+}

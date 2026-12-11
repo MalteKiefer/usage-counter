@@ -1,6 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
 import { config } from './config.js';
@@ -23,12 +24,14 @@ import {
 } from './rules.js';
 import { BackupError, exportBackup, previewBackup, restoreBackup } from './backup.js';
 import { dataGeneration, recoveryBackup } from './backup-state.js';
+import { applyWaterReadingPlan, inspectWaterReadings, WaterMigrationError } from './water-reading-migration.js';
 import { MAX_CSV_ROWS, classifyReadingCsv, exportReadingCsv, insertReadingCsv } from './reading-import.js';
 import { authEnabled, authRouter, checkOrigin, loadUser, requireLogin, sessionView } from './auth.js';
-import { accessTransaction, recordAccessAudit, requireAdmin, requireObjectAccess, requireReadingBatchAccess, visibleObjects } from './access.js';
+import { accessTransaction, isAdmin, recordAccessAudit, requireAdmin, requireObjectAccess, requireReadingBatchAccess, visibleObjects } from './access.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const app = express();
+app.locals.activeWaterMigration = false;
 if (config.trustedProxyCidrs.length) app.set('trust proxy', config.trustedProxyCidrs);
 
 const METER_KINDS = ['oil', 'water', 'power', 'gas'];
@@ -189,6 +192,7 @@ app.use(['/api', '/auth'], (_req, res, next) => {
   next();
 });
 app.use(checkOrigin);
+app.use(['/api', '/auth'], guardMigrationWrites);
 app.use(['/api', '/auth'], loadUser);
 // Session status stays accessible when sign-in is enabled but nobody is signed in.
 app.get('/api/session', (req, res) => res.set('Cache-Control', 'no-store').json(sessionView(req.user)));
@@ -196,7 +200,16 @@ app.get('/api/session', (req, res) => res.set('Cache-Control', 'no-store').json(
 const GENERATION_HEADER = 'X-Data-Generation';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+function guardMigrationWrites(req, res, next) {
+  if (!app.locals.activeWaterMigration) return next();
+  const authRoute = req.path.toLowerCase().replace(/\/$/, '');
+  const writesOnGet = req.baseUrl.toLowerCase() === '/auth' && (authRoute === '/login' || authRoute === '/callback');
+  if (writesOnGet || !SAFE_METHODS.has(req.method)) return sendError(res, 503, 'waterMigration.unavailable');
+  next();
+}
+
 function requireGeneration(req, res, next) {
+  if (app.locals.activeWaterMigration && !SAFE_METHODS.has(req.method)) return sendError(res, 503, 'waterMigration.unavailable');
   const generation = dataGeneration();
   res.set(GENERATION_HEADER, generation);
   if (!SAFE_METHODS.has(req.method)) {
@@ -257,7 +270,7 @@ let activeRestore = false;
 
 function admitRestore(req, res, next) {
   if (!req.is('application/json')) return sendError(res, 415, 'request.invalid');
-  if (activeRestore) return sendError(res, 429, 'restore.busy');
+  if (activeRestore || app.locals.activeWaterMigration) return sendError(res, 429, 'restore.busy');
   activeRestore = true;
   const deadline = setTimeout(() => req.destroy(), 60_000);
   function release() {
@@ -290,6 +303,58 @@ app.post('/api/restore', ...restoreGuards, requireRestoreConfirmation, ...restor
     res.set(GENERATION_HEADER, dataGeneration()).json(count);
   });
 });
+
+const waterMigrationLimit = rateLimit({
+  limit: 20,
+  windowMs: 60_000,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (_req, res) => sendError(res, 429, 'waterMigration.unavailable'),
+});
+const waterMigrationJson = express.json({ limit: '96kb', inflate: false });
+
+app.get('/api/water-migration', ...restoreGuards, waterMigrationLimit, (_req, res) => {
+  res.json(inspectWaterReadings(db));
+});
+
+function approveWaterMigration(req, res) {
+  // Snapshot creation is asynchronous. Re-read the current session and generation before writing.
+  loadUser(req, res, () => {});
+  if (authEnabled && !req.user) throw new WaterMigrationError('auth.required');
+  if (!isAdmin(req.user)) throw new WaterMigrationError('auth.adminRequired');
+  if (req.get(GENERATION_HEADER) !== dataGeneration()) throw new WaterMigrationError('data.stale');
+  return req.user?.id ?? null;
+}
+
+app.post('/api/water-migration', ...restoreGuards, waterMigrationLimit, waterMigrationJson, loadUser, ...restoreGuards,
+  async (req, res) => {
+    if (activeRestore || app.locals.activeWaterMigration || !config.dbPath || config.dbPath === ':memory:') {
+      return sendError(res, 503, 'waterMigration.unavailable');
+    }
+    const filename = `usage-counter-before-water-migration-${randomUUID()}.db`;
+    const destination = path.join(path.dirname(path.resolve(config.dbPath)), filename);
+    app.locals.activeWaterMigration = true;
+    try {
+      const result = await applyWaterReadingPlan(config.dbPath, req.body?.plan, destination, {
+        approve: () => approveWaterMigration(req, res),
+      });
+      return res.set(GENERATION_HEADER, dataGeneration()).json({ corrected: result.corrected, backup: filename });
+    } catch (error) {
+      if (!(error instanceof WaterMigrationError)) {
+        console.error('Water migration could not be completed.', error);
+        return sendError(res, 503, 'waterMigration.unavailable');
+      }
+      switch (error.code) {
+        case 'auth.required': return sendError(res, 401, error.code);
+        case 'auth.adminRequired': return sendError(res, 403, error.code);
+        case 'data.stale':
+        case 'waterMigration.reviewChanged': return sendError(res, 409, error.code);
+        default: return sendError(res, 422, 'waterMigration.planInvalid');
+      }
+    } finally {
+      app.locals.activeWaterMigration = false;
+    }
+  });
 
 function readingCsvAction(merge) {
   return (req, res) => {
@@ -331,6 +396,7 @@ app.post('/api/objects/:id/readings/import', ...allowCsvImport, readingCsvAction
 
 // All remaining API routes use the default-sized JSON parser.
 app.use(express.json());
+app.use(['/api', '/auth'], guardMigrationWrites);
 if (authEnabled) {
   app.use('/api/admin', requireLogin, requireAdmin, requireGeneration);
   app.use(authRouter);
