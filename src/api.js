@@ -63,10 +63,15 @@ export const deleteObject = (id) => request(`/api/objects/${id}`, { method: 'DEL
 export const fetchMeters = (objectId) => request(`/api/objects/${objectId}/meters`);
 export const createMeter = (objectId, meter) => request(`/api/objects/${objectId}/meters`, json('POST', meter));
 export const updateMeter = (id, meter) => request(`/api/meters/${id}`, json('PUT', meter));
-export const updateGasTariff = (id, tariff) => request(`/api/meters/${id}/gas-tariff`, json('PUT', { tariff }));
-export const updateUtilityTariff = (id, tariff) => request(`/api/meters/${id}/utility-tariff`, json('PUT', { tariff }));
+const tariffBody = (tariff, ocrRevision) => ocrRevision === undefined ? { tariff } : { tariff, ocrRevision };
+export const updateGasTariff = (id, tariff, ocrRevision) =>
+  request(`/api/meters/${id}/gas-tariff`, json('PUT', tariffBody(tariff, ocrRevision)));
+export const updateUtilityTariff = (id, tariff, ocrRevision) =>
+  request(`/api/meters/${id}/utility-tariff`, json('PUT', tariffBody(tariff, ocrRevision)));
 const contractRoute = (id) => `/api/meters/${id}/contract-document`;
 export const fetchContractStatus = (id) => request(contractRoute(id) + '/status');
+export const fetchContractOcr = (id, signal) => request(contractRoute(id) + '/ocr', { signal });
+export const startContractOcr = (id) => request(contractRoute(id) + '/ocr', { method: 'POST' });
 export const fetchContractDocument = (id) => request(contractRoute(id), undefined, (res) => res.blob());
 export const uploadContractDocument = (id, file) => request(contractRoute(id), {
   method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file,

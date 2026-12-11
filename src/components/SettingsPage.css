@@ -360,3 +360,47 @@
 .settings-contract input[type="file"] {
   max-width: 100%;
 }
+
+.contract-ocr {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  margin-block-start: 0.9rem;
+}
+
+.contract-ocr-suggestions {
+  display: grid;
+  gap: 0.7rem;
+  min-inline-size: 0;
+  max-width: 40rem;
+  width: 100%;
+  padding: 0.85rem;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 0.65rem);
+}
+
+.contract-ocr-suggestions button {
+  justify-self: start;
+}
+
+.contract-ocr-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.contract-ocr-choice input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+  padding: 0;
+  margin: 0.13rem 0 0;
+  accent-color: var(--accent);
+}
+
+.contract-ocr-choice small {
+  display: block;
+  overflow-wrap: anywhere;
+}

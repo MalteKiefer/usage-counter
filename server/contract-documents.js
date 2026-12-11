@@ -4,6 +4,9 @@ import { accessTransaction, requireObjectAccess } from './access.js';
 import { loadUser, requireLogin } from './auth.js';
 import { config } from './config.js';
 import { db } from './db.js';
+import { dataGeneration } from './backup-state.js';
+import { enqueueOcrJob, ocrRevision, ocrSpool, readOcrJob } from './contract-ocr.js';
+import { isTankMeter, supportsUtilityTariff } from '../src/lib/meters.js';
 import { isId } from './validation.js';
 
 const MIB = 1024 * 1024;
@@ -20,9 +23,9 @@ db.exec(`
   )
 `);
 
-const meter = db.prepare('SELECT sub_of FROM meters WHERE id = ?');
+const meter = db.prepare('SELECT id, kind, sub_of, tank_size FROM meters WHERE id = ?');
 const metadata = db.prepare('SELECT length(pdf) AS size, uploaded_at AS uploadedAt FROM contract_documents WHERE meter_id = ?');
-const attachment = db.prepare('SELECT pdf FROM contract_documents WHERE meter_id = ?');
+const attachment = db.prepare('SELECT pdf, uploaded_at AS uploadedAt FROM contract_documents WHERE meter_id = ?');
 const remaining = db.prepare('SELECT COALESCE(SUM(length(pdf)), 0) AS bytes FROM contract_documents WHERE meter_id != ?');
 const put = db.prepare(`
   INSERT INTO contract_documents (meter_id, uploaded_at, pdf) VALUES (?, ?, ?)
@@ -65,11 +68,26 @@ export function restoreContractDocuments(rows) {
   for (const row of rows) put.run(row.meter_id, row.uploaded_at, Buffer.from(row.pdf_base64, 'base64'));
 }
 
+function supportsOcr(meterRow) {
+  return supportsUtilityTariff(meterRow) || (meterRow.kind === 'gas' && !isTankMeter(meterRow));
+}
+
+export function acceptsOcrRevision(meterRow, revision) {
+  if (!ocrSpool || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) || !supportsOcr(meterRow)) return false;
+  const source = attachment.get(meterRow.id);
+  if (!source || ocrRevision(meterRow, source, dataGeneration()) !== revision) return false;
+  try {
+    return readOcrJob(ocrSpool, meterRow, revision).state === 'ready';
+  } catch {
+    return false;
+  }
+}
+
 function requirePrimaryMeter(req, res, next) {
   const id = Number(req.params.id);
   const row = isId(id) ? meter.get(id) : null;
   if (!row || row.sub_of != null) return res.status(404).json({ error: 'not_found' });
-  req.contractMeterId = id;
+  req.contractMeter = row;
   return next();
 }
 
@@ -105,13 +123,37 @@ export function contractDocumentRouter(requireGeneration) {
     });
   }
 
+  const limitOcr = rateLimit({
+    limit: 6, windowMs: 60_000, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: 'ocr.busy' }),
+  });
+
+  function ocrStatus(req, res) {
+    const target = req.contractMeter;
+    if (!ocrSpool || !supportsOcr(target)) return res.json({ state: 'disabled' });
+    const source = attachment.get(target.id);
+    if (!source) return res.status(404).json({ error: 'not_found' });
+    const revision = ocrRevision(target, source, dataGeneration());
+    const starting = req.method === 'POST';
+    try {
+      const job = starting ? enqueueOcrJob(ocrSpool, target, revision, source.pdf) : readOcrJob(ocrSpool, target, revision);
+      if (!job) return res.status(429).json({ error: 'ocr.busy' });
+      return res.status(starting && job.state === 'pending' ? 202 : 200).json(job);
+    } catch (error) {
+      console.warn('Contract OCR queue unavailable', error.code ?? '');
+      return res.status(503).json({ error: 'ocr.unavailable' });
+    }
+  }
+
+  router.get(route + '/ocr', ...guards, ocrStatus);
+  router.post(route + '/ocr', ...guards, limitOcr, ocrStatus);
   router.get(route + '/status', ...guards, (req, res) => {
-    res.json({ document: metadata.get(req.contractMeterId) ?? null });
+    res.json({ document: metadata.get(req.contractMeter.id) ?? null });
   });
   router.put(route, ...guards, limitUploads, admitUpload, loadUser, ...guards, (req, res) => {
     if (!isPdf(req.body)) return res.status(422).json({ error: 'contractDocument.invalid' });
     const stored = accessTransaction(() => {
-      const id = req.contractMeterId;
+      const id = req.contractMeter.id;
       if (remaining.get(id).bytes + req.body.length > uploadQuota) return null;
       put.run(id, new Date().toISOString(), req.body);
       return metadata.get(id);
@@ -120,7 +162,7 @@ export function contractDocumentRouter(requireGeneration) {
     return res.json({ document: stored });
   });
   router.get(route, ...guards, (req, res) => {
-    const row = attachment.get(req.contractMeterId);
+    const row = attachment.get(req.contractMeter.id);
     if (!row) return res.status(404).json({ error: 'not_found' });
     res.set({
       'Content-Type': 'application/pdf',
@@ -131,7 +173,7 @@ export function contractDocumentRouter(requireGeneration) {
     return res.end(row.pdf);
   });
   router.delete(route, ...guards, (req, res) => {
-    remove.run(req.contractMeterId);
+    remove.run(req.contractMeter.id);
     res.status(204).end();
   });
   return router;

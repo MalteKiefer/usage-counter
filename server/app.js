@@ -27,7 +27,7 @@ import {
 } from './rules.js';
 import { BackupError, exportBackup, previewBackup, restoreBackup } from './backup.js';
 import { dataGeneration, recoveryBackup } from './backup-state.js';
-import { contractDocumentRouter } from './contract-documents.js';
+import { acceptsOcrRevision, contractDocumentRouter } from './contract-documents.js';
 import { getEnergyPrices } from './energy-prices.js';
 import { applyWaterReadingPlan, inspectWaterReadings, WaterMigrationError } from './water-reading-migration.js';
 import { MAX_CSV_ROWS, classifyReadingCsv, exportReadingCsv, insertReadingCsv } from './reading-import.js';
@@ -534,6 +534,9 @@ app.put('/api/meters/:id/gas-tariff', requireObjectAccess('meter', 'manager'), (
   const tariff = req.body?.tariff;
   const error = gasTariffError(tariff, meter);
   if (error) return sendProblem(res, 422, error);
+  if (Object.hasOwn(req.body, 'ocrRevision') && !acceptsOcrRevision(meter, req.body.ocrRevision)) {
+    return sendError(res, 409, 'ocr.stale');
+  }
   stmt.updateGasTariff.run(tariff === null ? null : JSON.stringify(tariff), meter.id);
   res.json(deserializeMeter(stmt.meterById.get(meter.id)));
 });
@@ -545,6 +548,9 @@ app.put('/api/meters/:id/utility-tariff', requireObjectAccess('meter', 'manager'
   const tariff = req.body?.tariff;
   const error = utilityTariffError(tariff, meter);
   if (error) return sendProblem(res, 422, error);
+  if (Object.hasOwn(req.body, 'ocrRevision') && !acceptsOcrRevision(meter, req.body.ocrRevision)) {
+    return sendError(res, 409, 'ocr.stale');
+  }
   stmt.updateUtilityTariff.run(serializeUtilityTariff(tariff), meter.id);
   res.json(deserializeMeter(stmt.meterById.get(meter.id)));
 });

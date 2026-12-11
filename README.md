@@ -88,6 +88,30 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   with the property data. The installation limit is the smaller of 8 MiB and
   half the configured JSON backup limit.
 
+#### Local recognition for contract PDFs
+
+In **Settings → Prices and tariffs**, upload a PDF and choose **Recognize tariff from PDF**.
+The worker starts with the existing text and uses Tesseract for scanned pages.
+Suggestions show the matching document excerpt. Select the values to copy into the
+tariff form, review the complete form, and save it explicitly. The PDF stays unchanged.
+The worker processes up to the first eight pages. The tariff rules recognize German
+contract terms. Manually enter any values the app could not reliably recognize.
+
+Enable the isolated OCR service with the additional Compose file. For a build from source:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.ocr.yml build app
+docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --no-build --pull never
+```
+
+With a published image that includes OCR, pull that image first and use the same
+two Compose files when starting the services. The worker shares a private spool
+with the app and runs without networking or access to the SQLite volume.
+To run a worker outside Docker, install Poppler and Tesseract with German and
+English language data, set an absolute private `OCR_SPOOL_DIR` in both processes,
+and run `node server/ocr-worker.js` alongside the app. Isolate that worker from
+unrelated files, services and networks.
+
 Market prices are in EUR. The overview shows the source and observation date or
 reporting period. The server refreshes public prices as needed and marks cached
 values when a refresh fails. Saved delivery receipts keep the amounts entered
@@ -247,6 +271,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `AUTH_ACCESS_MODE` | `shared` | Use `scoped` with sign-in and explicit object permissions |
 | `AUTH_ADMIN_EMAILS` | *(empty)* | Allowlisted accounts authorized to administer access and global actions |
 | `BACKUP_LIMIT_MB` | `25` | Largest backup that can be exported or restored, 1 to 100 |
+| `OCR_SPOOL_DIR` | unset | Absolute private spool directory shared with the local OCR worker |
 | `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |

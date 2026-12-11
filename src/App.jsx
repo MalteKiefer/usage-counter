@@ -361,8 +361,8 @@ function Main({ user, auth }) {
     await refreshObject();
   }
 
-  async function saveTariff(id, field, tariff) {
-    const updated = await (field === 'gasTariff' ? updateGasTariff : updateUtilityTariff)(id, tariff);
+  async function saveTariff(id, field, tariff, ocrRevision) {
+    const updated = await (field === 'gasTariff' ? updateGasTariff : updateUtilityTariff)(id, tariff, ocrRevision);
     await refreshObject();
     return updated;
   }

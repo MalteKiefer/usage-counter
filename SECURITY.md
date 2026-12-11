@@ -45,6 +45,13 @@ It stores the original bytes locally without sending them to price providers.
 Tariffs and PDFs are included in unencrypted data backups. Protect both live
 storage and backups accordingly.
 
+The optional Compose OCR worker runs with a read-only root filesystem, a private
+temporary filesystem, resource limits and no network or access to the app database.
+It exchanges jobs with the app through a dedicated private spool. OCR extracts
+only suggestions with short excerpts, and the tariff form requires a separate save.
+Treat the spool as sensitive temporary storage. Keep it off shared or public paths
+and restrict access to the application and its worker.
+
 ## Authentication and diagnostics
 
 Google Workspace OpenID Connect verifies the token signature, the issuer, the hosted domain and the verified email. SAML verifies a signed response against locally configured, time-valid signing certificates and binds the request to the browser. SAML accepts overlapping keys from a second metadata file only for the same identity provider.

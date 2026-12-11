@@ -3,11 +3,13 @@ import { deleteContractDocument, errorText, fetchContractDocument, fetchContract
 import { useT } from '../i18n.js';
 import { fmtDateTime } from '../lib/format.js';
 import { confirm } from './ConfirmDialog.jsx';
+import ContractOcr from './ContractOcr.jsx';
 
-export default function ContractDocument({ meterId, stale }) {
+export default function ContractDocument({ meterId, stale, disabled, ocrFields, onUseOcr, onDocumentChanged }) {
   const t = useT();
   const headingId = useId();
   const [status, setStatus] = useState();
+  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -21,8 +23,16 @@ export default function ContractDocument({ meterId, stale }) {
     return () => { active = false; };
   }, [meterId]);
 
+  const locked = busy || disabled || stale;
+
+  function changeDocument(document) {
+    setStatus(document);
+    setRevision((previous) => previous + 1);
+    onDocumentChanged?.();
+  }
+
   async function run(action) {
-    if (busy || stale) return;
+    if (locked) return;
     setBusy(true);
     setError(null);
     try {
@@ -37,11 +47,11 @@ export default function ContractDocument({ meterId, stale }) {
   async function upload(event) {
     const file = event.target.files[0];
     event.target.value = '';
-    if (!file || busy || stale) return;
+    if (!file || locked) return;
     if (status && !await confirm(t('contracts.replaceQuestion'), {
       title: t('contracts.title'), confirmLabel: t('contracts.replace'), destructive: true,
     })) return;
-    await run(async () => setStatus((await uploadContractDocument(meterId, file)).document));
+    await run(async () => changeDocument((await uploadContractDocument(meterId, file)).document));
   }
 
   async function download() {
@@ -56,12 +66,12 @@ export default function ContractDocument({ meterId, stale }) {
   }
 
   async function remove() {
-    if (busy || stale || !await confirm(t('contracts.removeQuestion'), {
+    if (locked || !await confirm(t('contracts.removeQuestion'), {
       title: t('contracts.title'), confirmLabel: t('contracts.remove'), destructive: true,
     })) return;
     await run(async () => {
       await deleteContractDocument(meterId);
-      setStatus(null);
+      changeDocument(null);
     });
   }
 
@@ -75,16 +85,18 @@ export default function ContractDocument({ meterId, stale }) {
             date: fmtDateTime(status.uploadedAt.slice(0, 16) + 'Z', Intl.DateTimeFormat().resolvedOptions().timeZone),
           })}</p>
           <div className="settings-actions">
-            <button type="button" className="ghost" onClick={download} disabled={busy || stale}>{t('contracts.download')}</button>
-            <button type="button" className="ghost" onClick={remove} disabled={busy || stale}>{t('contracts.remove')}</button>
+            <button type="button" className="ghost" onClick={download} disabled={locked}>{t('contracts.download')}</button>
+            <button type="button" className="ghost" onClick={remove} disabled={locked}>{t('contracts.remove')}</button>
           </div>
         </>
       ) : !error && <p className="muted" role="status">{t(status === undefined ? 'app.loading' : 'contracts.empty')}</p>}
       <label className="settings-field">
         <span>{t(status ? 'contracts.replace' : 'contracts.upload')}</span>
-        <input type="file" accept="application/pdf,.pdf" onChange={upload} disabled={busy || stale || status === undefined} />
+        <input type="file" accept="application/pdf,.pdf" onChange={upload} disabled={locked || status === undefined} />
       </label>
       {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
+      {status && ocrFields && <ContractOcr key={revision} meterId={meterId} fields={ocrFields}
+        stale={stale} disabled={locked} onUse={onUseOcr} />}
     </section>
   );
 }
