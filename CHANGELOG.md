@@ -13,7 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Include every linked water sub-meter in combined readings and split consumption. Show ordinary usage for water meters without children.
 - Keep readings and edits scoped to the selected property while requests are pending. Display API errors and allow keyboard users to leave dialogs predictably.
 - Preserve IDs and tank ownership when migrating legacy data. Reject new counter entries that contradict saved refills, and validate backup rows without scanning every reading per refill.
-- Recheck the OIDC allowlist for existing sessions and recover from invalid stored preferences. Update dependencies and the container base image.
+- Recheck the OIDC allowlist for existing sessions and recover from invalid stored preferences.
+- Update the Node 24 container to its security release and align all CodeQL action pins. Group future CodeQL updates so initialization and analysis advance together.
 - Probe an anonymous route on the configured container port and test container startup in CI.
 
 ### Changed
