@@ -6,7 +6,7 @@ services:
       - ocr-spool:/ocr-spool
 
   ocr:
-    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-4.1.0}}
+    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-4.2.0}}
     command: ["node", "server/ocr-worker.js"]
     restart: unless-stopped
     depends_on:
