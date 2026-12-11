@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Extract tariff suggestions from text and scanned PDFs using a local OCR worker. Show a short source excerpt and require review and explicit saving before applying any changes.
+- Configure tariffs for power, drinking water, wastewater, wood pellets and split firewood. See estimated charges for measured periods and the cost components that make up the estimate.
+- Attach a private PDF contract to a primary meter. Backup format 5 preserves documents and tariffs and can restore previous formats.
+- Track wood pellet consumption in kilograms and split firewood in stacked cubic metres.
+
+### Changed
+
+- Show tank level and estimated costs above the full-width consumption history, with measurement details available on demand.
+
 ## [4.1.0] 2026-12-11
 
 ### Added

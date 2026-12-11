@@ -29,11 +29,12 @@ export default function MeterOverview({
     }
     return totals;
   }, { count: 0, house: 0, garden: 0 });
-  const showDetails = latest || tankStatus || energyCosts;
+  const showDetails = Boolean(latest);
   const hasInterval = Boolean(latest);
   const showingWindow = range.days !== null;
+  const measuredDays = fmt(stats.spanDays, stats.spanDays < 1 ? 3 : 1);
   const coverage = hasInterval && showingWindow
-    ? t('overview.windowCoverage', { measured: fmt(stats.spanDays, 3), days: fmt(range.days, 0) })
+    ? t('overview.windowCoverage', { measured: measuredDays, days: fmt(range.days, 0) })
     : null;
   const emptyMessage = readingCount === 0 ? 'overview.firstReading'
     : readingCount === 1 ? 'overview.secondReading' : 'overview.noCompleteInterval';
@@ -74,7 +75,7 @@ export default function MeterOverview({
                 from: fmtDateTime(intervals[0].from, timeZone), to: fmtDateTime(latest.to, timeZone),
               })}</dd>
               <dd className="dashboard-coverage">
-                {coverage ?? t('overview.measuredDuration', { measured: fmt(stats.spanDays, 3) })}
+                {coverage ?? t('overview.measuredDuration', { measured: measuredDays })}
               </dd>
             </>
           ) : (
@@ -96,7 +97,12 @@ export default function MeterOverview({
         </div>}
       </dl>
 
-      <div className={showDetails ? 'dashboard-analysis dashboard-analysis-with-details' : 'dashboard-analysis'}>
+      {(tankStatus || energyCosts) && <div className="dashboard-planning">
+        {tankStatus}
+        {energyCosts}
+      </div>}
+
+      <div className="dashboard-analysis">
         {children}
         {showDetails && (
           <aside className="dashboard-details" aria-label={t('dashboard.details')}>
@@ -129,9 +135,6 @@ export default function MeterOverview({
                   : t('overview.noSplit')}</p>
               </section>
             )}
-
-            {tankStatus}
-            {energyCosts}
           </aside>
         )}
       </div>

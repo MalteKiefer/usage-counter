@@ -343,6 +343,44 @@ test('validates, saves and removes tariffs only on natural gas meters', async ()
   assert.equal((await send('DELETE', `/api/meters/${meter.id}`)).status, 204);
 });
 
+test('validates utility tariffs, restricts wastewater to main water meters and normalizes omitted charges', async () => {
+  const tariff = { pricePerUnit: 2.45, annualBasePrice: 42, validFrom: '2024-02-29' };
+  const waterTariff = { ...tariff, wastewaterPricePerM3: 3.64, wastewaterAnnualBasePrice: 16 };
+  const route = `/api/meters/${meters.water}/utility-tariff`;
+  assert.equal((await send('PUT', route, { tariff }, undefined, { 'X-Data-Generation': 'superseded' })).status, 409);
+
+  for (const bad of [undefined, [], { ...tariff, validFrom: '2025-02-29' },
+    { ...tariff, pricePerUnit: '2.45' }, { ...tariff, annualBasePrice: -1 },
+    { ...tariff, wastewaterPricePerM3: null }, { ...tariff, wastewaterAnnualBasePrice: -1 },
+    { ...tariff, arbitraryPrice: 10 }]) {
+    const invalid = await send('PUT', route, { tariff: bad });
+    assert.equal(invalid.status, 422);
+    assert.equal((await invalid.json()).error, 'utilityTariff.invalid');
+  }
+  for (const id of [meters.garden, meters.oil]) {
+    const unsupported = await send('PUT', `/api/meters/${id}/utility-tariff`, { tariff });
+    assert.equal(unsupported.status, 422);
+    assert.equal((await unsupported.json()).error, 'utilityTariff.meter');
+  }
+  const saved = await send('PUT', route, { tariff: waterTariff });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).utilityTariff, waterTariff);
+  assert.deepEqual((await getJson(`/api/objects/${objectId}/meters`)).find(({ id }) => id === meters.water).utilityTariff, waterTariff);
+  assert.equal((await (await send('PUT', route, { tariff: null })).json()).utilityTariff, null);
+
+  for (const kind of ['power', 'pellets', 'firewood']) {
+    const meter = await (await send('POST', `/api/objects/${objectId}/meters`, { kind, name: kind })).json();
+    assert.equal(meter.utilityTariff, null);
+    const meterRoute = `/api/meters/${meter.id}/utility-tariff`;
+    assert.equal((await send('PUT', meterRoute, { tariff: waterTariff })).status, 422);
+    const valid = { ...tariff, pricePerUnit: 120 };
+    const result = await send('PUT', meterRoute, { tariff: valid });
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).utilityTariff, { ...valid, wastewaterPricePerM3: 0, wastewaterAnnualBasePrice: 0 });
+    assert.equal((await send('DELETE', `/api/meters/${meter.id}`)).status, 204);
+  }
+});
+
 test('only tank meters take refills, and a gas tank can be added and kept', async () => {
   const direct = await (await send('POST', `/api/objects/${objectId}/meters`, { kind: 'gas', name: 'Gas direkt' })).json();
   assert.equal(direct.tank_size, null);

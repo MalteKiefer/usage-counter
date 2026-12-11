@@ -72,6 +72,16 @@ jobs:
           done
           docker logs "$container"
           exit 1
+      - name: Check text and scanned contracts with the isolated OCR worker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.ocr.yml
+          COMPOSE_PROJECT_NAME: usage-counter-ocr-ci
+          USAGE_COUNTER_IMAGE: usage-counter:ci
+        run: |
+          trap 'docker compose down --volumes' EXIT
+          docker compose config --quiet
+          docker compose up --detach --no-build --pull never
+          node scripts/check-contract-ocr.js
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

@@ -1,7 +1,7 @@
 import { localWallMs, wallMs } from '../src/lib/derive.js';
 import { observationChoices } from '../src/lib/time.js';
 import { CURRENCIES } from '../src/lib/locale.js';
-import { DENSITY_RANGE, isTankMeter, SERIAL_KINDS, TANK_UNITS } from '../src/lib/meters.js';
+import { DENSITY_RANGE, isTankMeter, SERIAL_KINDS, supportsUtilityTariff, TANK_UNITS } from '../src/lib/meters.js';
 import { isNumber, isOptionalNumber, isRealDateTime, DATE_TIME } from './validation.js';
 
 export const MAX_VALUE = 100_000;
@@ -112,13 +112,16 @@ const gasTariffFields = {
   conditionNumber: [0.1, 2],
 };
 
+function validTariffDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && isRealDateTime(`${value}T00:00`);
+}
+
 export function gasTariffError(tariff, meter) {
   if (tariff === null) return null;
   if (meter.kind !== 'gas' || isTankMeter(meter)) return problem('gasTariff.meter');
   if (typeof tariff !== 'object' || !tariff || Array.isArray(tariff) ||
     Object.keys(tariff).length !== Object.keys(gasTariffFields).length + 1 ||
-    typeof tariff.validFrom !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(tariff.validFrom) ||
-    !isRealDateTime(`${tariff.validFrom}T00:00`)) {
+    !validTariffDate(tariff.validFrom)) {
     return problem('gasTariff.invalid');
   }
   for (const [field, [min, max]] of Object.entries(gasTariffFields)) {
@@ -126,6 +129,36 @@ export function gasTariffError(tariff, meter) {
     if (!isNumber(value) || value < min || value > max) return problem('gasTariff.invalid');
   }
   return null;
+}
+
+const utilityPriceFields = ['pricePerUnit', 'annualBasePrice'];
+const wastewaterPriceFields = ['wastewaterPricePerM3', 'wastewaterAnnualBasePrice'];
+const utilityTariffFields = [...utilityPriceFields, ...wastewaterPriceFields, 'validFrom'];
+
+export function utilityTariffError(tariff, meter) {
+  if (tariff === null) return null;
+  if (!supportsUtilityTariff(meter)) return problem('utilityTariff.meter');
+  if (!tariff || typeof tariff !== 'object' || Array.isArray(tariff) ||
+    Object.keys(tariff).some((field) => !utilityTariffFields.includes(field)) || !validTariffDate(tariff.validFrom)) {
+    return problem('utilityTariff.invalid');
+  }
+  for (const field of utilityPriceFields) {
+    if (!isNumber(tariff[field]) || tariff[field] < 0 || tariff[field] > MAX_VALUE) {
+      return problem('utilityTariff.invalid');
+    }
+  }
+  const wastewaterLimit = meter.kind === 'water' ? MAX_VALUE : 0;
+  for (const field of wastewaterPriceFields) {
+    if (Object.hasOwn(tariff, field) && (!isNumber(tariff[field]) || tariff[field] < 0 || tariff[field] > wastewaterLimit)) {
+      return problem('utilityTariff.invalid');
+    }
+  }
+  return null;
+}
+
+export function serializeUtilityTariff(tariff) {
+  if (tariff == null) return null;
+  return JSON.stringify({ wastewaterPricePerM3: 0, wastewaterAnnualBasePrice: 0, ...tariff });
 }
 
 export function validateReading({ read_at, meter, tank_level, note }, meterRow, nowWall) {

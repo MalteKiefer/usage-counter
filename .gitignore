@@ -7,6 +7,7 @@ usage.db
 usage.db-*
 usage-counter-before-water-migration-*.db
 .water-reading-backup-*/
+.ocr-spool/
 
 # environment and local tooling
 .env

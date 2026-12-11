@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-meters-'));
@@ -103,4 +104,63 @@ test('migrated meters still cascade their readings on delete', () => {
   db.prepare("INSERT INTO readings (meter_id, read_at, meter) VALUES (2, '2020-01-02T08:00', 60)").run();
   db.prepare('DELETE FROM meters WHERE id = 2').run();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM readings').get().n, 0);
+});
+
+
+test('wood meter upgrade preserves prior tariffs, readings and allocated meter IDs', () => {
+  const priorFile = path.join(dir, 'v4.db');
+  const prior = new DatabaseSync(priorFile);
+  prior.exec(`
+    CREATE TABLE objects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+    CREATE TABLE meters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('oil', 'water', 'power', 'gas')),
+      name TEXT NOT NULL,
+      sub_of INTEGER REFERENCES meters(id) ON DELETE CASCADE,
+      serial TEXT,
+      tank_size REAL,
+      tank_unit TEXT NOT NULL DEFAULT 'l',
+      tank_density REAL,
+      gas_tariff TEXT
+    );
+    CREATE TABLE readings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      meter_id INTEGER NOT NULL REFERENCES meters(id) ON DELETE CASCADE,
+      read_at TEXT NOT NULL,
+      meter REAL NOT NULL,
+      tank_level REAL,
+      note TEXT NOT NULL DEFAULT '',
+      UNIQUE (meter_id, read_at)
+    );
+    INSERT INTO objects (name) VALUES ('House');
+    INSERT INTO meters (id, object_id, kind, name) VALUES
+      (3, 1, 'gas', 'Gas'), (90, 1, 'power', 'Removed');
+    DELETE FROM meters WHERE id = 90;
+    INSERT INTO readings (meter_id, read_at, meter) VALUES (3, '2026-01-15T12:00Z', 100);
+  `);
+  const gasTariff = { pricePerKwh: 0.1, annualBasePrice: 75, validFrom: '2026-01-01', calorificValue: 10, conditionNumber: 1 };
+  prior.prepare('UPDATE meters SET gas_tariff = ? WHERE id = 3').run(JSON.stringify(gasTariff));
+  prior.close();
+
+  const migrate = () => execFileSync(process.execPath, ['--input-type=module', '-e',
+    `const { db } = await import(${JSON.stringify(new URL('./db.js', import.meta.url).href)}); db.close();`],
+  { env: { ...process.env, DB_PATH: priorFile } });
+  migrate();
+  migrate();
+
+  const upgraded = new DatabaseSync(priorFile);
+  try {
+    assert.deepEqual(JSON.parse(upgraded.prepare('SELECT gas_tariff FROM meters WHERE id = 3').get().gas_tariff), gasTariff);
+    assert.equal(upgraded.prepare('SELECT meter FROM readings WHERE meter_id = 3').get().meter, 100);
+    assert.deepEqual(upgraded.prepare('PRAGMA foreign_key_check').all(), []);
+    const add = upgraded.prepare('INSERT INTO meters (object_id, kind, name) VALUES (1, ?, ?)');
+    assert.equal(add.run('pellets', 'Pellets').lastInsertRowid, 91);
+    assert.equal(add.run('firewood', 'Firewood').lastInsertRowid, 92);
+    assert.throws(() => add.run('coal', 'Unknown'));
+    upgraded.prepare('DELETE FROM meters WHERE id = 3').run();
+    assert.equal(upgraded.prepare('SELECT count(*) AS n FROM readings').get().n, 0);
+  } finally {
+    upgraded.close();
+  }
 });

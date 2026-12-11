@@ -126,31 +126,62 @@
 
 .dashboard-analysis {
   min-width: 0;
+  display: grid;
+  gap: 1.2rem;
 }
 
-.dashboard-analysis-with-details {
+.dashboard-planning,
+.dashboard-details {
   display: grid;
-  grid-template-columns: minmax(0, 2.25fr) minmax(9.75rem, 1fr);
-  gap: clamp(1rem, 3vw, 2.2rem);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   align-items: start;
+  gap: 1rem;
+}
+
+.dashboard-planning > section {
+  height: 100%;
+  min-width: 0;
+  padding: clamp(0.9rem, 3vw, 1.45rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 0.65rem);
+  background: var(--surface);
 }
 
 .dashboard-details {
-  display: grid;
-  gap: 1.25rem;
-  border-inline-start: 1px solid var(--border);
-  padding-inline-start: clamp(1rem, 3vw, 1.7rem);
-  min-width: 0;
-}
-
-.dashboard-details section + section {
   border-block-start: 1px solid var(--border);
-  padding-block-start: 1.1rem;
+  padding-block-start: 1rem;
 }
 
-.dashboard-details h2 {
+.dashboard-details h2,
+.dashboard-planning h2 {
+  margin: 0;
   font-size: 1.1rem;
   font-weight: 660;
+}
+
+.dashboard-disclosure {
+  margin-block: 0.75rem 0.4rem;
+}
+.dashboard-disclosure summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.dashboard-cost-lines {
+  margin: 0.65rem 0;
+  max-width: 34rem;
+}
+.dashboard-cost-lines > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  padding: 0.35rem 0;
+  border-block-end: 1px solid var(--border);
+}
+.dashboard-cost-lines dd {
+  margin: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .dashboard-water-values {
@@ -182,24 +213,6 @@
 
 .dashboard-entry-form {
   max-width: 46rem;
-}
-
-@media (max-width: 800px) {
-  .dashboard-analysis-with-details {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .dashboard-details {
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--border);
-    padding: 1.1rem 0 0;
-    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
-  }
-
-  .dashboard-details section + section {
-    border-block-start: 0;
-    padding-block-start: 0;
-  }
 }
 
 @media (max-width: 650px) {

@@ -26,21 +26,47 @@ function shareOfCalendarYears(from, to, timeZone) {
   return share;
 }
 
-export function estimateGasCost(intervals, tariff, timeZone) {
+function tariffUsage(intervals, tariff, timeZone) {
   const relevant = intervals.filter(({ from }) => formatObservation(from, timeZone).slice(0, 10) >= tariff.validFrom);
   if (!relevant.length || relevant.some(({ liters, days }) => !Number.isFinite(liters) || liters < 0 ||
     !Number.isFinite(days) || days <= 0)) return null;
-
-  const cubicMetres = relevant.reduce((sum, { liters }) => sum + liters, 0);
-  const kWh = cubicMetres * tariff.calorificValue * tariff.conditionNumber;
-  const baseCost = tariff.annualBasePrice * relevant.reduce((share, { from, to }) =>
-    share + shareOfCalendarYears(from, to, timeZone), 0);
-  const cost = kWh * tariff.pricePerKwh + baseCost;
-  if (!Number.isFinite(cost) || !Number.isFinite(kWh)) return null;
   return {
-    kWh, baseCost, cost, from: relevant[0].from, to: relevant.at(-1).to,
+    relevant,
+    volume: relevant.reduce((sum, { liters }) => sum + liters, 0),
+    yearShare: relevant.reduce((share, { from, to }) => share + shareOfCalendarYears(from, to, timeZone), 0),
+    from: relevant[0].from, to: relevant.at(-1).to,
     partial: relevant.length < intervals.length,
   };
+}
+
+export function estimateGasCost(intervals, tariff, timeZone) {
+  const usage = tariffUsage(intervals, tariff, timeZone);
+  if (!usage) return null;
+  const { volume, yearShare, from, to, partial } = usage;
+  const kWh = volume * tariff.calorificValue * tariff.conditionNumber;
+  const baseCost = tariff.annualBasePrice * yearShare;
+  const cost = kWh * tariff.pricePerKwh + baseCost;
+  return Number.isFinite(cost) && Number.isFinite(kWh) ? { kWh, baseCost, cost, from, to, partial } : null;
+}
+
+export function estimateUtilityCost(intervals, tariff, timeZone, hasGarden) {
+  const usage = tariffUsage(intervals, tariff, timeZone);
+  if (!usage) return null;
+  const { relevant, volume, yearShare, from, to, partial } = usage;
+  const baseCost = tariff.annualBasePrice * yearShare;
+  const supply = volume * tariff.pricePerUnit;
+  const wastewaterPrice = tariff.wastewaterPricePerM3 ?? 0;
+  const wastewaterBase = (tariff.wastewaterAnnualBasePrice ?? 0) * yearShare;
+  const wastewaterIncomplete = Boolean(wastewaterPrice && hasGarden &&
+    relevant.some(({ house }) => !Number.isFinite(house)));
+  const wastewaterVolume = hasGarden
+    ? relevant.reduce((sum, { house }) => sum + (house ?? 0), 0)
+    : volume;
+  const wastewater = wastewaterIncomplete ? null : wastewaterVolume * wastewaterPrice;
+  const cost = supply + baseCost + (wastewater ?? 0) + wastewaterBase;
+  return Number.isFinite(cost)
+    ? { volume, supply, baseCost, wastewater, wastewaterBase, wastewaterVolume, wastewaterIncomplete, cost, from, to, partial }
+    : null;
 }
 
 export function priceDate(period) {

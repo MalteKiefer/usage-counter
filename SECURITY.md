@@ -38,9 +38,19 @@ Commission and Eurostat endpoints. It sends no account details, meter data, addr
 or postcodes. Outbound requests have time and size limits. The heating oil parser
 reads the required spreadsheet members in memory.
 
-Tariffs are scoped to their properties. Administrators and property managers can
-edit tariffs. Gas tariffs are included in unencrypted data backups and should be
-protected with the rest of the property data.
+Tariffs and PDF contract documents are scoped to their properties. Administrators
+and property managers can maintain tariffs and upload, download, replace or remove
+documents. The app accepts size-limited PDF attachments and serves them as downloads.
+It stores the original bytes locally without sending them to price providers.
+Tariffs and PDFs are included in unencrypted data backups. Protect both live
+storage and backups accordingly.
+
+The optional Compose OCR worker runs with a read-only root filesystem, a private
+temporary filesystem, resource limits and no network or access to the app database.
+It exchanges jobs with the app through a dedicated private spool. OCR extracts
+only suggestions with short excerpts, and the tariff form requires a separate save.
+Treat the spool as sensitive temporary storage. Keep it off shared or public paths
+and restrict access to the application and its worker.
 
 ## Authentication and diagnostics
 

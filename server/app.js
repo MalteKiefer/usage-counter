@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { db, deserializeMeter } from './db.js';
 import { config } from './config.js';
 import { isId } from './validation.js';
-import { isTankMeter } from '../src/lib/meters.js';
+import { isTankMeter, METER_KINDS, supportsUtilityTariff } from '../src/lib/meters.js';
 import { chronologyKey, validTimeZone } from '../src/lib/time.js';
 import {
   neighbourError,
@@ -17,6 +17,8 @@ import {
   tankUnitError,
   densityError,
   gasTariffError,
+  utilityTariffError,
+  serializeUtilityTariff,
   readingWallNow,
   observationInput,
   validateReading,
@@ -25,6 +27,7 @@ import {
 } from './rules.js';
 import { BackupError, exportBackup, previewBackup, restoreBackup } from './backup.js';
 import { dataGeneration, recoveryBackup } from './backup-state.js';
+import { acceptsOcrRevision, contractDocumentRouter } from './contract-documents.js';
 import { getEnergyPrices } from './energy-prices.js';
 import { applyWaterReadingPlan, inspectWaterReadings, WaterMigrationError } from './water-reading-migration.js';
 import { MAX_CSV_ROWS, classifyReadingCsv, exportReadingCsv, insertReadingCsv } from './reading-import.js';
@@ -36,7 +39,6 @@ export const app = express();
 app.locals.activeWaterMigration = false;
 if (config.trustedProxyCidrs.length) app.set('trust proxy', config.trustedProxyCidrs);
 
-const METER_KINDS = ['oil', 'water', 'power', 'gas'];
 
 // Errors are codes that the client translates; params carry the values for the message.
 const sendError = (res, status, code, params) => res.status(status).json({ error: code, params });
@@ -58,16 +60,17 @@ const stmt = {
   updateObject: db.prepare('UPDATE objects SET name = ?, time_zone = ? WHERE id = ?'),
   removeObject: db.prepare('DELETE FROM objects WHERE id = ?'),
   metersOf: db.prepare(
-    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters WHERE object_id = ? ORDER BY id',
+    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff, utility_tariff FROM meters WHERE object_id = ? ORDER BY id',
   ),
   meterById: db.prepare(
-    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters WHERE id = ?',
+    'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff, utility_tariff FROM meters WHERE id = ?',
   ),
   insertMeter: db.prepare(
     'INSERT INTO meters (object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   ),
   updateMeter: db.prepare('UPDATE meters SET name = ?, serial = ?, tank_size = ?, tank_unit = ?, tank_density = ? WHERE id = ?'),
   updateGasTariff: db.prepare('UPDATE meters SET gas_tariff = ? WHERE id = ?'),
+  updateUtilityTariff: db.prepare('UPDATE meters SET utility_tariff = ? WHERE id = ?'),
   removeMeter: db.prepare('DELETE FROM meters WHERE id = ?'),
   readingsOf: db.prepare(`
     SELECT r.id, r.meter_id, m.kind, r.read_at, r.meter, r.tank_level, r.note
@@ -397,6 +400,8 @@ const allowCsvImport = [
 app.post('/api/objects/:id/readings/import/preview', ...allowCsvImport, readingCsvAction(false));
 app.post('/api/objects/:id/readings/import', ...allowCsvImport, readingCsvAction(true));
 
+app.use(contractDocumentRouter(requireGeneration));
+
 // All remaining API routes use the default-sized JSON parser.
 app.use(express.json());
 app.use(['/api', '/auth'], guardMigrationWrites);
@@ -529,7 +534,24 @@ app.put('/api/meters/:id/gas-tariff', requireObjectAccess('meter', 'manager'), (
   const tariff = req.body?.tariff;
   const error = gasTariffError(tariff, meter);
   if (error) return sendProblem(res, 422, error);
+  if (Object.hasOwn(req.body, 'ocrRevision') && !acceptsOcrRevision(meter, req.body.ocrRevision)) {
+    return sendError(res, 409, 'ocr.stale');
+  }
   stmt.updateGasTariff.run(tariff === null ? null : JSON.stringify(tariff), meter.id);
+  res.json(deserializeMeter(stmt.meterById.get(meter.id)));
+});
+
+app.put('/api/meters/:id/utility-tariff', requireObjectAccess('meter', 'manager'), (req, res) => {
+  const meter = isId(Number(req.params.id)) ? stmt.meterById.get(Number(req.params.id)) : null;
+  if (!meter) return sendError(res, 404, 'not_found');
+  if (!supportsUtilityTariff(meter)) return sendError(res, 422, 'utilityTariff.meter');
+  const tariff = req.body?.tariff;
+  const error = utilityTariffError(tariff, meter);
+  if (error) return sendProblem(res, 422, error);
+  if (Object.hasOwn(req.body, 'ocrRevision') && !acceptsOcrRevision(meter, req.body.ocrRevision)) {
+    return sendError(res, 409, 'ocr.stale');
+  }
+  stmt.updateUtilityTariff.run(serializeUtilityTariff(tariff), meter.id);
   res.json(deserializeMeter(stmt.meterById.get(meter.id)));
 });
 

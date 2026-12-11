@@ -11,3 +11,4 @@ graphify-out/
 HANDOVER.md
 design-qa.md
 /public/fonts/
+.ocr-spool/

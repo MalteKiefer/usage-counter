@@ -167,7 +167,7 @@ export default function SettingsPage({
   startWithMeterForm = false, onFirstMeterAdded, canManage = true, canCreateObject = true,
   canBackup = true, canAdminister = false, canRecord = true, onImported,
   waterReview, waterError, waterReceipt, waterStale, onRefreshWater, onWaterHistory,
-  onSaveGasTariff, preferredMeterId, dataStale,
+  onSaveTariff, preferredMeterId, dataStale,
 }) {
   const t = useT();
   const headingId = useId();
@@ -207,7 +207,7 @@ export default function SettingsPage({
       ))}
       {activeSection === 'meters' && object && <ReadingCsv key={object.id} object={object} canRecord={canRecord} onImported={onImported} />}
       {activeSection === 'energy' && <EnergySettings key={object?.id ?? 'new'}
-        object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveGasTariff} stale={dataStale}
+        object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
       />}
       {activeSection === 'backup' && <BackupPanel onRestored={onRestored} />}
       {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}

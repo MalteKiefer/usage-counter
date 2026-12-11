@@ -25,10 +25,14 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server ./server
 COPY --from=build /app/src/lib ./src/lib
 COPY --from=build /app/dist ./dist
-# The runtime needs only node. Removing npm and corepack keeps their bundled dependencies out of the image.
+# Keep OCR packages on the pinned Alpine release branch and pick up its security fixes.
+# hadolint ignore=DL3018
+RUN apk add --no-cache font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng
+# The application and isolated OCR worker need Node at runtime. Remove package managers.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
- && mkdir -p /data && chown 1000:1000 /data
+ && mkdir -p /data /ocr-spool && chown 1000:1000 /data /ocr-spool \
+ && chmod 0700 /ocr-spool
 USER 1000:1000
 VOLUME ["/data"]
 EXPOSE 3001

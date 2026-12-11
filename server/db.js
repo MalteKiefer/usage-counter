@@ -1,11 +1,34 @@
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 import { chronologyKey } from '../src/lib/time.js';
+import { METER_KINDS } from '../src/lib/meters.js';
 
 export const db = new DatabaseSync(config.dbPath);
 db.function('chronology_key', { deterministic: true }, chronologyKey);
 
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+const METER_KIND_CHECK = `kind IN (${METER_KINDS.map((kind) => `'${kind}'`).join(', ')})`;
+const GAS_TARIFF_COLUMN = `gas_tariff TEXT
+  CHECK (gas_tariff IS NULL OR (kind = 'gas' AND tank_size IS NULL AND json_valid(gas_tariff)))`;
+const UTILITY_TARIFF_COLUMN = `utility_tariff TEXT
+  CHECK (utility_tariff IS NULL OR (kind IN ('power', 'water', 'pellets', 'firewood')
+    AND sub_of IS NULL AND json_valid(utility_tariff)))`;
+const METER_COLUMNS = `
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+    kind      TEXT    NOT NULL CHECK (${METER_KIND_CHECK}),
+    name      TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+    sub_of    INTEGER REFERENCES meters(id) ON DELETE CASCADE, -- garden meter behind a water meter
+    serial    TEXT    CHECK (serial IS NULL OR length(serial) BETWEEN 1 AND 50), -- meter number
+    tank_size REAL    CHECK (tank_size IS NULL OR tank_size > 0), -- oil tank or gas tank (LPG)
+    tank_unit TEXT    NOT NULL DEFAULT 'l' CHECK (tank_unit IN ('l', 'kg')), -- unit of tank size, refills and gauge values
+    tank_density REAL CHECK (tank_density IS NULL OR tank_density BETWEEN 0.3 AND 1), -- kg per litre, gas only
+    ${GAS_TARIFF_COLUMN},
+    ${UTILITY_TARIFF_COLUMN},
+    CHECK (sub_of IS NULL OR kind = 'water'),
+    CHECK (tank_size IS NULL OR kind IN ('oil', 'gas'))
+`;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS objects (
@@ -13,19 +36,7 @@ const SCHEMA = `
     name      TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 100)
   );
 
-  CREATE TABLE IF NOT EXISTS meters (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
-    kind      TEXT    NOT NULL CHECK (kind IN ('oil', 'water', 'power', 'gas')),
-    name      TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
-    sub_of    INTEGER REFERENCES meters(id) ON DELETE CASCADE, -- garden meter behind a water meter
-    serial    TEXT    CHECK (serial IS NULL OR length(serial) BETWEEN 1 AND 50), -- meter number
-    tank_size REAL    CHECK (tank_size IS NULL OR tank_size > 0), -- oil tank or gas tank (LPG)
-    tank_unit TEXT    NOT NULL DEFAULT 'l' CHECK (tank_unit IN ('l', 'kg')), -- unit of tank size, refills and gauge values
-    tank_density REAL CHECK (tank_density IS NULL OR tank_density BETWEEN 0.3 AND 1), -- kg per litre, gas only
-    CHECK (sub_of IS NULL OR kind = 'water'),
-    CHECK (tank_size IS NULL OR kind IN ('oil', 'gas'))
-  );
+  CREATE TABLE IF NOT EXISTS meters (${METER_COLUMNS});
 
   CREATE TABLE IF NOT EXISTS readings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -231,7 +242,7 @@ function migrateToMeterTanks() {
       CREATE TABLE meters_new (
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
         object_id INTEGER NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
-        kind      TEXT    NOT NULL CHECK (kind IN ('oil', 'water', 'power', 'gas')),
+        kind      TEXT    NOT NULL CHECK (${METER_KIND_CHECK}),
         name      TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
         sub_of    INTEGER REFERENCES meters(id) ON DELETE CASCADE,
         serial    TEXT    CHECK (serial IS NULL OR length(serial) BETWEEN 1 AND 50),
@@ -324,12 +335,49 @@ if (!columnNames('refills').includes('currency')) {
   db.exec('ALTER TABLE refills ADD COLUMN currency TEXT');
 }
 if (!columnNames('meters').includes('gas_tariff')) {
-  db.exec(`ALTER TABLE meters ADD COLUMN gas_tariff TEXT
-    CHECK (gas_tariff IS NULL OR (kind = 'gas' AND tank_size IS NULL AND json_valid(gas_tariff)))`);
+  db.exec(`ALTER TABLE meters ADD COLUMN ${GAS_TARIFF_COLUMN}`);
+}
+if (!columnNames('meters').includes('utility_tariff')) {
+  db.exec(`ALTER TABLE meters ADD COLUMN ${UTILITY_TARIFF_COLUMN}`);
 }
 
-export function deserializeMeter({ gas_tariff, ...meter }) {
-  return { ...meter, gasTariff: gas_tariff == null ? null : JSON.parse(gas_tariff) };
+// Upgrading the kind CHECK requires a replacement table. Keep the existing meter IDs,
+// dependent rows and allocated sequence while foreign-key cascades are disabled.
+function migrateWoodMeters() {
+  const definition = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'meters'").get();
+  if (definition.sql.includes(METER_KIND_CHECK)) return;
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const previousSequence = sequenceOf('meters');
+    const columns = 'id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff, utility_tariff';
+    db.exec(`
+      CREATE TABLE meters_new (${METER_COLUMNS});
+      INSERT INTO meters_new (${columns}) SELECT ${columns} FROM meters;
+      DROP TABLE meters;
+      ALTER TABLE meters_new RENAME TO meters;
+    `);
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Wood meter migration violates a foreign key');
+    if (previousSequence > 0) {
+      const updated = db.prepare("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'meters'").run(previousSequence);
+      if (updated.changes === 0) db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('meters', ?)").run(previousSequence);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+migrateWoodMeters();
+
+export function deserializeMeter({ gas_tariff, utility_tariff, ...meter }) {
+  return {
+    ...meter,
+    gasTariff: gas_tariff == null ? null : JSON.parse(gas_tariff),
+    utilityTariff: utility_tariff == null ? null : JSON.parse(utility_tariff),
+  };
 }
 
 db.exec(`

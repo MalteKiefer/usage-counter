@@ -1,8 +1,9 @@
 import { db, deserializeMeter } from './db.js';
 import { dataGeneration, recordRestore } from './backup-state.js';
+import { exportContractDocuments, restoreContractDocuments, validateContractDocuments } from './contract-documents.js';
 import { chronologyKey, validTimeZone } from '../src/lib/time.js';
 import { isId } from './validation.js';
-import { isTankMeter } from '../src/lib/meters.js';
+import { isTankMeter, METER_KINDS } from '../src/lib/meters.js';
 import {
   nameError,
   problem,
@@ -12,17 +13,18 @@ import {
   tankUnitError,
   densityError,
   gasTariffError,
+  utilityTariffError,
+  serializeUtilityTariff,
   validateReading,
   validateRefill,
   validateTankLevel,
 } from './rules.js';
 
 export const BACKUP_FORMAT = 'usage-counter-backup';
-// Version 4 preserves natural gas tariffs on their meters.
-export const BACKUP_VERSION = 4;
+// Version 5 includes utility tariffs and contract documents.
+export const BACKUP_VERSION = 5;
 const MAX_RESTORE_ID = Math.floor(Number.MAX_SAFE_INTEGER / 2);
 
-const METER_KINDS = ['oil', 'water', 'power', 'gas'];
 
 // Carries a code and its values, like the validators do, so the client can translate it.
 export class BackupError extends Error {
@@ -41,7 +43,7 @@ const TABLES = ['objects', 'meters', 'readings', 'refills', 'tank_levels'];
 
 const EXPORT_QUERIES = {
   objects: 'SELECT id, name, time_zone FROM objects ORDER BY id',
-  meters: 'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff FROM meters ORDER BY id',
+  meters: 'SELECT id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff, utility_tariff FROM meters ORDER BY id',
   readings: 'SELECT id, meter_id, read_at, meter, tank_level, note FROM readings ORDER BY id',
   refills: 'SELECT id, meter_id, filled_at, meter, liters, total_eur, currency, level_after, note FROM refills ORDER BY id',
   tank_levels: 'SELECT id, meter_id, read_at, level, note FROM tank_levels ORDER BY id',
@@ -78,7 +80,13 @@ export function exportBackup(limit) {
       append(']');
       tableSeparator = ',';
     }
-    append('}}');
+    append(',"contract_documents":[');
+    let documentSeparator = '';
+    for (const document of exportContractDocuments()) {
+      append(documentSeparator + JSON.stringify(document));
+      documentSeparator = ',';
+    }
+    append(']}}');
     chunks.push(chunk);
     const json = chunks.join('');
     if (ownsTransaction) db.exec('COMMIT');
@@ -184,7 +192,7 @@ export function parseBackup(input) {
     fail('backup.notBackup');
   }
   const body = input.version === 1 && input.data && typeof input.data === 'object' ? upgradeV1(input) : input;
-  if (![2, 3, BACKUP_VERSION].includes(body.version)) fail('backup.version', { version: body.version });
+  if (![2, 3, 4, BACKUP_VERSION].includes(body.version)) fail('backup.version', { version: body.version });
   const data = body.data;
   if (!data || typeof data !== 'object') fail('backup.noData');
   for (const table of TABLES) rowsOf(data, table);
@@ -207,7 +215,8 @@ export function parseBackup(input) {
       tankError(m.tank_size ?? null, m.kind) ??
       tankUnitError(m.tank_unit, m.kind) ??
       densityError(m.tank_density, m.kind) ??
-      gasTariffError(m.gasTariff ?? null, m)
+      gasTariffError(m.gasTariff ?? null, m) ??
+      utilityTariffError(m.utilityTariff ?? null, m)
     );
   });
   for (const m of meters) {
@@ -262,6 +271,9 @@ export function parseBackup(input) {
     return validateTankLevel(l, meter.tank_size, Infinity);
   });
   checkObservationTimes(levels, 'tank_levels', timeZoneOfMeter);
+  if (Object.hasOwn(data, 'contract_documents')) {
+    validateContractDocuments(rowsOf(data, 'contract_documents'), meterById, () => fail('backup.contractDocument'));
+  }
 
   return data;
 }
@@ -305,15 +317,20 @@ function counts(data) {
     readings: data.readings,
     refills: data.refills,
     tankLevels: data.tank_levels,
+    contractDocuments: data.contract_documents,
   };
+}
+
+function countBackupRows(data) {
+  return counts(Object.fromEntries([...TABLES, 'contract_documents'].map((table) => [table, data[table]?.length ?? 0])));
 }
 
 export function previewBackup(body) {
   const data = parseBackup(body);
-  const incoming = counts(Object.fromEntries(TABLES.map((table) => [table, data[table].length])));
   // Run all counts in one SQLite statement for a consistent view of the current ledger.
-  const current = db.prepare(`SELECT ${TABLES.map((table) => `(SELECT COUNT(*) FROM ${table}) AS ${table}`).join(',')}`).get();
-  return { incoming, current: counts(current) };
+  const tables = [...TABLES, 'contract_documents'];
+  const current = db.prepare(`SELECT ${tables.map((table) => `(SELECT COUNT(*) FROM ${table}) AS ${table}`).join(',')}`).get();
+  return { incoming: countBackupRows(data), current: counts(current) };
 }
 
 // Replace only ledger data. The previous snapshot and new generation commit with the replacement.
@@ -321,7 +338,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
   const data = parseBackup(body);
   const insertObject = db.prepare('INSERT INTO objects (id, name, time_zone) VALUES (?, ?, ?)');
   const insertMeter = db.prepare(
-    'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO meters (id, object_id, kind, name, sub_of, serial, tank_size, tank_unit, tank_density, gas_tariff, utility_tariff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const insertReading = db.prepare(
     'INSERT INTO readings (id, meter_id, read_at, meter, tank_level, note) VALUES (?, ?, ?, ?, ?, ?)',
@@ -360,6 +377,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
         m.tank_unit ?? 'l',
         m.tank_density ?? null,
         m.gasTariff == null ? null : JSON.stringify(m.gasTariff),
+        serializeUtilityTariff(m.utilityTariff),
       );
     }
     for (const r of data.readings) {
@@ -369,6 +387,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
       insertRefill.run(f.id, f.meter_id, f.filled_at, f.meter ?? null, f.liters, f.total_eur ?? null, f.currency ?? null, f.level_after ?? null, f.note ?? '');
     }
     for (const l of data.tank_levels) insertLevel.run(l.id, l.meter_id, l.read_at, l.level, l.note ?? '');
+    restoreContractDocuments(data.contract_documents ?? []);
     recordRestore(recovery);
     onRestore();
     db.exec('COMMIT');
@@ -379,5 +398,5 @@ export function restoreBackup(body, limit, generation, onRestore) {
     throw new BackupError('backup.failed');
   }
 
-  return counts(Object.fromEntries(TABLES.map((table) => [table, data[table].length])));
+  return countBackupRows(data);
 }
