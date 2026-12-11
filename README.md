@@ -59,7 +59,8 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
-before merging. Import supports up to 500 readings per file. Use JSON or SQLite backups for full
+before merging. Import supports up to 500 readings per file. Split larger exports and retain the
+header in each file. Use JSON or SQLite backups for full
 recovery.
 
 ## 🚀 Quick start
@@ -106,7 +107,8 @@ their contents. Keep an independent SQLite backup for full recovery of the
 installation, including accounts and permissions. Run one application instance
 per writable SQLite database. If the
 current ledger is larger than the JSON limit, restore refuses to replace it
-without a recovery snapshot. Review the limit or use a verified offline SQLite
+without a recovery snapshot. Restore also stops if the current data cannot be recovered as valid
+JSON. Review the reported data issue or use a verified offline SQLite
 snapshot and recovery process.
 
 Programmatic writers must send the `X-Data-Generation` header obtained from a

@@ -1,4 +1,5 @@
 import { localWallMs, wallMs } from '../src/lib/derive.js';
+import { observationChoices } from '../src/lib/time.js';
 import { CURRENCIES } from '../src/lib/locale.js';
 import { DENSITY_RANGE, isTankMeter, SERIAL_KINDS, TANK_UNITS } from '../src/lib/meters.js';
 import { isNumber, isOptionalNumber, isRealDateTime, DATE_TIME } from './validation.js';
@@ -28,6 +29,14 @@ export function readingWallNow(timeZone, now = new Date()) {
 }
 
 // Shared by the API and the restore, so both accept exactly the same data. Each check returns a problem or null.
+
+export function observationInput(value, timeZone) {
+  if (!timeZone || typeof value !== 'string' || value.endsWith('Z') || !isRealDateTime(value)) return { value };
+  const choices = observationChoices(value, timeZone);
+  if (!choices.length) return { error: problem('date.gap') };
+  if (choices.length > 1) return { error: problem('date.ambiguous') };
+  return { value: choices[0] };
+}
 
 export function dateTimeError(value, nowWall = localWallMs()) {
   if (typeof value !== 'string' || !DATE_TIME.test(value) || !isRealDateTime(value)) {

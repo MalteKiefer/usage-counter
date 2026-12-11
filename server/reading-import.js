@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { db } from './db.js';
 import { dataGeneration } from './backup-state.js';
 import { isId } from './validation.js';
-import { neighbourError, problem, validateReading } from './rules.js';
+import { neighbourError, observationInput, problem, validateReading } from './rules.js';
 import { chronologyKey } from '../src/lib/time.js';
 
 export const MAX_CSV_ROWS = 500;
@@ -58,10 +58,11 @@ export function classifyReadingCsv(object, items, nowWall, checkCounter) {
         ? { row, status: 'unchanged' }
         : conflict(problem('reading.duplicate'));
     }
-    const error = checkCounter(meter, item.read_at, item.meter);
+    const timestamp = observationInput(item.read_at, object.time_zone);
+    const error = timestamp.error ?? checkCounter(meter, timestamp.value, item.meter);
     if (error) return conflict(error);
 
-    candidates.push({ row, meterId: meter.id, readAt: item.read_at, value: item.meter, note, time });
+    candidates.push({ row, meterId: meter.id, readAt: timestamp.value, value: item.meter, note, time });
     return { row, status: 'new' };
   });
 

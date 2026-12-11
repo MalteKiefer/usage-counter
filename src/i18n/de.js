@@ -362,7 +362,7 @@ export default {
   'csv.header': "Die erste Zeile muss meter_id,read_at,meter,note lauten.",
   'csv.format': "Prüfe Spaltenzahl, Anführungszeichen und Zahlenformat der CSV.",
   'csv.empty': "Die CSV enthält keine Ablesungen.",
-  'csv.limit': "Wähle eine CSV mit bis zu 500 Ablesungen und maximal 90 KB.",
+  'csv.limit': "Wähle eine CSV mit bis zu 500 Ablesungen und maximal 250 KB.",
   'err.csv.rows': "Übermittle zwischen 1 und 500 Ablesungen.",
   'err.csv.conflicts': "Die CSV enthält Konflikte. Korrigiere sie und prüfe sie erneut.",
   'err.csv.previewChanged': "Die Importvorschau ist veraltet. Prüfe die Datei erneut.",
@@ -386,4 +386,8 @@ export default {
   'access.audit.delete_refill': "Tankung gelöscht",
   'err.csv.previewRequired': "Prüfe die CSV vor dem Zusammenführen in der Vorschau.",
   'err.csv.columns': "Diese Zeile enthält ungültige Spalten.",
+  'err.backup.recoveryInvalid': "Der vorhandene Datenstand lässt sich aus JSON nicht wiederherstellen: {cause}. Erstelle eine geprüfte SQLite Sicherung und korrigiere den Datenfehler, bevor du den Stand ersetzt.",
+  'err.date.gap': "Diese Uhrzeit gibt es in der Zeitzone des Objekts nicht.",
+  'err.date.ambiguous': "Diese Uhrzeit tritt zweimal auf. Wähle einen Zeitpunkt oder sende die Uhrzeit in UTC.",
+  'err.reading.changed': "Diese Ablesung wurde in einer anderen Sitzung geändert. Lade den aktuellen Wert und versuche es erneut.",
 };

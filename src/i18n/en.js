@@ -362,7 +362,7 @@ export default {
   'csv.header': "The first row must be meter_id,read_at,meter,note.",
   'csv.format': "Check the CSV field count, quoting and number format.",
   'csv.empty': "The CSV contains no readings.",
-  'csv.limit': "Choose a CSV with up to 500 readings and no more than 90 KB.",
+  'csv.limit': "Choose a CSV with up to 500 readings and no more than 250 KB.",
   'err.csv.rows': "Submit between 1 and 500 readings.",
   'err.csv.conflicts': "The CSV has conflicts. Correct the file and preview it again.",
   'err.csv.previewChanged': "The import preview is out of date. Preview the file again.",
@@ -386,4 +386,8 @@ export default {
   'access.audit.delete_refill': "Deleted refill",
   'err.csv.previewRequired': "Preview the CSV before merging.",
   'err.csv.columns': "This row has invalid columns.",
+  'err.backup.recoveryInvalid': "The current data cannot be restored from JSON: {cause}. Take a verified offline SQLite backup and resolve the current data issue before replacing it.",
+  'err.date.gap': "That time does not exist in the property time zone.",
+  'err.date.ambiguous': "That local time occurs twice. Select an occurrence or send UTC.",
+  'err.reading.changed': "This reading changed in another session. Load the current value and try again.",
 };

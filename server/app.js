@@ -16,6 +16,7 @@ import {
   tankUnitError,
   densityError,
   readingWallNow,
+  observationInput,
   validateReading,
   validateRefill,
   validateTankLevel,
@@ -321,8 +322,9 @@ const csvJson = express.json({ limit: '512kb', inflate: false });
 const csvImportLimit = rateLimit({
   windowMs: 60_000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false,
 });
+const requireCsvRecorder = [requireLogin, requireObjectAccess('object', 'recorder'), requireGeneration];
 const allowCsvImport = [
-  requireLogin, requireObjectAccess('object', 'recorder'), requireGeneration, csvImportLimit, csvJson, requireGeneration,
+  ...requireCsvRecorder, csvImportLimit, csvJson, loadUser, ...requireCsvRecorder,
 ];
 app.post('/api/objects/:id/readings/import/preview', ...allowCsvImport, readingCsvAction(false));
 app.post('/api/objects/:id/readings/import', ...allowCsvImport, readingCsvAction(true));
@@ -467,23 +469,26 @@ app.get('/api/objects/:id/readings.csv', requireObjectAccess('object', 'viewer')
 app.post('/api/readings', requireReadingBatchAccess, (req, res) => {
   const nowWall = readingWallNow(req.get('Time-Zone'));
   const isBatch = Array.isArray(req.body);
-  const items = isBatch ? req.body : [req.body ?? {}];
+  const items = isBatch ? [...req.body] : [req.body ?? {}];
   const meterIds = items.map((item) => item?.meter_id);
   if (new Set(meterIds).size !== meterIds.length) {
     return sendError(res, 422, 'readings.onePerMeter');
   }
   for (const [index, item] of items.entries()) {
     const meter = isId(item?.meter_id) ? stmt.meterById.get(item.meter_id) : null;
+    const zone = meter ? meterZone(meter) : null;
+    const date = observationInput(item?.read_at, zone);
+    const normalized = { ...item, read_at: date.value };
     const error = !meter
       ? problem('meter.unknown')
-      : validateReading(item, meter, nowWall) ??
-        checkCounter(meter, item.read_at, item.meter);
+      : date.error ?? validateReading(normalized, meter, nowWall) ??
+        checkCounter(meter, normalized.read_at, normalized.meter);
     if (error) {
       if (!isBatch) return sendProblem(res, 422, error);
       return sendError(res, 422, 'reading.entry', { index: index + 1, cause: error });
     }
-    const zone = meterZone(meter);
-    if (stmt.duplicateReading.get(meter.id, zone, chronologyKey(item.read_at, zone))) {
+    items[index] = normalized;
+    if (stmt.duplicateReading.get(meter.id, zone, chronologyKey(normalized.read_at, zone))) {
       return sendError(res, 409, 'reading.duplicate');
     }
   }
@@ -515,8 +520,18 @@ app.put('/api/readings/:id', requireObjectAccess('reading', 'recorder'), (req, r
   const row = isId(id) ? stmt.readingById.get(id) : null;
   if (!row) return sendError(res, 404, 'not_found');
   const meter = stmt.meterById.get(row.meter_id);
-  const next = { ...row, meter: req.body?.meter, note: req.body?.note ?? row.note };
-  const error = validateReading(next, meter, Infinity) ?? checkCounter(meter, row.read_at, next.meter);
+  const update = req.body ?? {};
+  if ((update.expectedMeter !== undefined && update.expectedMeter !== row.meter) ||
+    (update.expectedNote !== undefined && update.expectedNote !== row.note)) {
+    return sendError(res, 409, 'reading.changed');
+  }
+  const next = {
+    ...row,
+    meter: update.meter === undefined ? row.meter : update.meter,
+    note: update.note === undefined ? row.note : update.note,
+  };
+  const error = validateReading(next, meter, Infinity) ??
+    (update.meter === undefined ? null : checkCounter(meter, row.read_at, next.meter));
   if (error) return sendProblem(res, 422, error);
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -561,10 +576,11 @@ app.get('/api/objects/:id/tank-levels', requireObjectAccess('object', 'viewer'),
 app.post('/api/meters/:id/tank-levels', requireObjectAccess('meter', 'recorder'), (req, res) => {
   const meter = tankMeterOr422(Number(req.params.id), res);
   if (!meter) return;
-  const body = req.body ?? {};
-  const error = validateTankLevel(body, meter.tank_size, readingWallNow(req.get('Time-Zone')));
-  if (error) return sendProblem(res, 422, error);
   const zone = meterZone(meter);
+  const date = observationInput(req.body?.read_at, zone);
+  const body = { ...req.body, read_at: date.value };
+  const error = date.error ?? validateTankLevel(body, meter.tank_size, readingWallNow(req.get('Time-Zone')));
+  if (error) return sendProblem(res, 422, error);
   if (stmt.duplicateTankLevel.get(meter.id, zone, chronologyKey(body.read_at, zone))) {
     return sendError(res, 409, 'tankLevel.duplicate');
   }
@@ -589,9 +605,10 @@ app.get('/api/objects/:id/refills', requireObjectAccess('object', 'viewer'), (re
 app.post('/api/meters/:id/refills', requireObjectAccess('meter', 'recorder'), (req, res) => {
   const meter = tankMeterOr422(Number(req.params.id), res);
   if (!meter) return;
-  const body = req.body ?? {};
+  const date = observationInput(req.body?.filled_at, meterZone(meter));
+  const body = { ...req.body, filled_at: date.value };
   const error =
-    validateRefill(body, meter.tank_size, readingWallNow(req.get('Time-Zone'))) ??
+    date.error ?? validateRefill(body, meter.tank_size, readingWallNow(req.get('Time-Zone'))) ??
     (body.meter == null ? null : checkCounter(meter, body.filled_at, body.meter));
   if (error) return sendProblem(res, 422, error);
   const info = stmt.insertRefill.run(

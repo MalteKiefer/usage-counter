@@ -342,3 +342,44 @@ test('export stops at the byte limit and closes its read transaction', async () 
   assert.throws(() => exportBackup(100), { code: 'backup.tooLarge' });
   assert.equal(JSON.parse(exportBackup(1024 * 1024)).format, 'usage-counter-backup');
 });
+
+test('backup preview rejects duplicate readings and gauges across legacy and UTC timestamps', async () => {
+  const body = timeOrderBackup(195);
+  body.version = 3;
+  body.data.objects = [{ id: 500, name: 'Time', time_zone: 'Europe/Berlin' }];
+  const first = { id: 1, meter_id: 500, read_at: '2020-01-25T10:30' };
+  const duplicate = { id: 2, meter_id: 500, read_at: '2020-01-25T09:30Z' };
+  body.data.refills = [];
+  body.data.readings = [{ ...first, meter: 190 }, { ...duplicate, meter: 190 }];
+  let response = await send('POST', '/api/restore/preview', body);
+  assert.equal(response.status, 422);
+  assert.deepEqual(await response.json(), { error: 'backup.duplicate', params: { table: 'readings' } });
+
+  body.data.readings = [];
+  body.data.tank_levels = [{ ...first, level: 90 }, { ...duplicate, level: 90 }];
+  response = await send('POST', '/api/restore/preview', body);
+  assert.equal(response.status, 422);
+  assert.deepEqual(await response.json(), { error: 'backup.duplicate', params: { table: 'tank_levels' } });
+});
+
+test('unsafe recovery snapshot cancels replacement of an existing legacy database', async () => {
+  const { db } = await import('./db.js');
+  const current = await getJson('/api/backup');
+  const oil = current.data.meters.find((meter) => meter.kind === 'oil');
+  const insert = db.prepare('INSERT INTO refills (meter_id, filled_at, meter, liters) VALUES (?, ?, ?, ?)');
+  const first = insert.run(oil.id, '2000-01-01T10:00', 150, 10);
+  const second = insert.run(oil.id, '2000-01-02T10:00', 149, 10);
+  const before = await getJson('/api/backup');
+  const previousGeneration = generation;
+  try {
+    const response = await send('POST', '/api/restore?confirm=replace', timeOrderBackup(210));
+    assert.equal(response.status, 422);
+    const error = await response.json();
+    assert.equal(error.error, 'backup.recoveryInvalid');
+    assert.equal(error.params.cause.code, 'backup.row');
+    assert.equal(response.headers.get('X-Data-Generation'), previousGeneration);
+    assert.deepEqual((await getJson('/api/backup')).data, before.data);
+  } finally {
+    db.prepare('DELETE FROM refills WHERE id IN (?, ?)').run(first.lastInsertRowid, second.lastInsertRowid);
+  }
+});

@@ -115,7 +115,12 @@ export function accessTransaction(callback) {
 export function addAdminRoutes(router, requireLogin) {
   router.get('/api/admin/access', requireLogin, requireAdmin, (req, res) => {
     const users = adminUsers.all(req.user.issuer)
-      .map((user) => ({ ...user, disabled: Boolean(user.disabled), admin: isAdmin(user) }));
+      .map((user) => ({
+        ...user,
+        disabled: Boolean(user.disabled),
+        admin: isAdmin(user),
+        canDisable: user.id !== req.user.id && !admins.has(user.email),
+      }));
     const ids = new Set(users.map((user) => user.id));
     res.json({
       mode,

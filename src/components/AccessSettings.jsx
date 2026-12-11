@@ -59,7 +59,7 @@ export default function AccessSettings() {
                 await change(() => revokeSessions(account.id));
               }
             }}>{t('access.revoke')}</button>
-            {!account.admin && <button type="button" className="ghost" disabled={busy} onClick={async () => {
+            {account.canDisable && <button type="button" className="ghost" disabled={busy} onClick={async () => {
               if (account.disabled || await confirm(t('access.disableQuestion', { name: account.name }))) {
                 await change(() => setAccountDisabled(account.id, !account.disabled));
               }

@@ -114,6 +114,16 @@ function checkRows(rows, table, check) {
   }
 }
 
+function checkObservationTimes(rows, table, timeZoneOf) {
+  const keys = new Set();
+  for (const row of rows) {
+    const time = chronologyKey(row.read_at, timeZoneOf(row.meter_id));
+    const key = `${row.meter_id}|${time}`;
+    if (keys.has(key)) fail('backup.duplicate', { table });
+    keys.add(key);
+  }
+}
+
 // Version 1 kept the tank on the object and its refills and gauge values on the object.
 // Each object's tank goes to its oil meter (the lowest id), which is created when it has none.
 export function upgradeV1(body) {
@@ -206,6 +216,7 @@ export function parseBackup(input) {
     }
   }
 
+  const timeZoneOfMeter = (meterId) => objectById.get(meterById.get(meterId).object_id).time_zone;
   const readings = data.readings;
   checkIds(readings, 'readings');
   checkRows(readings, 'readings', (r) => {
@@ -213,8 +224,7 @@ export function parseBackup(input) {
     if (!meter) return problem('backup.missingRef', { ref: 'meter', id: r.meter_id });
     return validateReading(r, meter, Infinity);
   });
-  const readingKeys = new Set(readings.map((r) => `${r.meter_id}|${r.read_at}`));
-  if (readingKeys.size !== readings.length) fail('backup.duplicate', { table: 'readings' });
+  checkObservationTimes(readings, 'readings', timeZoneOfMeter);
 
   // A tank that is kept has to hold every level already recorded for it, like the API requires.
   const highest = new Map();
@@ -239,7 +249,7 @@ export function parseBackup(input) {
     if (!isTankMeter(meter)) return problem('meter.noTank');
     return validateRefill(f, meter.tank_size, Infinity);
   });
-  checkCounterSeries(readings, refills, (meterId) => objectById.get(meterById.get(meterId).object_id).time_zone);
+  checkCounterSeries(readings, refills, timeZoneOfMeter);
 
   const levels = data.tank_levels;
   checkIds(levels, 'tank_levels');
@@ -249,8 +259,7 @@ export function parseBackup(input) {
     if (!isTankMeter(meter)) return problem('meter.noTank');
     return validateTankLevel(l, meter.tank_size, Infinity);
   });
-  const levelKeys = new Set(levels.map((l) => `${l.meter_id}|${l.read_at}`));
-  if (levelKeys.size !== levels.length) fail('backup.duplicate', { table: 'tank_levels' });
+  checkObservationTimes(levels, 'tank_levels', timeZoneOfMeter);
 
   return data;
 }
@@ -324,6 +333,14 @@ export function restoreBackup(body, limit, generation, onRestore) {
   try {
     if (generation !== dataGeneration()) fail('data.stale');
     const recovery = exportBackup(limit);
+    // Previous releases could store data the current importer rightly refuses.
+    // Abort the replacement unless the automatic recovery file can be restored.
+    try {
+      parseBackup(JSON.parse(recovery));
+    } catch (error) {
+      if (!(error instanceof BackupError)) throw error;
+      fail('backup.recoveryInvalid', { cause: problem(error.code, error.params) });
+    }
     db.exec('DELETE FROM readings; DELETE FROM refills; DELETE FROM tank_levels; DELETE FROM meters; DELETE FROM objects;');
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('readings', 'refills', 'tank_levels', 'meters', 'objects')");
     for (const o of data.objects) insertObject.run(o.id, o.name.trim(), o.time_zone ?? null);

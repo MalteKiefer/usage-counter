@@ -26,6 +26,7 @@ async function request(url, options, read = (res) => res.json()) {
   if (res.status === 204) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => null);
+    if (body?.error === 'data.stale') window.dispatchEvent(new Event('usage-data-stale'));
     throw new ApiError(body?.error ?? 'http.status', { status: res.status, ...body?.params });
   }
   return read(res);

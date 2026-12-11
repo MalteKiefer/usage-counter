@@ -371,11 +371,20 @@ test('keeps both readings in the repeated local hour and displays them in instan
   const row = await reading.json();
   const rows = await getJson(`/api/objects/${object.id}/readings`);
   assert.deepEqual(rows.map(({ read_at }) => read_at), [early.read_at, late.read_at]);
-  assert.equal((await send('POST', '/api/readings', { ...early, read_at: '2020-10-25T02:30' })).status, 409);
+  const ambiguous = await send('POST', '/api/readings', { ...early, read_at: '2020-10-25T02:30' });
+  assert.equal(ambiguous.status, 422);
+  assert.equal((await ambiguous.json()).error, 'date.ambiguous');
+  const resolved = await send('POST', '/api/readings', { ...early, read_at: '2020-10-25T03:30', meter: 13 });
+  assert.equal(resolved.status, 201);
+  assert.equal((await resolved.json()).read_at, '2020-10-25T02:30Z');
   assert.equal((await send('PUT', `/api/readings/${row.id}`, { meter: 13 })).status, 422);
   const correction = await send('PUT', `/api/readings/${row.id}`, { meter: 11, note: 'Verified' });
   assert.equal(correction.status, 200);
   assert.equal((await correction.json()).read_at, early.read_at);
+  assert.equal((await send('PUT', `/api/readings/${row.id}`, { meter: 10, expectedMeter: 9 })).status, 409);
+  const noteOnly = await send('PUT', `/api/readings/${row.id}`, { note: 'Checked again', expectedNote: 'Verified' });
+  assert.equal(noteOnly.status, 200);
+  assert.equal((await noteOnly.json()).meter, 11);
 });
 
 test('rejects invalid time zones and arbitrary refill currency codes', async () => {

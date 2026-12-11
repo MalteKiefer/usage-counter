@@ -30,9 +30,9 @@ export default function ReadingCsv({ object, canRecord, onImported }) {
     if (!file) return;
     setPreview(null);
     void run(async () => {
-      if (file.size > 90 * 1024) throw new Error('csv.limit');
+      if (file.size > 250 * 1024) throw new Error('csv.limit');
       const rows = parseReadingCsv(await file.text());
-      if (new TextEncoder().encode(JSON.stringify({ rows })).length > 95 * 1024) throw new Error('csv.limit');
+      if (new TextEncoder().encode(JSON.stringify({ rows })).length > 500 * 1024) throw new Error('csv.limit');
       setPreview({ rows, result: await previewReadingCsv(object.id, rows), filename: file.name });
     });
   }

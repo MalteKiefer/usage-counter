@@ -159,19 +159,30 @@ function EntryActions({ row, date, onEdit, onDelete, t }) {
 }
 
 function CorrectReading({ row, date, onClose, onSave, t }) {
-  const [value, setValue] = useState(() => fmt(row.meter, 15));
+  const initialValue = fmt(row.meter, 15);
+  const [value, setValue] = useState(initialValue);
   const [note, setNote] = useState(row.note ?? '');
   const { error, saving, submit, fail } = useSubmit(onSave, onClose);
   const title = t('ledger.correct');
 
   function save(event) {
     event.preventDefault();
-    const meter = parseNumber(value);
-    if (!Number.isFinite(meter) || meter < 0) {
-      fail(t('form.invalidNumber'));
-      return;
+    const values = {};
+    if (value !== initialValue) {
+      const meter = parseNumber(value);
+      if (!Number.isFinite(meter) || meter < 0) {
+        fail(t('form.invalidNumber'));
+        return;
+      }
+      values.meter = meter;
+      values.expectedMeter = row.meter;
     }
-    submit({ meter, note });
+    if (note !== (row.note ?? '')) {
+      values.note = note;
+      values.expectedNote = row.note ?? '';
+    }
+    if (!Object.keys(values).length) return onClose();
+    submit(values);
   }
 
   return (

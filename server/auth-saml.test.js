@@ -263,9 +263,8 @@ test('SAML audience failures log the bounded reason and never log the assertion 
   const result = await submit(login, signed);
   const reference = new URL(result.headers.get('location'), APP_ORIGIN).searchParams.get('ref');
   const [line] = logger.mock.calls[0].arguments;
-  assert.deepEqual(JSON.parse(line), {
+  assert.equal(line, JSON.stringify({
     level: 'warn', event: 'auth.login_failed', provider: 'google-workspace-saml',
     phase: 'callback', reason: 'saml_audience_mismatch', reference,
-  });
-  assert.ok(!line.includes(audience) && !line.includes(signed));
+  }));
 });
