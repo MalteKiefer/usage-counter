@@ -22,6 +22,9 @@ updates:
     cooldown:
       default-days: 7
     labels: [dependencies, github-actions]
+    groups:
+      codeql:
+        patterns: ['github/codeql-action*']
 
   - package-ecosystem: docker
     directory: /

@@ -1,0 +1,11 @@
+node_modules/
+vendor/
+.venv/
+dist/
+build/
+coverage/
+*.db
+*.db-*
+package-lock.json
+graphify-out/
+HANDOVER.md
