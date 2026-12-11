@@ -191,7 +191,7 @@ export default function SettingsPage({
       {activeSection === 'appearance' && <AppearanceSettings prefs={prefs} draft={draft} setDraft={setDraft} onSavePrefs={onSavePrefs} />}
       {activeSection === 'meters' && (loadingObjects ? <p className="muted" role="status">{t('app.loading')}</p> : (
         <MeterSettings
-          key={object?.id ?? 'new'}
+          key={`management:${object?.id ?? 'new'}`}
           object={object}
           meters={meters}
           onSaveObject={onSaveObject}
@@ -205,8 +205,8 @@ export default function SettingsPage({
           canCreateObject={canCreateObject}
         />
       ))}
-      {activeSection === 'meters' && object && <ReadingCsv key={object.id} object={object} canRecord={canRecord} onImported={onImported} />}
-      {activeSection === 'energy' && <EnergySettings key={object?.id ?? 'new'}
+      {activeSection === 'meters' && object && <ReadingCsv key={`reading-csv:${object.id}`} object={object} canRecord={canRecord} onImported={onImported} />}
+      {activeSection === 'energy' && <EnergySettings key={`energy:${object?.id ?? 'new'}`}
         object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
       />}
       {activeSection === 'backup' && <BackupPanel onRestored={onRestored} />}

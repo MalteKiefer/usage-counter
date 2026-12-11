@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Remove the previous settings content when switching sections.
+
 ## [4.2.0] 2026-12-11
 
 ### Added
