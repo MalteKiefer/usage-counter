@@ -1,4 +1,5 @@
 import { DEFAULT_PREFS } from './locale.js';
+import { formatObservation, observationChoices } from './time.js';
 import { localWallMs } from './derive.js';
 
 // Number, date and currency formats follow the user's preferences; the app shell sets them once per render.
@@ -23,13 +24,13 @@ export const fmt = (value, digits = 1) =>
         new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: digits }),
       ).format(value);
 
-export const fmtMoney = (value) =>
+export const fmtMoney = (value, currency = prefs.currency) =>
   value == null || Number.isNaN(value)
     ? 'n/a'
-    : cached(`m:${prefs.locale}:${prefs.currency}`, () =>
+    : cached(`m:${prefs.locale}:${currency}`, () =>
         new Intl.NumberFormat(prefs.locale, {
           style: 'currency',
-          currency: prefs.currency,
+          currency,
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         }),
@@ -64,15 +65,21 @@ function joinDate(order, parts, keys = order.split('')) {
   return keys.map((key) => parts[key]).join(SEPARATOR[order]);
 }
 
-// Takes 'YYYY-MM-DDTHH:MM' from the server, so no time zone conversion is needed.
-export function fmtDateTime(readAt) {
-  const [date, time] = readAt.split('T');
+// Legacy rows keep the recorded clock value. UTC readings display in their property zone.
+export function fmtDateTime(readAt, timeZone) {
+  const wall = formatObservation(readAt, timeZone);
+  const [date, time] = wall.split('T');
   const [y, m, d] = date.split('-');
-  return `${joinDate(prefs.dates, { d, m, y })} ${time}`;
+  const result = `${joinDate(prefs.dates, { d, m, y })} ${time}`;
+  if (!timeZone || !readAt.endsWith('Z') || observationChoices(wall, timeZone).length < 2) return result;
+  const offset = (Date.parse(wall + 'Z') - Date.parse(readAt)) / 60_000;
+  const absolute = Math.abs(offset);
+  return `${result} UTC${offset < 0 ? '−' : '+'}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`;
 }
 
 // Day and month only, as used on chart axes. The German style keeps the trailing dot.
-export const fmtShortDate = (readAt) => {
+export const fmtShortDate = (timestamp, timeZone) => {
+  const readAt = formatObservation(timestamp, timeZone);
   const parts = { d: readAt.slice(8, 10), m: readAt.slice(5, 7) };
   if (prefs.dates === 'dmy') return `${joinDate('dmy', parts, ['d', 'm'])}.`;
   return joinDate(prefs.dates, parts, ['m', 'd']);

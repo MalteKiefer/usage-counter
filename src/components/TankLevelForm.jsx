@@ -1,39 +1,42 @@
 import { useState } from 'react';
-import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
+import { fmt, parseNumber } from '../lib/format.js';
+import { useObservation } from '../lib/useObservation.js';
+import ObservationInput from './ObservationInput.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useT } from '../i18n.js';
 
 // Gauge value on its own. It anchors the estimate only with a meter reading in the same minute.
-export default function TankLevelForm({ unit, onSave }) {
+export default function TankLevelForm({ unit, timeZone, onSave }) {
   const t = useT();
-  const [readAt, setReadAt] = useState(nowLocalInput);
+  const observation = useObservation(timeZone);
   const [level, setLevel] = useState('');
   const [note, setNote] = useState('');
 
   const reset = () => {
     setLevel('');
     setNote('');
-    setReadAt(nowLocalInput());
+    observation.reset();
   };
   const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
 
   function handleSubmit(e) {
     e.preventDefault();
+    if (!observation.value) {
+      fail(t(observation.gap ? 'form.gapTime' : 'form.chooseTime'));
+      return;
+    }
     const value = parseNumber(level);
     if (Number.isNaN(value)) {
       fail(t('form.invalidNumber'));
       return;
     }
-    submit({ read_at: readAt, level: value, note });
+    submit({ read_at: observation.value, level: value, note });
   }
 
   return (
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
       <fieldset className="record-fields" disabled={saving}>
-        <label>
-          {t('form.dateTime')}
-          <input type="datetime-local" value={readAt} onChange={(e) => setReadAt(e.target.value)} required />
-        </label>
+        <ObservationInput observation={observation} timeZone={timeZone} error={observation.gap ? t('form.gapTime') : null} />
         <label>
           {t('form.gaugeLevel')} ({unit})
           <input

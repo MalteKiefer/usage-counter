@@ -1,11 +1,13 @@
+import { chronologyKey } from './time.js';
+
 // House and total garden shares require every linked meter at both ends of an interval.
-export function pairWater(mainIntervals, gardenReadings) {
-  const gardenAt = gardenReadings.map((readings) => new Map(readings.map((r) => [r.read_at, r.meter])));
+export function pairWater(mainIntervals, gardenReadings, timeZone) {
+  const gardenAt = gardenReadings.map((readings) => new Map(readings.map((r) => [chronologyKey(r.read_at, timeZone), r.meter])));
   return mainIntervals.map((iv) => {
     let garden = 0;
     for (const readings of gardenAt) {
-      const from = readings.get(iv.from);
-      const to = readings.get(iv.to);
+      const from = readings.get(chronologyKey(iv.from, timeZone));
+      const to = readings.get(chronologyKey(iv.to, timeZone));
       if (from == null || to == null) return { ...iv, garden: null, house: null };
       garden += to - from;
     }

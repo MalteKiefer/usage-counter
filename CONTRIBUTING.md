@@ -36,6 +36,13 @@ tests.
 - Units: meter kinds and tank units are in `src/lib/units.js`. Unit text comes from `Intl` where it exists; units missing from `Intl` have a fixed symbol in `src/lib/format.js`.
 - Errors: the server answers with a code and parameters (`err.<code>` in the dictionaries). Add a new code to every language file.
 
+## Data changes
+
+Check migration on a disposable pre-upgrade database. Ensure JSON backup preview, restore and recovery
+agree with normal write validation. Cover clock transitions and an unchanged transaction amount across
+display preferences when changing time or currency code. Test sign-in with local synthetic providers and
+keep the diagnostic stream free of authentication payloads.
+
 ## Dependencies
 
 Routine Dependabot updates have a seven-day cooldown. Keep dependency versions and the npm

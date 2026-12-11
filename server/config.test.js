@@ -143,3 +143,23 @@ test('Google SAML rejects malformed XML and non-Google metadata', (t) => {
     assert.throws(() => loadConfig(env), message);
   }
 });
+
+test('trusted proxies use explicit IPv4 or IPv6 addresses and bounded prefixes', () => {
+  assert.deepEqual(loadConfig({}).trustedProxyCidrs, []);
+  assert.deepEqual(loadConfig({ TRUSTED_PROXY_CIDRS: '192.0.2.1, 2001:db8::/64' }).trustedProxyCidrs,
+    ['192.0.2.1', '2001:db8::/64']);
+  for (const address of ['true', 'loopback', 'proxy.example', '0.0.0.0/0', '::/0', '192.0.2.1/33', '2001:db8::/129']) {
+    assert.throws(() => loadConfig({ TRUSTED_PROXY_CIDRS: address }), /TRUSTED_PROXY_CIDRS/);
+  }
+});
+
+test('scoped access requires sign-in and explicit allowlisted administrators', () => {
+  assert.deepEqual(loadConfig({}).access, { mode: 'shared', adminEmails: [] });
+  assert.throws(() => loadConfig({ AUTH_ACCESS_MODE: 'open' }), /AUTH_ACCESS_MODE/);
+  assert.throws(() => loadConfig({ AUTH_ACCESS_MODE: 'scoped' }), /requires sign-in/);
+  assert.throws(() => loadConfig({ ...googleWorkspace, AUTH_ACCESS_MODE: 'scoped' }), /AUTH_ADMIN_EMAILS/);
+  assert.throws(() => loadConfig({ ...googleWorkspace, AUTH_ADMIN_EMAILS: 'unlisted@example.org' }), /OIDC_ALLOWED_EMAILS/);
+  assert.deepEqual(loadConfig({
+    ...googleWorkspace, AUTH_ACCESS_MODE: 'scoped', AUTH_ADMIN_EMAILS: 'Anna@Alias.Example.ORG',
+  }).access, { mode: 'scoped', adminEmails: ['anna@alias.example.org'] });
+});

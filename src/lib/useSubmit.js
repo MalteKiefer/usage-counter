@@ -6,6 +6,7 @@ import { useT } from '../i18n.js';
 export function useSubmit(save, reset) {
   const t = useT();
   const [error, setError] = useState(null);
+  const [failure, setFailure] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const pending = useRef(false);
@@ -13,8 +14,7 @@ export function useSubmit(save, reset) {
   async function submit(payload) {
     if (pending.current) return;
     pending.current = true;
-    setError(null);
-    setSaved(false);
+    clearError();
     setSaving(true);
     try {
       await save(payload);
@@ -22,6 +22,7 @@ export function useSubmit(save, reset) {
       setSaved(true);
     } catch (err) {
       setError(errorText(err, t));
+      setFailure(err);
     } finally {
       pending.current = false;
       setSaving(false);
@@ -31,7 +32,14 @@ export function useSubmit(save, reset) {
   function fail(message) {
     setSaved(false);
     setError(message);
+    setFailure(null);
   }
 
-  return { error, saving, saved, submit, fail };
+  function clearError() {
+    setSaved(false);
+    setError(null);
+    setFailure(null);
+  }
+
+  return { error, failure, saving, saved, submit, fail, clearError };
 }

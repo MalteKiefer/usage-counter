@@ -229,3 +229,93 @@
     justify-content: space-between;
   }
 }
+
+.ledger-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+
+.ledger-cards {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .ledger-table {
+    display: none;
+  }
+
+  .ledger-cards {
+    display: block;
+  }
+
+  .ledger-card + .ledger-card {
+    border-block-start: 1px solid var(--border);
+  }
+
+  .ledger-card summary {
+    color: var(--text);
+    padding-block: 0.85rem;
+    cursor: pointer;
+  }
+
+  .ledger-card summary strong {
+    display: block;
+    margin-inline-start: 1.15rem;
+    margin-block-start: 0.25rem;
+  }
+
+  .ledger-card-values {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding-block-end: 0.65rem;
+  }
+
+  .ledger-card-values > div {
+    display: flex;
+    gap: 0.6rem;
+    justify-content: space-between;
+  }
+
+  .ledger-card-values dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    text-align: end;
+  }
+
+  .ledger-card .ledger-entry-actions {
+    margin-block-end: 0.65rem;
+  }
+}
+
+.observation-fields {
+  align-self: start;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.observation-fields label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.record-fields input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.field-error {
+  color: var(--danger);
+}
+
+.tank-level-value {
+  color: var(--accent);
+  font-size: clamp(1.35rem, 2.6vw, 1.8rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.tank-level-caption {
+  margin: 0;
+}

@@ -20,8 +20,7 @@ function certificate(text) {
   if (cert.publicKey.asymmetricKeyType !== 'rsa' || cert.publicKey.asymmetricKeyDetails.modulusLength < 2048) {
     throw new Error('SAML signing certificates must use RSA keys of at least 2048 bits');
   }
-  const now = new Date();
-  return cert.validFromDate <= now && cert.validToDate > now ? cert.toString() : null;
+  return { pem: cert.toString(), from: cert.validFromDate.getTime(), until: cert.validToDate.getTime() };
 }
 
 function readMetadata(file) {
@@ -45,7 +44,7 @@ function readMetadata(file) {
   }
 }
 
-function googleMetadata(file) {
+function googleMetadata(file, allowExpired = false) {
   const xml = readMetadata(file);
   if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
     throw new Error('SAML metadata cannot contain a DTD or entity declarations');
@@ -58,7 +57,8 @@ function googleMetadata(file) {
     throw new Error('Expected Google SAML EntityDescriptor metadata');
   }
   const validUntil = root.getAttribute('validUntil');
-  if (validUntil && !(Date.parse(validUntil) > Date.now())) {
+  const metadataUntil = validUntil ? Date.parse(validUntil) : Infinity;
+  if (Number.isNaN(metadataUntil) || (!allowExpired && metadataUntil <= Date.now())) {
     throw new Error('Google SAML metadata is expired or has an invalid expiry date');
   }
   const idpIssuer = root.getAttribute('entityID');
@@ -81,16 +81,16 @@ function googleMetadata(file) {
     throw new Error('Expected the matching Google SAML redirect endpoint in the metadata');
   }
 
-  const idpCerts = elements(idp, METADATA_NS, 'KeyDescriptor')
+  const signingKeys = elements(idp, METADATA_NS, 'KeyDescriptor')
     .filter((key) => ['', 'signing'].includes(key.getAttribute('use')))
     .flatMap((key) => Array.from(key.getElementsByTagNameNS(SIGNATURE_NS, 'X509Data')))
     .map((data) => elements(data, SIGNATURE_NS, 'X509Certificate')[0])
     .filter(Boolean)
     .map((entry) => certificate(entry.textContent))
-    .filter(Boolean);
-  if (!idpCerts.length) throw new Error('Google SAML metadata must include a current signing certificate');
+    .map((key) => ({ ...key, until: Math.min(key.until, metadataUntil) }));
+  if (!signingKeys.length) throw new Error('Google SAML metadata must include a signing certificate');
 
-  return { idpIssuer, entryPoint: entryPoint.href, idpCerts };
+  return { idpIssuer, entryPoint: entryPoint.href, signingKeys };
 }
 
 export function googleSamlConfig(env) {
@@ -100,10 +100,36 @@ export function googleSamlConfig(env) {
     || acs.username || acs.password || acs.search || acs.hash) {
     throw new Error('SAML_ACS_URL must be an HTTPS URL ending in /auth/saml/callback with no query or fragment');
   }
+  const rotationFile = env.SAML_IDP_ROTATION_METADATA_FILE;
+  const primary = googleMetadata(env.SAML_IDP_METADATA_FILE, Boolean(rotationFile));
+  const rotation = rotationFile ? googleMetadata(rotationFile, true) : null;
+  if (rotation && (rotation.idpIssuer !== primary.idpIssuer || rotation.entryPoint !== primary.entryPoint)) {
+    throw new Error('Google SAML rotation metadata must match the configured identity provider');
+  }
+  const signingKeys = [...primary.signingKeys, ...(rotation?.signingKeys ?? [])];
+  if (!currentSamlKeys({ signingKeys }).length) {
+    throw new Error('Google SAML metadata must include a current signing certificate');
+  }
   return {
     enabled: true,
     acsUrl: acs.href,
     entityId: new URL('/auth/saml/metadata', acs).href,
-    ...googleMetadata(env.SAML_IDP_METADATA_FILE),
+    idpIssuer: primary.idpIssuer,
+    entryPoint: primary.entryPoint,
+    signingKeys,
+  };
+}
+
+export function currentSamlKeys(config, now = Date.now()) {
+  return config.signingKeys.filter((key) => key.from <= now && key.until > now);
+}
+
+export function samlSigningStatus(config, now = Date.now()) {
+  const keys = currentSamlKeys(config, now);
+  const expiry = keys.length ? Math.max(...keys.map((key) => key.until)) : null;
+  return {
+    activeKeys: new Set(keys.map((key) => key.pem)).size,
+    usableUntil: expiry == null ? null : new Date(expiry).toISOString(),
+    expiresSoon: expiry != null && expiry - now <= 30 * 24 * 60 * 60 * 1000,
   };
 }

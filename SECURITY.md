@@ -6,7 +6,7 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.1.0   | yes       |
+| 4.0.0   | yes       |
 
 ## Reporting a vulnerability
 
@@ -17,19 +17,19 @@ Do not open a public issue for security problems.
 Include the affected version or commit, the steps to reproduce, and the impact as you see it.
 Reports are reviewed on a best-effort basis. You will receive an answer on the advisory.
 
-## Known limitations
+## Deployment and access
 
-- With single sign-on enabled, data endpoints require an authorized session. Authorized accounts
-  share all data, including backup export and restore. The app checks the email allowlist at
-  sign-in and for active sessions.
-- OpenID Connect requires a verified email. Google Workspace OpenID Connect also requires the
-  configured hosted domain in the signed ID token.
-- Google Workspace SAML requires a signed response from the configured identity provider, an
-  email Name ID, a matching audience and recipient, and a single-use request bound to the browser.
-  Keep the downloaded signing metadata current.
-- With single sign-on disabled, keep the default loopback binding or use an authenticating reverse proxy.
-- The Host header is checked against `localhost`, `127.0.0.1`, `::1` and the names listed in
-  `ALLOWED_HOSTS`. This protects against DNS rebinding, not against users who can reach the port directly.
-- Production frontend requests are rate limited by client IP. Requests forwarded by the same
-  reverse proxy share a budget.
-- Data is stored unencrypted in a SQLite file. Protect the file and its volume accordingly.
+- Keep the default loopback binding when sign-in is disabled. Put externally reachable deployments behind HTTPS and configure an identity provider or an authenticating reverse proxy.
+- `ALLOWED_HOSTS` applies to the actual HTTP Host field. Set `TRUSTED_PROXY_CIDRS` only to proxy addresses or specific CIDRs that overwrite forwarded headers. Keep the application port unreachable from untrusted clients in this setup. Sign-in initiation and callback have separate client IP limits.
+- Shared mode keeps one trusted group. Set `AUTH_ADMIN_EMAILS` to reserve global actions for named administrators. Scoped mode requires sign-in and at least one allowlisted administrator. Object roles permit reading, recording and correcting, or managing meters and deleting entries. Only administrators can create or delete properties, manage access, or export and restore backups.
+- Access decisions run on the server and apply to direct API requests. A restore replaces property identities and removes their old grants. Review and reapply grants after restoring. Use the access audit to identify the actor and time for removals and administrative changes.
+- Offboard users in the identity provider and in Usage Counter. An administrator can disable a local account, revoke all sessions and clear its object grants. Remove a configured administrator from `AUTH_ADMIN_EMAILS` and the sign-in allowlist before restarting and disabling the old account. SAML uses the primary email as its local identity, so complete offboarding before reassigning an address.
+- Keep backups in protected storage. SQLite and exported backup files are unencrypted. Use a consistent SQLite snapshot for a legacy volume migration.
+
+## Authentication and diagnostics
+
+Google Workspace OpenID Connect verifies the token signature, the issuer, the hosted domain and the verified email. SAML verifies a signed response against locally configured, time-valid signing certificates and binds the request to the browser. SAML accepts overlapping keys from a second metadata file only for the same identity provider.
+
+HTTPS OpenID Connect uses host-only secure cookies. Existing HTTPS browser sessions from older versions require one new sign-in. Account information and preferences stay in the local database. API responses use a private no-store policy.
+
+A failed sign-in produces a random reference that appears in the application and in the server log. The structured log includes the provider, phase and a bounded reason. It omits passwords, user addresses, authorization codes, tokens, assertion XML and request query strings. The authenticated administration view exposes the expiry of usable SAML signing metadata.

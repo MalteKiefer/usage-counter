@@ -10,13 +10,16 @@ const { app } = await import('./app.js');
 
 let server;
 let base;
+let generation;
 
-before(() => new Promise((resolve) => {
-  server = app.listen(0, '127.0.0.1', () => {
-    base = `http://127.0.0.1:${server.address().port}`;
-    resolve();
+before(async () => {
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve);
   });
-}));
+  base = `http://127.0.0.1:${server.address().port}`;
+  generation = (await fetch(`${base}/api/objects`)).headers.get('X-Data-Generation');
+  assert.ok(generation);
+});
 
 after(() => new Promise((resolve) => {
   server.close(() => {
@@ -25,12 +28,17 @@ after(() => new Promise((resolve) => {
   });
 }));
 
-const send = (method, url, body, raw) =>
-  fetch(`${base}${url}`, {
+async function send(method, url, body, raw, extraHeaders) {
+  const response = await fetch(`${base}${url}`, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Data-Generation': generation, ...extraHeaders },
     body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
   });
+  if (response.ok && url === '/api/restore?confirm=replace') {
+    generation = response.headers.get('X-Data-Generation');
+  }
+  return response;
+}
 
 const getJson = async (url) => (await fetch(`${base}${url}`)).json();
 
@@ -52,7 +60,7 @@ test('exports the whole database with format and version', async () => {
   assert.match(res.headers.get('content-disposition'), /^attachment; filename="usage-counter-backup-\d{4}-\d{2}-\d{2}\.json"$/);
   const backup = await res.json();
   assert.equal(backup.format, 'usage-counter-backup');
-  assert.equal(backup.version, 2);
+  assert.equal(backup.version, 3);
   assert.equal(backup.data.objects.length, 1);
   assert.equal(backup.data.meters.length, 2);
   assert.equal(backup.data.readings.length, 2);
@@ -69,9 +77,25 @@ test('restore replaces data with the backup', async () => {
   await send('POST', '/api/readings', { meter_id: waterId, read_at: '2020-02-01T08:00', meter: 60 });
   assert.equal((await getJson(`/api/objects/${objectId}/readings`)).length, 3);
 
+  const previousGeneration = generation;
+  const preview = await send('POST', '/api/restore/preview', backup);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('X-Data-Generation'), previousGeneration);
+  assert.deepEqual(await preview.json(), {
+    incoming: { objects: 1, meters: 2, readings: 2, refills: 0, tankLevels: 0 },
+    current: { objects: 1, meters: 2, readings: 3, refills: 0, tankLevels: 0 },
+  });
   const res = await send('POST', '/api/restore?confirm=replace', backup);
   assert.equal(res.status, 200);
+  assert.notEqual(generation, previousGeneration);
   assert.deepEqual(await res.json(), { objects: 1, meters: 2, readings: 2, refills: 0, tankLevels: 0 });
+  const oldClient = await send('DELETE', `/api/objects/${objectId}`, undefined, undefined, {
+    'X-Data-Generation': previousGeneration,
+  });
+  assert.equal(oldClient.status, 409);
+  assert.equal((await oldClient.json()).error, 'data.stale');
+  const recovery = await getJson('/api/backup/recovery');
+  assert.equal(recovery.data.readings.length, 3);
 
   const readings = await getJson(`/api/objects/${objectId}/readings`);
   assert.deepEqual(readings.map((r) => r.read_at), ['2020-01-01T08:00', '2020-01-01T08:00']);
@@ -139,9 +163,9 @@ test('restore rejects nonnumeric tank levels as invalid rows', async () => {
   assert.equal((await res.json()).params.cause.code, 'tankLevel.invalid');
 });
 
-test('restore rejects IDs that JavaScript cannot represent safely', async () => {
+test('restore keeps room for SQLite-generated IDs', async () => {
   const backup = await getJson('/api/backup');
-  backup.data.objects.push({ id: Number.MAX_SAFE_INTEGER + 1, name: 'Unsafe ID' });
+  backup.data.objects.push({ id: Number.MAX_SAFE_INTEGER, name: 'Would exhaust IDs' });
   const res = await send('POST', '/api/restore?confirm=replace', backup);
   assert.equal(res.status, 422);
   assert.equal((await res.json()).error, 'backup.id');
@@ -258,4 +282,104 @@ test('backup keeps the gas tank density', async () => {
   assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
   const restored = (await getJson(`/api/objects/${house.id}/meters`)).find((m) => m.id === gas.id);
   assert.equal(restored.tank_density, 0.52);
+});
+
+test('restore enforces counter chronology between refills with no readings', async () => {
+  const body = timeOrderBackup(100);
+  body.data.readings = [];
+  body.data.refills.push({ ...body.data.refills[0], id: 2, filled_at: '2020-03-15T08:00', meter: 99 });
+  const response = await send('POST', '/api/restore/preview', body);
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).params.cause.code, 'reading.belowPrevious');
+});
+
+test('legacy backup recovery can restore recent local timestamps across client zones', async () => {
+  const body = timeOrderBackup(210);
+  const object = body.data.objects[0];
+  const meter = body.data.meters[0];
+  body.version = 2;
+  body.data.objects = [{ id: object.id, name: object.name }];
+  body.data.readings[2].read_at = '2030-01-15T08:00';
+  body.data.readings[2].meter = 250;
+  body.data.refills[0].meter_id = meter.id;
+  const response = await send('POST', '/api/restore/preview', body, undefined, { 'Time-Zone': 'Pacific/Honolulu' });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).incoming.readings, 3);
+});
+
+test('restore requires a generation before accepting a backup', async () => {
+  const document = await getJson('/api/backup');
+  const response = await fetch(`${base}/api/restore?confirm=replace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(document),
+  });
+  assert.equal(response.status, 428);
+  assert.equal((await response.json()).error, 'data.generationRequired');
+});
+
+test('version 3 preserves the property zone, both repeated UTC instants and refill currency', async () => {
+  const body = timeOrderBackup(195);
+  body.version = 3;
+  body.data.objects = [{ id: 500, name: 'Time and currency', time_zone: 'Europe/Berlin' }];
+  body.data.readings = [
+    { id: 1, meter_id: 500, read_at: '2020-10-25T00:30Z', meter: 190 },
+    { id: 2, meter_id: 500, read_at: '2020-10-25T01:30Z', meter: 200 },
+  ];
+  body.data.refills = [
+    { id: 1, meter_id: 500, filled_at: '2020-10-25T01:00Z', meter: 195, liters: 10, total_eur: 100, currency: 'CHF' },
+  ];
+  assert.equal((await send('POST', '/api/restore?confirm=replace', body)).status, 200);
+  const backup = await getJson('/api/backup');
+  assert.equal(backup.data.objects[0].time_zone, 'Europe/Berlin');
+  assert.deepEqual(backup.data.readings.map((item) => item.read_at), ['2020-10-25T00:30Z', '2020-10-25T01:30Z']);
+  assert.equal(backup.data.refills[0].total_eur, 100);
+  assert.equal(backup.data.refills[0].currency, 'CHF');
+});
+
+test('export stops at the byte limit and closes its read transaction', async () => {
+  const { exportBackup } = await import('./backup.js');
+  assert.throws(() => exportBackup(100), { code: 'backup.tooLarge' });
+  assert.equal(JSON.parse(exportBackup(1024 * 1024)).format, 'usage-counter-backup');
+});
+
+test('backup preview rejects duplicate readings and gauges across legacy and UTC timestamps', async () => {
+  const body = timeOrderBackup(195);
+  body.version = 3;
+  body.data.objects = [{ id: 500, name: 'Time', time_zone: 'Europe/Berlin' }];
+  const first = { id: 1, meter_id: 500, read_at: '2020-01-25T10:30' };
+  const duplicate = { id: 2, meter_id: 500, read_at: '2020-01-25T09:30Z' };
+  body.data.refills = [];
+  body.data.readings = [{ ...first, meter: 190 }, { ...duplicate, meter: 190 }];
+  let response = await send('POST', '/api/restore/preview', body);
+  assert.equal(response.status, 422);
+  assert.deepEqual(await response.json(), { error: 'backup.duplicate', params: { table: 'readings' } });
+
+  body.data.readings = [];
+  body.data.tank_levels = [{ ...first, level: 90 }, { ...duplicate, level: 90 }];
+  response = await send('POST', '/api/restore/preview', body);
+  assert.equal(response.status, 422);
+  assert.deepEqual(await response.json(), { error: 'backup.duplicate', params: { table: 'tank_levels' } });
+});
+
+test('unsafe recovery snapshot cancels replacement of an existing legacy database', async () => {
+  const { db } = await import('./db.js');
+  const current = await getJson('/api/backup');
+  const oil = current.data.meters.find((meter) => meter.kind === 'oil');
+  const insert = db.prepare('INSERT INTO refills (meter_id, filled_at, meter, liters) VALUES (?, ?, ?, ?)');
+  const first = insert.run(oil.id, '2000-01-01T10:00', 150, 10);
+  const second = insert.run(oil.id, '2000-01-02T10:00', 149, 10);
+  const before = await getJson('/api/backup');
+  const previousGeneration = generation;
+  try {
+    const response = await send('POST', '/api/restore?confirm=replace', timeOrderBackup(210));
+    assert.equal(response.status, 422);
+    const error = await response.json();
+    assert.equal(error.error, 'backup.recoveryInvalid');
+    assert.equal(error.params.cause.code, 'backup.row');
+    assert.equal(response.headers.get('X-Data-Generation'), previousGeneration);
+    assert.deepEqual((await getJson('/api/backup')).data, before.data);
+  } finally {
+    db.prepare('DELETE FROM refills WHERE id IN (?, ?)').run(first.lastInsertRowid, second.lastInsertRowid);
+  }
 });

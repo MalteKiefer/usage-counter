@@ -86,3 +86,17 @@ test('weekday labels start on Monday and follow the locale', () => {
   assert.equal(weekdayLabel(0, 'en-US'), 'Mon');
   assert.equal(weekdayLabel(6, 'en-US'), 'Sun');
 });
+
+test('transaction currency survives different display preferences', () => {
+  setFormatPrefs({ locale: 'en-US', currency: 'USD', dates: 'mdy' });
+  assert.equal(fmtMoney(100, 'EUR'), '€100.00');
+  setFormatPrefs({ locale: 'de-DE', currency: 'CHF', dates: 'dmy' });
+  assert.equal(fmtMoney(100, 'EUR'), '100,00 €');
+});
+
+test('both occurrences of an ambiguous canonical time have distinct displayed offsets', () => {
+  setFormatPrefs({ locale: 'de-DE', dates: 'dmy', currency: 'EUR' });
+  assert.equal(fmtDateTime('2026-10-25T00:30Z', 'Europe/Berlin'), '25.10.2026 02:30 UTC+02:00');
+  assert.equal(fmtDateTime('2026-10-25T01:30Z', 'Europe/Berlin'), '25.10.2026 02:30 UTC+01:00');
+  assert.equal(fmtDateTime('2026-10-25T02:30', 'Europe/Berlin'), '25.10.2026 02:30');
+});

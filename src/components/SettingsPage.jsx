@@ -3,9 +3,10 @@ import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
 import { CURRENCIES, DATE_ORDERS, LANGUAGES, NUMBER_LOCALES } from '../lib/locale.js';
 import { BackupPanel, MeterPanel, ObjectPanel } from './Panels.jsx';
+import ReadingCsv from './ReadingCsv.jsx';
+import AccessSettings from './AccessSettings.jsx';
 import './SettingsPage.css';
 
-const SECTIONS = ['appearance', 'meters', 'backup'];
 const SAMPLE_DATE = { dmy: '11.12.2026', ymd: '2026-12-11', mdy: '12/11/2026' };
 
 function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
@@ -73,7 +74,7 @@ function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
             </select>
           </label>
           <label className="settings-field">
-            <span>{t('settings.currency')}</span>
+            <span>{t('settings.defaultCurrency')}</span>
             <select value={draft.currency} onChange={(event) => change('currency', event.target.value)} disabled={saving}>
               {CURRENCIES.map((code) => <option key={code} value={code}>{currencyNames.of(code)} ({code})</option>)}
             </select>
@@ -100,9 +101,13 @@ function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
   );
 }
 
-function MeterSettings({ object, meters, onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter }) {
+function MeterSettings({
+  object, meters, onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter,
+  canManage, canCreateObject, startWithMeterForm, onFirstMeterAdded,
+}) {
   const t = useT();
   const createDetails = useRef(null);
+  const [firstMeter, setFirstMeter] = useState(null);
 
   function closeCreate() {
     const details = createDetails.current;
@@ -111,37 +116,67 @@ function MeterSettings({ object, meters, onSaveObject, onDeleteObject, onAddMete
     details.querySelector('summary')?.focus();
   }
 
+  async function addMeter(values) {
+    const first = meters.length === 0;
+    const created = await onAddMeter(values);
+    if (first) setFirstMeter(created);
+  }
+
+  const showMeterFirst = Boolean(object && (startWithMeterForm || meters?.length === 0 || firstMeter));
+  const meterManagement = object && (meters ? (
+    <div key="meters" className="settings-meter-block">
+      {firstMeter && onFirstMeterAdded && <div className="settings-next">
+        <p role="status">{t('settingsPage.firstMeterAdded', { name: firstMeter.name })}</p>
+        <button type="button" className="primary" onClick={() => onFirstMeterAdded(firstMeter)}>
+          {t('overview.addFirst')}
+        </button>
+      </div>}
+      <MeterPanel
+        meters={meters}
+        onAdd={canManage ? addMeter : undefined}
+        onUpdate={canManage ? onUpdateMeter : undefined}
+        onDelete={canManage ? onDeleteMeter : undefined}
+      />
+    </div>
+  ) : (
+    <p key="meters" className="muted" role="status">{t('app.loading')}</p>
+  ));
+
   return (
     <div className="settings-management">
-      <ObjectPanel key={object ? `${object.id}:${object.name}` : 'new'} object={object} onSave={onSaveObject} onDelete={onDeleteObject} />
-      {object && (
-        <>
-          <details className="settings-create" ref={createDetails}>
-            <summary>{t('object.new')}</summary>
-            <ObjectPanel onSave={onSaveObject} onClose={closeCreate} showHeading={false} />
-          </details>
-          {meters ? (
-            <MeterPanel meters={meters} onAdd={onAddMeter} onUpdate={onUpdateMeter} onDelete={onDeleteMeter} />
-          ) : (
-            <p className="muted" role="status">{t('app.loading')}</p>
-          )}
-        </>
+      {showMeterFirst && meterManagement}
+      {(object ? canManage : canCreateObject) && (
+        <ObjectPanel key={object ? `${object.id}:${object.name}:${object.time_zone}` : 'new'} object={object} onSave={onSaveObject} onDelete={canCreateObject ? onDeleteObject : undefined} />
       )}
+      {object && canCreateObject && (
+        <details className="settings-create" ref={createDetails}>
+          <summary>{t('object.new')}</summary>
+          <ObjectPanel onSave={onSaveObject} onClose={closeCreate} showHeading={false} />
+        </details>
+      )}
+      {!showMeterFirst && meterManagement}
     </div>
   );
 }
 
-export default function SettingsPage({ section, onSection, prefs, onSavePrefs, object, meters, loadingObjects, onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter, onRestored }) {
+export default function SettingsPage({
+  section, onSection, prefs, onSavePrefs, draft, setDraft, object, meters, loadingObjects,
+  onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter, onRestored,
+  startWithMeterForm = false, onFirstMeterAdded, canManage = true, canCreateObject = true,
+  canBackup = true, canAdminister = false, canRecord = true, onImported,
+}) {
   const t = useT();
   const headingId = useId();
-  const [draft, setDraft] = useState(prefs);
-  const activeSection = SECTIONS.includes(section) ? section : 'appearance';
+  const sections = ['appearance', 'meters'];
+  if (canBackup) sections.push('backup');
+  if (canAdminister) sections.push('access');
+  const activeSection = sections.includes(section) ? section : 'appearance';
 
   return (
     <section className="settings-page" aria-labelledby={headingId}>
       <h1 id={headingId}>{t('settings.title')}</h1>
       <nav className="settings-nav" aria-label={t('settings.title')}>
-        {SECTIONS.map((item) => (
+        {sections.map((item) => (
           <button key={item} type="button" aria-current={activeSection === item ? 'page' : undefined} onClick={() => onSection(item)}>
             {t(`settingsPage.${item}`)}
           </button>
@@ -159,9 +194,15 @@ export default function SettingsPage({ section, onSection, prefs, onSavePrefs, o
           onAddMeter={onAddMeter}
           onUpdateMeter={onUpdateMeter}
           onDeleteMeter={onDeleteMeter}
+          startWithMeterForm={startWithMeterForm}
+          onFirstMeterAdded={onFirstMeterAdded}
+          canManage={canManage}
+          canCreateObject={canCreateObject}
         />
       ))}
+      {activeSection === 'meters' && object && <ReadingCsv key={object.id} object={object} canRecord={canRecord} onImported={onImported} />}
       {activeSection === 'backup' && <BackupPanel onRestored={onRestored} />}
+      {activeSection === 'access' && <AccessSettings />}
     </section>
   );
 }

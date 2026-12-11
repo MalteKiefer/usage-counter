@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  correctReading,
   createMeter,
   createObject,
   createReadings,
@@ -61,9 +62,10 @@ const PATHS = {
   settings: '/settings',
   'settings-meters': '/settings/meters',
   'settings-backup': '/settings/backup',
+  'settings-access': '/settings/access',
 };
 
-const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup' };
+const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access' };
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -101,11 +103,12 @@ export default function App() {
       </I18nContext.Provider>
     );
   }
-  return <Main user={session.user} />;
+  return <Main user={session.user} auth={session.auth} />;
 }
 
-function Main({ user }) {
+function Main({ user, auth }) {
   const [prefs, setPrefs] = useState(() => user?.prefs ?? loadPrefs());
+  const [draft, setDraft] = useState(prefs);
   // Preference saves go out in order, so the last change is the one the server keeps.
   const [queuePrefs] = useState(serial);
   // Formatted labels also depend on the date and number preferences.
@@ -115,10 +118,10 @@ function Main({ user }) {
   const [objects, setObjects] = useState(null);
   const [objectId, setObjectId] = useState(loadSelectedObject);
   const [loaded, setLoaded] = useState(null);
-  const [dataVersion, setDataVersion] = useState(0);
   const [meterId, setMeterId] = useState(null);
   const [range, setRange] = useState(RANGES.at(-1));
   const [page, setPage] = useState(pageFromLocation);
+  const [stale, setStale] = useState(false);
   const [error, setError] = useState(null);
   const content = useRef(null);
   const focusPage = useRef(false);
@@ -158,9 +161,20 @@ function Main({ user }) {
     navigate(nextPage);
   }
 
+  useEffect(() => {
+    const changed = () => setStale(true);
+    window.addEventListener('usage-data-stale', changed);
+    return () => window.removeEventListener('usage-data-stale', changed);
+  }, []);
+
   const object = objects?.find((o) => o.id === objectId) ?? null;
   const activeObjectId = object?.id ?? null;
-  const data = loaded?.id === activeObjectId && loaded.version === dataVersion ? loaded.data : null;
+  const scoped = auth.accessMode === 'scoped';
+  const canManage = !scoped || user?.admin || object?.role === 'manager';
+  const canRecord = canManage || object?.role === 'recorder';
+  const canCreateObject = !auth.enabled || Boolean(user?.admin);
+  const canBackup = !auth.enabled || Boolean(user?.admin);
+  const data = loaded?.id === activeObjectId ? loaded.data : null;
   const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
 
   useEffect(() => {
@@ -205,24 +219,24 @@ function Main({ user }) {
       try {
         const data = await loadObjectData(activeObjectId);
         if (active && request === latest) {
-          setLoaded({ id: activeObjectId, version: dataVersion, data });
+          setLoaded({ id: activeObjectId, data });
           setError(null);
         }
       } catch (err) {
         if (active && request === latest) setError(err);
       }
     }
-    objectLoader.current = { id: activeObjectId, version: dataVersion, refresh };
+    objectLoader.current = { id: activeObjectId, refresh };
     refresh();
     return () => {
       active = false;
       objectLoader.current = null;
     };
-  }, [activeObjectId, dataVersion]);
+  }, [activeObjectId]);
 
   function refreshObject() {
     const loader = objectLoader.current;
-    if (loader?.id === activeObjectId && loader.version === dataVersion) return loader.refresh();
+    if (loader?.id === activeObjectId) return loader.refresh();
   }
 
   async function changePrefs(next) {
@@ -250,6 +264,10 @@ function Main({ user }) {
       } finally {
         await refreshObject();
       }
+    },
+    correctReading: async (id, values) => {
+      await correctReading(id, values);
+      await refreshObject();
     },
     saveRefill: async (meterId, body) => {
       await createRefill(meterId, body);
@@ -284,12 +302,8 @@ function Main({ user }) {
     }
   }
 
-  async function restoredBackup() {
-    // Restored objects can reuse the same IDs but have completely different data.
-    setObjects(null);
-    setLoaded(null);
-    await refreshObjects();
-    setDataVersion((version) => version + 1);
+  function restoredBackup() {
+    window.location.reload();
   }
 
   async function removeObject(id) {
@@ -298,8 +312,9 @@ function Main({ user }) {
   }
 
   async function addMeter(payload) {
-    await createMeter(objectId, payload);
+    const created = await createMeter(objectId, payload);
     await refreshObject();
+    return created;
   }
 
   async function updateMeterInfo(id, body) {
@@ -369,11 +384,28 @@ function Main({ user }) {
 
           <main className="app-main" id="main-content" ref={content} tabIndex={-1}>
             {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
+            {stale && <div className="banner error" role="alert">
+              {t('err.data.stale')}{' '}
+              <button type="button" onClick={() => window.location.reload()}>{t('data.reload')}</button>
+            </div>}
             {settingsSection ? (
               <SettingsPage
                 section={settingsSection}
                 onSection={(section) => navigate(SETTINGS_PAGES[section])}
                 prefs={prefs}
+                draft={draft}
+                setDraft={setDraft}
+                canManage={canManage}
+                canRecord={canRecord}
+                onImported={refreshObject}
+                canCreateObject={canCreateObject}
+                canBackup={canBackup}
+                canAdminister={Boolean(user?.admin)}
+                startWithMeterForm={Boolean(object && !data?.meters.length)}
+                onFirstMeterAdded={(newMeter) => {
+                  setMeterId(newMeter.id);
+                  navigate('meters');
+                }}
                 onSavePrefs={changePrefs}
                 object={object}
                 loadingObjects={!objects && !error}
@@ -400,6 +432,10 @@ function Main({ user }) {
                 page={page}
                 onPage={navigate}
                 objectName={object.name}
+                timeZone={object.time_zone}
+                currency={prefs.currency}
+                canRecord={canRecord}
+                canManage={canManage}
                 meterSelector={meterSelector}
               />
             ) : (
@@ -410,9 +446,9 @@ function Main({ user }) {
                 ) : objects && (!object || data) && (
                   <>
                     <p className="muted">{t(object ? 'app.noMeter' : 'app.noObject')}</p>
-                    <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
-                      {t(object ? 'meter.manage' : 'object.new')}
-                    </a>
+                    {(object ? canManage : canCreateObject) && <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                      {t(object ? 'meter.create' : 'object.new')}
+                    </a>}
                   </>
                 )}
               </section>

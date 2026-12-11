@@ -382,31 +382,53 @@ tbody tr:hover {
 .modal-backdrop[open] {
   position: fixed;
   inset: 0;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
+  display: block;
+  width: min(32rem, calc(100% - 2rem));
+  height: fit-content;
   max-width: none;
-  max-height: none;
-  padding: 16px;
-  background: transparent;
-  border: 0;
-  color: inherit;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  box-shadow: 0 16px 56px rgb(22 37 31 / 22%);
 }
 
 .modal-backdrop::backdrop {
-  background: rgb(22 37 31 / 45%);
+  background: rgb(22 37 31 / 36%);
 }
 
 .modal {
-  width: min(100%, 640px);
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
+  padding: clamp(1.15rem, 3vw, 1.75rem);
+}
+
+.modal h2 {
+  margin-block-end: 0.6rem;
+  font-size: 1.27rem;
+}
+
+.confirm-modal p {
+  margin-block: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .modal-actions {
   justify-content: flex-end;
-  margin-block-start: 10px;
+  margin-block-start: 1.2rem;
+}
+
+.modal-actions .danger-primary {
+  background: var(--danger);
+  border: 1px solid var(--danger);
+  color: white;
+}
+
+.modal-actions .danger-primary:hover {
+  filter: brightness(0.9);
 }
 
 .login {
@@ -612,7 +634,8 @@ tbody tr:hover {
   }
 
   .object-picker {
-    max-width: 145px;
+    width: 100%;
+    max-width: min(11.9rem, 49vw);
   }
 
   .app-nav {

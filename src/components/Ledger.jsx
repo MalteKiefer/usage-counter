@@ -1,11 +1,13 @@
 import { useId, useState } from 'react';
 import { useT } from '../i18n.js';
-import { fmt, fmtDateTime } from '../lib/format.js';
+import { fmt, fmtDateTime, parseNumber } from '../lib/format.js';
+import { useSubmit } from '../lib/useSubmit.js';
+import Modal from './Modal.jsx';
 
 const PAGE_SIZE = 20;
 
 // Entries arrive oldest first. Show the newest page without reversing the full history.
-export default function Ledger({ tabs, onDelete, headingId }) {
+export default function Ledger({ tabs, onDelete, onCorrectReading, headingId, timeZone }) {
   const t = useT();
   const ownHeadingId = useId();
   const [active, setActive] = useState(tabs[0].id);
@@ -34,13 +36,18 @@ export default function Ledger({ tabs, onDelete, headingId }) {
       )}
       {tab.rows.length === 0
         ? <p className="muted ledger-empty">{t('common.nodata')}</p>
-        : <LedgerTable key={tab.id} tab={tab} onDelete={onDelete} t={t} />}
+        : <LedgerTable key={tab.id} tab={tab} onDelete={onDelete} onCorrectReading={onCorrectReading} timeZone={timeZone} t={t} />}
     </section>
   );
 }
 
-function LedgerTable({ tab, onDelete, t }) {
+function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
   const [page, setPage] = useState(0);
+  const [editing, setEditing] = useState(null);
+  const canCorrect = tab.endpoint === 'readings' && Boolean(onCorrectReading);
+  const showActions = canCorrect || Boolean(onDelete);
+  const summaryKey = tab.endpoint === 'readings' ? 'meter' : tab.endpoint === 'refills' ? 'amount' : 'level';
+  const summaryColumn = tab.columns.find((column) => column.key === summaryKey);
   const pages = Math.ceil(tab.rows.length / PAGE_SIZE);
   const currentPage = Math.min(page, pages - 1);
   const end = tab.rows.length - currentPage * PAGE_SIZE;
@@ -57,7 +64,7 @@ function LedgerTable({ tab, onDelete, t }) {
                   {t(column.label)}
                 </th>
               ))}
-              <th scope="col" className="ledger-action">{t('surface.actions')}</th>
+              {showActions && <th scope="col" className="ledger-action">{t('surface.actions')}</th>}
             </tr>
           </thead>
           <tbody>
@@ -72,22 +79,56 @@ function LedgerTable({ tab, onDelete, t }) {
                         : column.render(row, t)}
                     </td>
                   ))}
-                  <td className="ledger-action">
-                    <button
-                      type="button"
-                      className="ledger-delete"
-                      aria-label={t('surface.deleteEntry', { date: fmtDateTime(date) })}
-                      onClick={() => onDelete(tab.endpoint, row.id)}
-                    >
-                      {t('common.delete')}
-                    </button>
-                  </td>
+                  {showActions && <td className="ledger-action">
+                    <EntryActions
+                      row={row}
+                      date={fmtDateTime(date, timeZone)}
+                      onEdit={canCorrect ? setEditing : undefined}
+                      onDelete={onDelete && (() => onDelete(tab.endpoint, row.id))}
+                      t={t}
+                    />
+                  </td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
+      <div className="ledger-cards">
+        {rows.map((row) => {
+          const date = row.read_at ?? row.filled_at;
+          const timestamp = fmtDateTime(date, timeZone);
+          return (
+            <details key={row.id} className="ledger-card">
+              <summary>
+                <time dateTime={date}>{timestamp}</time>
+                <strong>{summaryColumn?.render(row, t)}</strong>
+              </summary>
+              <dl className="ledger-card-values">
+                {tab.columns.slice(1).map((column) => (
+                  <div key={column.key}>
+                    <dt>{t(column.label)}</dt><dd>{column.render(row, t) ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+              {showActions && <EntryActions
+                row={row}
+                date={timestamp}
+                onEdit={canCorrect ? setEditing : undefined}
+                onDelete={onDelete && (() => onDelete(tab.endpoint, row.id))}
+                t={t}
+              />}
+            </details>
+          );
+        })}
+      </div>
+      {editing && <CorrectReading
+        row={editing}
+        date={fmtDateTime(editing.read_at, timeZone)}
+        onClose={() => setEditing(null)}
+        onSave={(payload) => onCorrectReading(editing.id, payload)}
+        t={t}
+      />}
       {pages > 1 && (
         <div className="ledger-pagination">
           <button type="button" className="ghost" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
@@ -100,5 +141,67 @@ function LedgerTable({ tab, onDelete, t }) {
         </div>
       )}
     </>
+  );
+}
+
+
+function EntryActions({ row, date, onEdit, onDelete, t }) {
+  return (
+    <div className="ledger-entry-actions">
+      {onEdit && <button type="button" className="ghost" aria-label={t('ledger.correctAt', { date })} onClick={() => onEdit(row)}>
+        {t('ledger.correct')}
+      </button>}
+      {onDelete && <button type="button" className="ledger-delete" aria-label={t('surface.deleteEntry', { date })} onClick={onDelete}>
+        {t('common.delete')}
+      </button>}
+    </div>
+  );
+}
+
+function CorrectReading({ row, date, onClose, onSave, t }) {
+  const initialValue = fmt(row.meter, 15);
+  const [value, setValue] = useState(initialValue);
+  const [note, setNote] = useState(row.note ?? '');
+  const { error, saving, submit, fail } = useSubmit(onSave, onClose);
+  const title = t('ledger.correct');
+
+  function save(event) {
+    event.preventDefault();
+    const values = {};
+    if (value !== initialValue) {
+      const meter = parseNumber(value);
+      if (!Number.isFinite(meter) || meter < 0) {
+        fail(t('form.invalidNumber'));
+        return;
+      }
+      values.meter = meter;
+      values.expectedMeter = row.meter;
+    }
+    if (note !== (row.note ?? '')) {
+      values.note = note;
+      values.expectedNote = row.note ?? '';
+    }
+    if (!Object.keys(values).length) return onClose();
+    submit(values);
+  }
+
+  return (
+    <Modal title={title} onClose={() => { if (!saving) onClose(); }}>
+      <h2>{title}</h2>
+      <p className="muted">{t('ledger.correctionDate', { date })}</p>
+      <form className="form" onSubmit={save} aria-busy={saving}>
+        <label>{t('col.meter')}
+          <input type="text" inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} disabled={saving} required />
+        </label>
+        <label>{t('form.note')}
+          <input type="text" maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
+        </label>
+        {error && <p className="banner error" role="alert">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="ghost" onClick={onClose} disabled={saving}>{t('common.cancel')}</button>
+          <button type="submit" className="primary" disabled={saving}>{t(saving ? 'common.saving' : 'common.save')}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

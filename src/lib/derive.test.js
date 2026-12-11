@@ -66,3 +66,24 @@ test('a range uses the same local time at both ends across DST', () => {
     else process.env.TZ = previousZone;
   }
 });
+
+test('UTC instants distinguish both occurrences of a repeated hour', () => {
+  const readings = [
+    { id: 1, read_at: '2026-10-25T00:30Z', meter: 12 },
+    { id: 2, read_at: '2026-10-25T01:30Z', meter: 13 },
+  ];
+  const [interval] = buildIntervals(readings, 'Europe/Berlin');
+  assert.equal(interval.days, 1 / 24);
+  assert.equal(interval.perDay, 24);
+  assert.equal(measuredIntervals([interval], 1, Date.parse('2026-10-25T02:00Z'), 'Europe/Berlin').length, 1);
+});
+
+test('offers both instants in a fold and none in a spring gap', async () => {
+  const { observationChoices, formatObservation } = await import('./time.js');
+  assert.deepEqual(observationChoices('2026-10-25T02:30', 'Europe/Berlin'), [
+    '2026-10-25T00:30Z', '2026-10-25T01:30Z',
+  ]);
+  assert.deepEqual(observationChoices('2026-03-29T02:30', 'Europe/Berlin'), []);
+  assert.equal(formatObservation('2026-10-25T01:30Z', 'Europe/Berlin'), '2026-10-25T02:30');
+  assert.equal(formatObservation('2026-10-25T02:30', 'America/Toronto'), '2026-10-25T02:30');
+});

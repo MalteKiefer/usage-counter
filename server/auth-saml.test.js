@@ -60,8 +60,10 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function startLogin() {
-  const response = await fetch(`${base}/auth/login`, { redirect: 'manual' });
+async function startLogin(previousSession) {
+  const response = await fetch(`${base}/auth/login`, {
+    redirect: 'manual', headers: previousSession ? { Cookie: previousSession } : {},
+  });
   assert.equal(response.status, 302);
   const location = new URL(response.headers.get('location'));
   assert.equal(`${location.origin}${location.pathname}`, `${GOOGLE}/o/saml2/idp`);
@@ -145,7 +147,9 @@ test('accepts a signed cross-site response once and issues a secure application 
   const login = await startLogin();
   const signed = signedResponse(login.id);
   const responses = await Promise.all([submit(login, signed), submit(login, signed)]);
-  assert.deepEqual(responses.map((response) => response.headers.get('location')).sort(), ['/', '/?login=failed']);
+  const locations = responses.map((response) => response.headers.get('location')).sort();
+  assert.equal(locations[0], '/');
+  assert.match(locations[1], /^\/\?login=failed&ref=[a-f0-9]{16}$/);
   const success = responses.find((response) => response.headers.get('location') === '/');
   assert.equal(success.status, 303);
   const cookies = success.headers.getSetCookie();
@@ -161,16 +165,16 @@ test('accepts a signed cross-site response once and issues a secure application 
   assert.equal((await legacySession.json()).user, null);
   assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { ...headers, Origin: GOOGLE } })).status, 403);
   assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { ...headers, Origin: APP_ORIGIN } })).status, 204);
-  assert.equal((await submit(login, signed)).headers.get('location'), '/?login=failed');
+  assert.match((await submit(login, signed)).headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
 });
 
 test('rejects unsolicited or unbound callbacks without consuming the proper login', async () => {
   const login = await startLogin();
   const other = await startLogin();
   const signed = signedResponse(login.id);
-  assert.equal((await submit(login, signed, { cookie: '' })).headers.get('location'), '/?login=failed');
-  assert.equal((await submit(login, signed, { cookie: other.cookie })).headers.get('location'), '/?login=failed');
-  assert.equal((await submit(other, signed)).headers.get('location'), '/?login=failed');
+  assert.match((await submit(login, signed, { cookie: '' })).headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
+  assert.match((await submit(login, signed, { cookie: other.cookie })).headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
+  assert.match((await submit(other, signed)).headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
   const wrongContentType = await fetch(`${base}${CALLBACK}`, {
     method: 'POST', redirect: 'manual',
     headers: { Cookie: login.cookie, Origin: GOOGLE, 'Content-Type': 'application/json' },
@@ -198,19 +202,69 @@ test('requires a signed Response with correct issuer, destination, bearer recipi
   })) {
     const login = await startLogin();
     const response = await submit(login, signedResponse(login.id, overrides));
-    assert.equal(response.headers.get('location'), '/?login=failed', label);
+    assert.match(response.headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/, label);
   }
   const login = await startLogin();
   const xml = Buffer.from(signedResponse(login.id), 'base64').toString('utf8');
   const tampered = Buffer.from(xml.replace('Anna@example.org', 'anna@example.org')).toString('base64');
-  assert.equal((await submit(login, tampered)).headers.get('location'), '/?login=failed');
+  assert.match((await submit(login, tampered)).headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
 });
 
 test('authorizes only the email-format NameID even if an attribute names an allowed email', async () => {
   const denied = await startLogin();
-  assert.equal((await submit(denied, signedResponse(denied.id, { email: 'someone@example.org' })))
-    .headers.get('location'), '/?login=denied');
+  assert.match((await submit(denied, signedResponse(denied.id, { email: 'someone@example.org' })))
+    .headers.get('location'), /^\/\?login=denied&ref=[a-f0-9]{16}$/);
   const wrongFormat = await startLogin();
-  assert.equal((await submit(wrongFormat, signedResponse(wrongFormat.id, { format: 'urn:other' })))
-    .headers.get('location'), '/?login=failed');
+  assert.match((await submit(wrongFormat, signedResponse(wrongFormat.id, { format: 'urn:other' })))
+    .headers.get('location'), /^\/\?login=failed&ref=[a-f0-9]{16}$/);
+});
+
+test('successful cross-site SAML sign-in revokes the initiating session without that cookie on callback', async () => {
+  function sessionOf(response) {
+    return response.headers.getSetCookie().find((cookie) => cookie.startsWith('__Host-usage_saml_session=')).split(';')[0];
+  }
+  const first = await startLogin();
+  const previous = sessionOf(await submit(first, signedResponse(first.id)));
+  const currentSession = (cookie) => fetch(base + '/api/session', { headers: { Cookie: cookie } }).then((res) => res.json());
+  const failed = await startLogin(previous);
+  await submit(failed, signedResponse(failed.id, { audience: 'https://other.invalid' }));
+  assert.ok((await currentSession(previous)).user);
+  const replacement = await startLogin(previous);
+  const next = sessionOf(await submit(replacement, signedResponse(replacement.id)));
+  assert.equal((await currentSession(previous)).user, null);
+  assert.ok((await currentSession(next)).user);
+});
+
+test('SAML rotation only trusts certificates and metadata active at sign-in time', async () => {
+  const { currentSamlKeys, samlSigningStatus } = await import('./saml-config.js');
+  const { samlClient } = await import('./saml.js');
+  const { config } = await import('./config.js');
+  const now = 1_000;
+  const keys = [
+    { pem: 'old', from: 0, until: 1_500 },
+    { pem: 'new', from: 2_000, until: 3_000 },
+    { pem: 'overlapping', from: 0, until: 3_000 },
+  ];
+  assert.deepEqual(currentSamlKeys({ signingKeys: keys }, now), [keys[0], keys[2]]);
+  assert.deepEqual(currentSamlKeys({ signingKeys: keys }, 2_000), [keys[1], keys[2]]);
+  assert.deepEqual(samlSigningStatus({ signingKeys: keys }, 3_000), {
+    activeKeys: 0, usableUntil: null, expiresSoon: false,
+  });
+  const expired = { ...config.saml, signingKeys: [{ pem: 'old', from: 0, until: 1 }] };
+  assert.throws(() => samlClient(expired, '_request'), /signing keys/);
+  assert.match(samlClient(expired).generateServiceProviderMetadata(null, null), /EntityDescriptor/);
+});
+
+test('SAML audience failures log the bounded reason and never log the assertion or audience value', async (t) => {
+  const login = await startLogin();
+  const logger = t.mock.method(console, 'warn', () => {});
+  const audience = 'https://private-audience.invalid';
+  const signed = signedResponse(login.id, { audience });
+  const result = await submit(login, signed);
+  const reference = new URL(result.headers.get('location'), APP_ORIGIN).searchParams.get('ref');
+  const [line] = logger.mock.calls[0].arguments;
+  assert.equal(line, JSON.stringify({
+    level: 'warn', event: 'auth.login_failed', provider: 'google-workspace-saml',
+    phase: 'callback', reason: 'saml_audience_mismatch', reference,
+  }));
 });

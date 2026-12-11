@@ -1,5 +1,6 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { SAML } from '@node-saml/node-saml';
+import { currentSamlKeys } from './saml-config.js';
 
 export const SAML_CALLBACK = '/auth/saml/callback';
 export const SAML_LOGIN_TTL_MS = 5 * 60 * 1000;
@@ -20,13 +21,15 @@ export function samlClient(config, requestId, requestInstant = null) {
     instant = null;
     return value;
   }
+  const idpCert = [...new Set(currentSamlKeys(config).map((key) => key.pem))];
+  if (requestId !== undefined && !idpCert.length) throw new Error('SAML signing keys are unavailable');
   return new SAML({
     callbackUrl: config.acsUrl,
     entryPoint: config.entryPoint,
     issuer: config.entityId,
     audience: config.entityId,
     idpIssuer: config.idpIssuer,
-    idpCert: config.idpCerts,
+    idpCert,
     identifierFormat: EMAIL_FORMAT,
     disableRequestedAuthnContext: true,
     wantAuthnResponseSigned: true,
@@ -49,13 +52,20 @@ export function samlClient(config, requestId, requestInstant = null) {
   });
 }
 
-function invalidResponse() {
-  throw new Error('Invalid SAML response');
+export class SamlValidationError extends Error {
+  constructor(reason) {
+    super('Invalid SAML response');
+    this.reason = reason;
+  }
+}
+
+function invalidResponse(reason = 'saml_response_structure_invalid') {
+  throw new SamlValidationError(reason);
 }
 
 function parseXml(xml) {
-  if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) invalidResponse();
-  return new DOMParser({ errorHandler: invalidResponse }).parseFromString(xml, 'application/xml').documentElement;
+  if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) invalidResponse('saml_xml_invalid');
+  return new DOMParser({ errorHandler: () => invalidResponse('saml_xml_invalid') }).parseFromString(xml, 'application/xml').documentElement;
 }
 
 function children(parent, name, namespace = ASSERTION) {
@@ -80,22 +90,51 @@ function isCurrent(element, now) {
     && issued <= now + CLOCK_SKEW_MS && issued > now - SAML_LOGIN_TTL_MS - CLOCK_SKEW_MS;
 }
 
+const providerDiagnostics = new Map([
+  ['Invalid document signature', 'saml_signature_invalid'],
+  ['Invalid signature', 'saml_signature_invalid'],
+  ['Invalid signature: multiple assertions', 'saml_signature_invalid'],
+  ['SAML assertion has no AudienceRestriction', 'saml_audience_missing'],
+  ['SAML assertion AudienceRestriction has no Audience value', 'saml_audience_missing'],
+  ['SAML assertion not yet valid', 'saml_assertion_timestamp_invalid'],
+  ['SAML assertion expired: clocks skewed too much', 'saml_assertion_timestamp_invalid'],
+  ['SAML assertion expired: assertion too old', 'saml_assertion_timestamp_invalid'],
+  ['InResponseTo does not match subjectInResponseTo', 'saml_request_mismatch'],
+  ['SubjectInResponseTo is not valid', 'saml_request_mismatch'],
+  ['InResponseTo is not valid', 'saml_request_mismatch'],
+  ['No valid subject confirmation found among those available in the SAML assertion', 'saml_subject_confirmation_invalid'],
+]);
+
 export async function samlEmail(config, samlResponse, requestId, requestInstant) {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(samlResponse)) invalidResponse();
-  const xml = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(samlResponse, 'base64'));
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(samlResponse)) invalidResponse('saml_encoding_invalid');
+  let xml;
+  try {
+    xml = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(samlResponse, 'base64'));
+  } catch {
+    invalidResponse('saml_encoding_invalid');
+  }
   const response = parseXml(xml);
   const now = Date.now();
-  if (response?.namespaceURI !== PROTOCOL || response.localName !== 'Response' || !isCurrent(response, now)
-    || response.getAttribute('Destination') !== config.acsUrl || response.getAttribute('InResponseTo') !== requestId
-    || onlyChild(response, 'Issuer').textContent !== config.idpIssuer) invalidResponse();
+  if (response?.namespaceURI !== PROTOCOL || response.localName !== 'Response') invalidResponse();
+  if (!isCurrent(response, now)) invalidResponse('saml_response_timestamp_invalid');
+  if (response.getAttribute('Destination') !== config.acsUrl) invalidResponse('saml_destination_mismatch');
+  if (response.getAttribute('InResponseTo') !== requestId) invalidResponse('saml_request_mismatch');
+  if (onlyChild(response, 'Issuer').textContent !== config.idpIssuer) invalidResponse('saml_issuer_mismatch');
   const status = onlyChild(response, 'Status', PROTOCOL);
-  if (onlyChild(status, 'StatusCode', PROTOCOL).getAttribute('Value') !== SUCCESS) invalidResponse();
+  if (onlyChild(status, 'StatusCode', PROTOCOL).getAttribute('Value') !== SUCCESS) invalidResponse('saml_provider_rejected');
 
   // Validation requires the signature to cover this whole Response. Use the library's verified
   // Assertion, rather than its attributes on the profile object, as the source for NameID.
-  const { profile, loggedOut } = await samlClient(config, requestId, requestInstant)
-    .validatePostResponseAsync({ SAMLResponse: samlResponse });
-  if (loggedOut || profile?.inResponseTo !== requestId) invalidResponse();
+  const validator = samlClient(config, requestId, requestInstant);
+  let result;
+  try {
+    result = await validator.validatePostResponseAsync({ SAMLResponse: samlResponse });
+  } catch (error) {
+    if (error?.message?.startsWith('SAML assertion audience mismatch.')) invalidResponse('saml_audience_mismatch');
+    invalidResponse(providerDiagnostics.get(error?.message) ?? 'saml_assertion_validation_failed');
+  }
+  const { profile, loggedOut } = result;
+  if (loggedOut || profile?.inResponseTo !== requestId) invalidResponse('saml_request_mismatch');
   const assertion = parseXml(profile.getAssertionXml());
   if (assertion?.namespaceURI !== ASSERTION || assertion.localName !== 'Assertion' || !isCurrent(assertion, now)
     || onlyChild(assertion, 'Issuer').textContent !== config.idpIssuer) invalidResponse();
@@ -108,9 +147,10 @@ export async function samlEmail(config, samlResponse, requestId, requestInstant)
     return data.getAttribute('Recipient') === config.acsUrl && data.getAttribute('InResponseTo') === requestId
       && isTimely(data, now);
   });
-  if (!confirmed || !isTimely(conditions, now)) invalidResponse();
+  if (!confirmed) invalidResponse('saml_subject_confirmation_invalid');
+  if (!isTimely(conditions, now)) invalidResponse('saml_assertion_timestamp_invalid');
   const name = onlyChild(subject, 'NameID');
   if (name.getAttribute('Format') !== EMAIL_FORMAT || name.getElementsByTagName('*').length
-    || !/^[^\s@]+@[^\s@]+$/.test(name.textContent)) invalidResponse();
+    || !/^[^\s@]+@[^\s@]+$/.test(name.textContent)) invalidResponse('saml_email_name_id_invalid');
   return name.textContent.toLowerCase();
 }

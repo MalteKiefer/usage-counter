@@ -1,9 +1,10 @@
 import { useId, useState } from 'react';
-import { fmt, fmtDateTime, fmtMoney, fmtWallDate, parseNumber } from '../lib/format.js';
+import { fmt, fmtDateTime, fmtMoney, parseNumber } from '../lib/format.js';
 import { useT } from '../i18n.js';
 import { useSubmit } from '../lib/useSubmit.js';
+import TankLevelSummary from './TankLevelSummary.jsx';
 
-export default function TankCard({ tankSize, unit, equivalent, state, reach, rate, meterUnit, unitDay, lastRefill, sinceRefill, onSaveTank }) {
+export default function TankCard({ tankSize, unit, equivalent, state, projection, measured, reach, rate, meterUnit, unitDay, lastRefill, sinceRefill, onSaveTank, timeZone, reachDate }) {
   const t = useT();
   const capacityId = useId();
   const [size, setSize] = useState(tankSize ?? '');
@@ -19,30 +20,23 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
     submit(value);
   }
 
-  const pct = state && tankSize ? Math.min(100, Math.max(0, (state.level / tankSize) * 100)) : null;
-
   return (
     <section className="card tank">
       <h2>{t('tank.title')}</h2>
-
-      {state ? (
-        <div className="tank-level">
-          <div className="gauge-head">
-            <span className="stat-value">{fmt(state.level)} {unit}</span>
-            {tankSize && (
-              <span className="muted">{t('tank.of', { size: fmt(tankSize), unit, pct: fmt(pct) })}</span>
-            )}
-          </div>
-          <p className="muted small">{t('tank.approx', { date: fmtDateTime(state.asOf) })}</p>
-        </div>
-      ) : (
-        <p className="muted small">{t('tank.needs')}</p>
-      )}
+      <TankLevelSummary
+        state={state}
+        projection={projection}
+        measured={measured}
+        rate={`${fmt(rate)} ${unitDay}`}
+        tankSize={tankSize}
+        unit={unit}
+        timeZone={timeZone}
+      />
 
       {reach && (
         <div className="reach">
           {t('tank.reach', {
-            date: fmtWallDate(reach.runsOut),
+            date: reachDate,
             days: fmt(Math.round(reach.daysLeft)),
             rate: `${fmt(rate)} ${unitDay}`,
           })}
@@ -62,13 +56,13 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
         <div className="last-refill">
           <span className="muted small">{t('tank.last')}</span>
           <span>
-            {fmtDateTime(lastRefill.filled_at)} · {fmt(lastRefill.liters)} {unit}
-            {lastRefill.total_eur != null && ` · ${fmtMoney(lastRefill.total_eur)}`}
+            {fmtDateTime(lastRefill.filled_at, timeZone)} · {fmt(lastRefill.liters)} {unit}
+            {lastRefill.total_eur != null && ` · ${fmtMoney(lastRefill.total_eur, lastRefill.currency ?? 'EUR')}`}
           </span>
         </div>
       )}
 
-      <details className="tank-settings">
+      {onSaveTank && <details className="tank-settings">
         <summary>{t('tank.size')}</summary>
         <form className="tank-size" onSubmit={saveCapacity} aria-busy={saving}>
           <label htmlFor={capacityId}>{t('tank.size')} ({unit})</label>
@@ -95,7 +89,7 @@ export default function TankCard({ tankSize, unit, equivalent, state, reach, rat
         )}
         {error && <div className="banner error" role="alert">{error}</div>}
         {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
-      </details>
+      </details>}
     </section>
   );
 }

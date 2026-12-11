@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
+import { chronologyKey } from '../src/lib/time.js';
 
 export const db = new DatabaseSync(config.dbPath);
+db.function('chronology_key', { deterministic: true }, chronologyKey);
 
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
@@ -315,3 +317,23 @@ if (tableNames().includes('meters') && !columnNames('meters').includes('tank_den
   db.exec('ALTER TABLE meters ADD COLUMN tank_density REAL CHECK (tank_density IS NULL OR tank_density BETWEEN 0.3 AND 1)');
 }
 db.exec(SCHEMA);
+if (!columnNames('objects').includes('time_zone')) {
+  db.exec('ALTER TABLE objects ADD COLUMN time_zone TEXT');
+}
+if (!columnNames('refills').includes('currency')) {
+  db.exec('ALTER TABLE refills ADD COLUMN currency TEXT');
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reading_corrections (
+    id INTEGER PRIMARY KEY,
+    reading_id INTEGER NOT NULL,
+    object_id INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    user_id INTEGER,
+    old_value REAL NOT NULL,
+    new_value REAL NOT NULL,
+    old_note TEXT NOT NULL,
+    new_note TEXT NOT NULL
+  )
+`);

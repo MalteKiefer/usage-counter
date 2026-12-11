@@ -1,4 +1,4 @@
-import { wallMs } from './derive.js';
+import { chronologyKey } from './time.js';
 
 const rate = (value, days) => {
   const perDay = value != null && days > 0 ? value / days : null;
@@ -11,17 +11,20 @@ export function usageTrend(intervals) {
     time: end,
     from,
     to,
+    days,
+    amount: liters,
     total: rate(liters, days),
     house: rate(house, days),
     garden: rate(garden, days),
   }));
 }
 
-export function tankTrend(levels) {
+export function tankTrend(levels, timeZone) {
   const byTime = new Map();
-  for (const { t, level } of levels) {
+  for (const { t, level, source } of levels) {
     // When multiple records share a minute, the last observation is the level at that time.
-    byTime.set(t, { time: wallMs(t), to: t, level: Number.isFinite(level) ? level : null });
+    const time = chronologyKey(t, timeZone);
+    byTime.set(time, { time, to: t, level: Number.isFinite(level) ? level : null, source });
   }
   return [...byTime.values()];
 }
