@@ -20,8 +20,10 @@ services:
     environment:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       BACKUP_LIMIT_MB: ${BACKUP_LIMIT_MB:-25}
-      # Sign-in with Pocket-ID, see README. Uncomment the secret line when OIDC_ENABLED=true.
+      # Sign-in with Pocket-ID or Google Workspace, see README. Uncomment the secret line when OIDC_ENABLED=true.
       OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_PROVIDER: ${OIDC_PROVIDER:-pocket-id}
+      OIDC_GOOGLE_WORKSPACE_DOMAIN: ${OIDC_GOOGLE_WORKSPACE_DOMAIN:-}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}

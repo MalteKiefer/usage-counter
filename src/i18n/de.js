@@ -65,6 +65,8 @@ export default {
   'login.title': 'Anmelden',
   'login.hint': 'Die Anmeldung erfolgt über Pocket-ID.',
   'login.button': 'Mit Pocket-ID anmelden',
+  'login.googleHint': 'Melde dich mit einem zugelassenen Konto deiner Google Workspace Organisation an.',
+  'login.googleButton': 'Mit Google anmelden',
   'login.failed': 'Anmeldung fehlgeschlagen. Bitte erneut versuchen.',
   'login.denied': 'Dieses Konto hat keinen Zugang zu dieser Anwendung.',
   'user.logout': 'Abmelden',

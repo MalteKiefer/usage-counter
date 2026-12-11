@@ -12,6 +12,7 @@ test('defaults are safe for a local start', () => {
   assert.deepEqual(c.allowedHosts, []);
   assert.equal(c.backupLimitMb, 25);
   assert.equal(c.oidc.enabled, false);
+  assert.equal(c.oidc.provider, 'pocket-id');
 });
 
 test('rejects invalid numbers and booleans', () => {
@@ -37,6 +38,7 @@ test('enabling OIDC requires issuer, client, secret and redirect', () => {
   const c = loadConfig(complete);
   assert.equal(c.oidc.enabled, true);
   assert.equal(c.oidc.cookieSecure, true);
+  assert.equal(loadConfig({ ...complete, OIDC_REDIRECT_URL: 'HTTPS://usage.example.org/auth/callback' }).oidc.cookieSecure, true);
   assert.equal(c.oidc.sessionDays, 7);
 });
 
@@ -63,4 +65,37 @@ test('secret can be read from a file', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+const googleWorkspace = {
+  OIDC_ENABLED: 'true',
+  OIDC_PROVIDER: 'google-workspace',
+  OIDC_GOOGLE_WORKSPACE_DOMAIN: ' Example.ORG ',
+  OIDC_CLIENT_ID: 'usage.apps.googleusercontent.com',
+  OIDC_CLIENT_SECRET: 'test-secret',
+  OIDC_REDIRECT_URL: 'https://usage.example.org/auth/callback',
+  OIDC_ALLOWED_EMAILS: 'anna@alias.example.org',
+};
+
+test('Google Workspace uses the fixed Google issuer and a canonical domain', () => {
+  const c = loadConfig({ ...googleWorkspace, OIDC_ISSUER_URL: 'https://other.example.org' });
+  assert.equal(c.oidc.issuerUrl, 'https://accounts.google.com');
+  assert.equal(c.oidc.workspaceDomain, 'example.org');
+  assert.equal(c.oidc.provider, 'google-workspace');
+  assert.deepEqual(c.oidc.allowedEmails, ['anna@alias.example.org']);
+});
+
+test('rejects unknown OIDC providers and invalid or missing Google Workspace domains', () => {
+  assert.throws(() => loadConfig({ OIDC_PROVIDER: 'other' }), /OIDC_PROVIDER/);
+  for (const domain of ['', '*', '*.example.org', 'https://example.org', 'a@example.org', 'a_b.example.org', '127.0.0.1']) {
+    assert.throws(() => loadConfig({ ...googleWorkspace, OIDC_GOOGLE_WORKSPACE_DOMAIN: domain }), /OIDC_GOOGLE_WORKSPACE_DOMAIN/);
+  }
+});
+
+test('OIDC sign-in requires exact openid and email scopes', () => {
+  for (const scopes of ['openid profile', 'email', 'openid email.invalid']) {
+    assert.throws(() => loadConfig({ ...googleWorkspace, OIDC_SCOPES: scopes }), /OIDC_SCOPES/);
+  }
+  assert.doesNotThrow(() => loadConfig({ ...googleWorkspace, OIDC_SCOPES: 'openid email' }));
 });

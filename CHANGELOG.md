@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Google Workspace single sign-on with a hosted-domain check and the existing email allowlist.
+
 ### Fixed
 
 - Use browser wall time for date input and future-date validation. Keep reporting windows and chart labels consistent across daylight saving changes.

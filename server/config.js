@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GOOGLE_ISSUER = 'https://accounts.google.com';
+const OIDC_PROVIDERS = ['pocket-id', 'google-workspace'];
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 // A secret may come from the variable itself or from a file named in NAME_FILE (Docker secrets).
 function secret(env, name) {
@@ -44,9 +47,25 @@ function httpsUrl(value) {
 
 // Reads all settings in one place and fails at start-up on invalid values.
 export function loadConfig(env = process.env) {
+  const provider = env.OIDC_PROVIDER || 'pocket-id';
+  if (!OIDC_PROVIDERS.includes(provider)) {
+    throw new Error('OIDC_PROVIDER must be pocket-id or google-workspace');
+  }
+  const google = provider === 'google-workspace';
+  const workspaceDomain = google ? (env.OIDC_GOOGLE_WORKSPACE_DOMAIN ?? '').trim().toLowerCase() : '';
+  if (workspaceDomain) {
+    const labels = workspaceDomain.split('.');
+    if (workspaceDomain.length > 253 || labels.length < 2 || !labels.every((label) => DOMAIN_LABEL.test(label))
+        || !/[a-z]/.test(labels.at(-1))) {
+      throw new Error('OIDC_GOOGLE_WORKSPACE_DOMAIN must be a DNS domain such as example.org');
+    }
+  }
+
   const oidc = {
     enabled: boolean(env, 'OIDC_ENABLED', false),
-    issuerUrl: env.OIDC_ISSUER_URL ?? '',
+    provider,
+    issuerUrl: google ? GOOGLE_ISSUER : (env.OIDC_ISSUER_URL ?? ''),
+    workspaceDomain,
     clientId: env.OIDC_CLIENT_ID ?? '',
     clientSecret: secret(env, 'OIDC_CLIENT_SECRET'),
     redirectUrl: env.OIDC_REDIRECT_URL ?? '',
@@ -55,16 +74,20 @@ export function loadConfig(env = process.env) {
     sessionDays: integer(env, 'SESSION_DAYS', 7, 1, 30),
   };
 
-  // Only the listed mail addresses may sign in: a Pocket-ID instance can hold more users than this app should serve.
+  // Account access requires an explicitly allowlisted email, regardless of provider.
   if (oidc.enabled) {
     const missing = [
-      ['OIDC_ISSUER_URL', oidc.issuerUrl],
+      google ? ['OIDC_GOOGLE_WORKSPACE_DOMAIN', workspaceDomain] : ['OIDC_ISSUER_URL', oidc.issuerUrl],
       ['OIDC_CLIENT_ID', oidc.clientId],
       ['OIDC_CLIENT_SECRET (or OIDC_CLIENT_SECRET_FILE)', oidc.clientSecret],
       ['OIDC_REDIRECT_URL', oidc.redirectUrl],
       ['OIDC_ALLOWED_EMAILS', oidc.allowedEmails.length],
     ].filter(([, value]) => !value).map(([name]) => name);
     if (missing.length) throw new Error(`OIDC_ENABLED=true, but missing: ${missing.join(', ')}`);
+    const scopes = oidc.scopes.trim().split(/\s+/);
+    if (!scopes.includes('openid') || !scopes.includes('email')) {
+      throw new Error('OIDC_SCOPES must include openid and email');
+    }
   }
   if (oidc.issuerUrl && !httpsUrl(oidc.issuerUrl)) throw new Error('OIDC_ISSUER_URL must be https (or http on localhost)');
   if (oidc.redirectUrl && !httpsUrl(oidc.redirectUrl)) throw new Error('OIDC_REDIRECT_URL must be https (or http on localhost)');

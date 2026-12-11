@@ -1,8 +1,9 @@
 import { useT } from '../i18n.js';
 import { loginFailureKey } from '../lib/login.js';
 
-export default function LoginScreen() {
+export default function LoginScreen({ provider }) {
   const t = useT();
+  const google = provider === 'google-workspace';
   const failureKey = loginFailureKey(window.location.search);
   return (
     <main className="login card" aria-labelledby="login-title">
@@ -11,10 +12,10 @@ export default function LoginScreen() {
         {t('app.title')}
       </p>
       <h1 id="login-title">{t('login.title')}</h1>
-      <p className="muted">{t('login.hint')}</p>
+      <p className="muted">{t(google ? 'login.googleHint' : 'login.hint')}</p>
       {failureKey && <div className="banner error" role="alert">{t(failureKey)}</div>}
       <button className="primary" onClick={() => window.location.assign('/auth/login')}>
-        {t('login.button')}
+        {t(google ? 'login.googleButton' : 'login.button')}
       </button>
     </main>
   );

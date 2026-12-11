@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { DEFAULT_PREFS, normalizePrefs, prefsError } from '../src/lib/locale.js';
 
 const { oidc } = config;
+const google = oidc.provider === 'google-workspace';
 const COOKIE = 'usage_session';
 // Ties the callback to the browser that started the sign-in (login CSRF).
 const LOGIN_COOKIE = 'usage_login';
@@ -17,7 +18,8 @@ const PICTURE_LIMIT_BYTES = 256 * 1024;
 const PICTURE_TIMEOUT_MS = 5000;
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-const issuerOrigin = oidc.issuerUrl ? new URL(oidc.issuerUrl).origin : null;
+const issuerUrl = oidc.issuerUrl ? new URL(oidc.issuerUrl) : null;
+const issuerOrigin = issuerUrl?.origin ?? null;
 const appOrigin = oidc.redirectUrl ? new URL(oidc.redirectUrl).origin : null;
 const allowedEmails = new Set(oidc.allowedEmails);
 let oidcConfig = null;
@@ -36,14 +38,17 @@ const stmt = {
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
   // The picture is a large data URL, so it is read only for the session view, not on every API call.
   sessionUser: db.prepare(`
-    SELECT u.id, u.email, u.name, u.prefs FROM sessions s
+    SELECT u.id, u.email, u.name, u.prefs, u.issuer FROM sessions s
     JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`),
   pictureOf: db.prepare('SELECT picture FROM users WHERE id = ?'),
   removeSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
   setPrefs: db.prepare('UPDATE users SET prefs = ? WHERE id = ?'),
 };
 
-const hash = (value) => crypto.createHash('sha256').update(value).digest('base64url');
+// Google sessions are bound to their provider, client and domain. Keep legacy Pocket-ID token hashes readable.
+const sessionHash = (token) => crypto.createHash('sha256')
+  .update(google ? JSON.stringify([oidc.provider, oidc.issuerUrl, oidc.clientId, oidc.workspaceDomain, token]) : token)
+  .digest('base64url');
 
 function readCookie(req, name) {
   const pair = (req.get('Cookie') ?? '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
@@ -64,17 +69,20 @@ function setCookie(name, value, path, maxAgeSeconds) {
 // Discovery runs once at start-up, so a wrong issuer stops the server instead of failing every sign-in.
 export async function initAuth() {
   if (!oidc.enabled) return;
-  const isHttp = new URL(oidc.issuerUrl).protocol === 'http:';
-  oidcConfig = await client.discovery(new URL(oidc.issuerUrl), oidc.clientId, undefined, client.ClientSecretBasic(oidc.clientSecret), {
-    execute: isHttp ? [client.allowInsecureRequests] : undefined,
-  });
+  const authenticate = google ? client.ClientSecretPost(oidc.clientSecret) : client.ClientSecretBasic(oidc.clientSecret);
+  const execute = [];
+  if (issuerUrl.protocol === 'http:') execute.push(client.allowInsecureRequests);
+  if (google) execute.push(client.enableNonRepudiationChecks);
+  oidcConfig = await client.discovery(issuerUrl, oidc.clientId, undefined, authenticate, { execute });
 }
 
 // Only API and auth paths read the session; static files never need it.
 export function loadUser(req, _res, next) {
   const token = oidc.enabled ? readCookie(req, COOKIE) : null;
-  const user = token ? stmt.sessionUser.get(hash(token), Date.now()) : null;
-  req.user = user && allowedEmails.has(user.email) ? user : null;
+  const session = token ? stmt.sessionUser.get(sessionHash(token), Date.now()) : null;
+  // Do not accept sessions from a different issuer, even when the address also appears on this allow list.
+  req.user = session && URL.canParse(session.issuer) && new URL(session.issuer).href === issuerUrl.href
+    && allowedEmails.has(session.email) ? session : null;
   next();
 }
 
@@ -101,7 +109,7 @@ function storedPrefs(json) {
 }
 
 export function sessionView(user) {
-  const auth = { enabled: oidc.enabled };
+  const auth = oidc.enabled ? { enabled: true, provider: oidc.provider } : { enabled: false };
   if (!user) return { auth, user: null };
   return {
     auth,
@@ -165,6 +173,7 @@ authRouter.get('/auth/login', signInLimit, async (_req, res) => {
     nonce,
     code_challenge: await client.calculatePKCECodeChallenge(verifier),
     code_challenge_method: 'S256',
+    ...(google ? { hd: oidc.workspaceDomain } : {}),
   });
   res.set({
     'Cache-Control': 'no-store',
@@ -194,8 +203,10 @@ authRouter.get('/auth/callback', signInLimit, async (req, res) => {
   }
 
   // An unverified address can be typed in by anyone, so only a verified one counts for the allow list.
-  const email = typeof claims.email === 'string' ? claims.email.toLowerCase() : '';
-  if (claims.email_verified !== true || !allowedEmails.has(email)) {
+  const email = typeof claims?.email === 'string' ? claims.email.toLowerCase() : '';
+  // The authorization URL's hint only affects Google's UI. Check Workspace membership in the signed token.
+  if (claims?.email_verified !== true || !allowedEmails.has(email)
+      || (google && claims.hd !== oidc.workspaceDomain)) {
     return res.redirect('/?login=denied');
   }
 
@@ -205,9 +216,9 @@ authRouter.get('/auth/callback', signInLimit, async (req, res) => {
   const token = crypto.randomBytes(32).toString('base64url');
   // A new sign-in replaces the session of this browser, so an older token stops working.
   const previous = readCookie(req, COOKIE);
-  if (previous) stmt.removeSession.run(hash(previous));
+  if (previous) stmt.removeSession.run(sessionHash(previous));
   stmt.purgeSessions.run(Date.now());
-  stmt.insertSession.run(hash(token), user.id, Date.now() + SESSION_MS);
+  stmt.insertSession.run(sessionHash(token), user.id, Date.now() + SESSION_MS);
   res.set('Set-Cookie', [
     setCookie(COOKIE, token, '/', SESSION_MS / 1000),
     setCookie(LOGIN_COOKIE, '', '/auth', 0),
@@ -216,7 +227,7 @@ authRouter.get('/auth/callback', signInLimit, async (req, res) => {
 
 authRouter.post('/auth/logout', (req, res) => {
   const token = readCookie(req, COOKIE);
-  if (token) stmt.removeSession.run(hash(token));
+  if (token) stmt.removeSession.run(sessionHash(token));
   res.set('Set-Cookie', setCookie(COOKIE, '', '/', 0)).status(204).end();
 });
 

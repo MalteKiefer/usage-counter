@@ -108,6 +108,7 @@ before(() => new Promise((resolve) => {
     issuer = `http://127.0.0.1:${issuerServer.address().port}`;
     process.env.DB_PATH = path.join(dir, 'auth.db');
     process.env.OIDC_ENABLED = 'true';
+    delete process.env.OIDC_PROVIDER;
     process.env.OIDC_ISSUER_URL = issuer;
     process.env.OIDC_CLIENT_ID = CLIENT_ID;
     process.env.OIDC_CLIENT_SECRET = CLIENT_SECRET;
@@ -176,7 +177,7 @@ test('API answers 401 without login', async () => {
 test('session endpoint is open, reports no user and is not cached', async () => {
   const res = await call('GET', '/api/session', { origin: null });
   assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await res.json(), { auth: { enabled: true }, user: null });
+  assert.deepEqual(await res.json(), { auth: { enabled: true, provider: 'pocket-id' }, user: null });
 });
 
 test('login redirects to the issuer with PKCE and state', async () => {
@@ -213,6 +214,24 @@ test('session token is stored only as a hash', async () => {
   assert.equal(rows.includes(token), false);
 });
 
+test('Pocket-ID keeps legacy session hashes but refuses a different issuer', async () => {
+  const { res } = await signIn();
+  const cookie = sessionCookieOf(res);
+  const token = cookie.split('=')[1];
+  const hash = crypto.createHash('sha256').update(token).digest('base64url');
+  const { db } = await import('./db.js');
+  const session = db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?').get(hash);
+  assert.ok(session);
+  const other = db.prepare('INSERT INTO users (issuer, sub, email, name) VALUES (?, ?, ?, ?) RETURNING id')
+    .get('https://other.example.org', 'sub-anna', 'anna@example.org', 'Anna Beispiel');
+  try {
+    db.prepare('UPDATE sessions SET user_id = ? WHERE token_hash = ?').run(other.id, hash);
+    assert.equal((await call('GET', '/api/objects', { cookie })).status, 401);
+  } finally {
+    db.prepare('DELETE FROM users WHERE id = ?').run(other.id);
+  }
+});
+
 test('a login state works only once', async () => {
   const { callback, loginCookie } = await signIn();
   const replay = await fetch(callback, { redirect: 'manual', headers: { Cookie: loginCookie } });
@@ -242,7 +261,7 @@ test('sessions are refused when their account is no longer allowed', async () =>
   try {
     assert.equal((await call('GET', '/api/objects', { cookie })).status, 401);
     const session = await call('GET', '/api/session', { cookie });
-    assert.deepEqual(await session.json(), { auth: { enabled: true }, user: null });
+    assert.deepEqual(await session.json(), { auth: { enabled: true, provider: 'pocket-id' }, user: null });
   } finally {
     setEmail.run('anna@example.org', 'sub-anna');
   }

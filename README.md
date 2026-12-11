@@ -107,7 +107,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `ALLOWED_HOSTS` | *(empty)* | Extra host names accepted in the Host header, comma separated |
 | `BACKUP_LIMIT_MB` | `25` | Largest backup that can be exported or restored, 1 to 100 |
 | `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
-| `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID, see below |
+| `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
 | `USAGE_COUNTER_VERSION` | `3.0.2` | Image tag used by Docker Compose |
 
@@ -116,26 +116,46 @@ Invalid values stop the server at start-up with a message that names the variabl
 Any secret can be read from a file instead of the variable itself: set `NAME_FILE` to the path.
 This works with Docker secrets, which mount files under `/run/secrets/`.
 
-### Sign-in with Pocket-ID
+### Single sign-on
 
-With `OIDC_ENABLED=true` the app shows a login screen and every API call needs a session. Login uses OpenID Connect with PKCE. Data is shared by all signed-in users, while language and number and date formats are stored per account.
+With `OIDC_ENABLED=true` the app shows a login screen and API access requires a session. Login uses OpenID Connect with PKCE. Data is shared by all signed-in users, while language and number and date formats are stored per account.
 
 | Variable | Meaning |
 |---|---|
 | `OIDC_ENABLED` | `true` turns on sign-in. The server stops at start-up if a required value is missing |
-| `OIDC_ISSUER_URL` | Pocket-ID issuer, must be `https` (or `http` on localhost) |
-| `OIDC_CLIENT_ID` | Client ID of the app in Pocket-ID |
+| `OIDC_PROVIDER` | `pocket-id` (default) or `google-workspace` |
+| `OIDC_GOOGLE_WORKSPACE_DOMAIN` | Required with Google Workspace. The organization domain, such as `example.com` |
+| `OIDC_ISSUER_URL` | Required for Pocket-ID, using `https` (or `http` on localhost). Google Workspace uses `https://accounts.google.com` |
+| `OIDC_CLIENT_ID` | Client ID issued by the selected provider |
 | `OIDC_CLIENT_SECRET` or `OIDC_CLIENT_SECRET_FILE` | Client secret, preferably as a file |
 | `OIDC_REDIRECT_URL` | Callback URL `https://<your-host>/auth/callback`, must be `https` (or `http` on localhost) |
 | `OIDC_ALLOWED_EMAILS` | Comma separated list of the only mail addresses that may sign in. Required |
 | `OIDC_SCOPES` | Default `openid profile email` |
 
-Setup in Pocket-ID:
+#### Pocket-ID setup
 
 1. Create an OIDC client with the callback URL `OIDC_REDIRECT_URL`.
 2. Copy the client ID and secret. Store the secret in `secrets/oidc_client_secret` (ignored by git).
 3. In `docker-compose.yml`, uncomment `OIDC_CLIENT_SECRET_FILE`, the service `secrets` block and the top level `secrets` block.
 4. Set `OIDC_ENABLED=true`, the issuer, client ID, redirect URL and allowed mail addresses in `.env`, then run `docker compose up -d`.
+
+#### Google Workspace setup
+
+1. In a Google Cloud project owned by the Workspace organization, configure the [Google Auth Platform application](https://support.google.com/cloud/answer/10311615) with an **Internal** audience.
+2. Create an OAuth client of type **Web application** and register the exact redirect URI, such as `https://usage.example.com/auth/callback`. Use the same URI for `OIDC_REDIRECT_URL`.
+3. Configure the environment and make the OAuth client secret available separately. For Compose, store it in `secrets/oidc_client_secret` and enable the secret mounts described above.
+
+```dotenv
+OIDC_ENABLED=true
+OIDC_PROVIDER=google-workspace
+OIDC_GOOGLE_WORKSPACE_DOMAIN=example.com
+OIDC_CLIENT_ID=your-client-id.apps.googleusercontent.com
+OIDC_REDIRECT_URL=https://usage.example.com/auth/callback
+OIDC_ALLOWED_EMAILS=alice@example.com,bob@example.com
+ALLOWED_HOSTS=usage.example.com
+```
+
+Leave `OIDC_ISSUER_URL` empty to use Google's fixed issuer. The application checks Google's signed `hd` claim, verifies the email address, and requires the address to appear on the allowlist. Workspace members who are off the allowlist cannot access the shared data. See the [Google OpenID Connect guide](https://developers.google.com/identity/openid-connect/openid-connect).
 
 The session cookie is `HttpOnly` and `SameSite=Lax`, and it is `Secure` when the redirect URL uses `https`. Only a hash of the session token is stored. Writes from other origins are refused. Behind a reverse proxy, add the public host name to `ALLOWED_HOSTS`.
 
@@ -143,7 +163,7 @@ The session cookie is `HttpOnly` and `SameSite=Lax`, and it is `Secure` when the
 
 > [!WARNING]
 > Without `OIDC_ENABLED=true` the API has **no authentication**. Run it on a trusted host only, keep the loopback binding,
-> or enable sign-in with Pocket-ID.
+> or enable single sign-on.
 
 - Requests are rejected unless the Host header matches `localhost`, `127.0.0.1`, `::1` or `ALLOWED_HOSTS`. This blocks DNS rebinding.
 - Security headers: Content-Security-Policy, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
