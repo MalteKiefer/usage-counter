@@ -419,8 +419,9 @@ app.delete('/api/refills/:id', removeById(stmt.removeRefill));
 app.use('/api', (_req, res) => sendError(res, 404, 'not_found'));
 
 if (config.nodeEnv === 'production') {
-  app.use(express.static(path.join(root, 'dist')));
-  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(root, 'dist', 'index.html')));
+  const assets = path.join(root, 'dist');
+  app.use(express.static(assets));
+  app.get('/{*splat}', (_req, res) => res.sendFile('index.html', { root: assets }));
 }
 
 app.use((err, _req, res, _next) => {
