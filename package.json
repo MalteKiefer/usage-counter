@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@node-saml/node-saml": "5.2.0",
-    "@xmldom/xmldom": "0.8.15",
+    "@xmldom/xmldom": "0.9.12",
     "express": "^5.3.0",
     "express-rate-limit": "8.7.5",
     "openid-client": "^6.9.1",
