@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,6 +14,16 @@ const { parseBackup } = await import('./backup.js');
 const { db } = await import('./db.js');
 const { readVerifiedSnapshot } = await import('./check-recovery.js');
 const stage = () => mkdtempSync(join(root, 'stage-'));
+
+async function snapshotBytes(path) {
+  const file = await open(path, 'r');
+  try {
+    assert.equal((await file.stat()).mode & 0o777, 0o600);
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
 
 after(() => {
   db.close();
@@ -44,8 +55,7 @@ test('captures committed WAL records, removes login material and previews the sn
     db.exec('ROLLBACK');
   }
   assert.deepEqual(readdirSync(directory), ['usage.db']);
-  assert.equal(lstatSync(path).mode & 0o777, 0o600);
-  const bytes = readFileSync(path);
+  const bytes = await snapshotBytes(path);
   assert.ok(!bytes.includes('synthetic-session-hash'));
   assert.ok(!bytes.includes('synthetic-verifier'));
   const counts = readVerifiedSnapshot(path);
@@ -67,7 +77,7 @@ test('captures committed WAL records, removes login material and previews the sn
   assert.ok(!json.includes('test@example.org'));
   assert.ok(!Object.hasOwn(backup.data, 'object_access'));
   assert.equal(db.prepare('SELECT name FROM objects').get().name, 'Changed');
-  assert.deepEqual(readFileSync(path), bytes);
+  assert.deepEqual(await snapshotBytes(path), bytes);
   assert.deepEqual(readdirSync(directory), ['usage.db']);
 });
 

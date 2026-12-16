@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -59,9 +59,13 @@ try {
   await assert.rejects(client.restore(foreign, restored), { code: 'B2_SNAPSHOT' });
   await client.restore(second, restored);
   assert.deepEqual(await readdir(restored), ['usage.db']);
-  const output = join(restored, 'usage.db');
-  assert.equal((await stat(output)).mode & 0o777, 0o600);
-  assert.deepEqual(await readFile(output), await readFile(join(directory, 'usage.db')));
+  const output = await open(join(restored, 'usage.db'), 'r');
+  try {
+    assert.equal((await output.stat()).mode & 0o777, 0o600);
+    assert.deepEqual(await output.readFile(), await readFile(join(directory, 'usage.db')));
+  } finally {
+    await output.close();
+  }
   const review = await client.prune();
   assert.deepEqual(review, [first]);
   await assert.rejects(client.prune(false, [second]), { code: 'B2_CHANGED' });

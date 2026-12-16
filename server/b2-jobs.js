@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createRestic, validateB2Target } from './b2-restic.js';
 import { createSnapshot, readSnapshotLedger } from './b2-snapshot.js';
@@ -39,9 +39,18 @@ export function loadB2Jobs(file) {
   if (!file) return [];
   try {
     if (!isAbsolute(file)) fail('b2.invalid');
-    const info = statSync(file);
-    if (!info.isFile() || info.size > 128 * 1024) fail('b2.invalid');
-    return parseJobs(JSON.parse(readFileSync(file, 'utf8')));
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = fstatSync(fd);
+      if (!info.isFile() || !info.size || info.size > 128 * 1024) fail('b2.invalid');
+      const buffer = Buffer.alloc(info.size + 1);
+      const n = readSync(fd, buffer);
+      if (n !== info.size) fail('b2.invalid');
+      const json = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, n));
+      return parseJobs(JSON.parse(json));
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     throw new Error('B2_JOBS_FILE must be an absolute path to a valid job list with distinct IDs and repository prefixes.');
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -23,6 +23,13 @@ test('each job selects its own tenant, bucket and credentials, with no overlappi
   assert.throws(() => loadB2Jobs('./relative.json'), /B2_JOBS_FILE/);
   const file = join(directory, 'jobs.json');
   writeFileSync(file, JSON.stringify(example));
+  const alias = join(directory, 'linked.json');
+  symlinkSync(file, alias);
+  assert.throws(() => loadB2Jobs(alias), /B2_JOBS_FILE/);
+  assert.throws(() => loadB2Jobs(directory), /B2_JOBS_FILE/);
+  const large = join(directory, 'large.json');
+  writeFileSync(large, JSON.stringify(example) + ' '.repeat(128 * 1024));
+  assert.throws(() => loadB2Jobs(large), /B2_JOBS_FILE/);
   const jobs = loadB2Jobs(file);
   assert.deepEqual(jobs, example);
   assert.doesNotThrow(() => parseJobs([first, { ...first, id: 'alternate', prefix: first.prefix + '2' }]));
