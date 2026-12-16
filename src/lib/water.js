@@ -2,6 +2,15 @@ import { buildIntervals } from './derive.js';
 import { chronologyKey } from './time.js';
 
 export const MIN_WATER_RATE_DAYS = 1 / 24;
+export const MAX_WATER_CORRECTIONS = 500;
+
+export function selectWaterCorrection(selected, proposal, checked) {
+  if (checked && selected.size >= MAX_WATER_CORRECTIONS) return selected;
+  const next = new Set(selected);
+  if (checked) next.add(proposal);
+  else next.delete(proposal);
+  return next;
+}
 
 export function buildWaterIntervals(readings, timeZone) {
   return buildIntervals(readings, timeZone).map((interval) =>

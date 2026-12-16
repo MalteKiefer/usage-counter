@@ -2,6 +2,13 @@ const HEADERS = 'meter_id,read_at,meter,note';
 const NUMBER = /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 const FORMULA_START = /^\s*['=+\-@＝＋－＠]/u;
 
+export async function readCsvFile(file) {
+  if (file.size > 250 * 1024) throw new Error('csv.limit');
+  const rows = parseReadingCsv(await file.text());
+  if (new TextEncoder().encode(JSON.stringify({ rows })).length > 500 * 1024) throw new Error('csv.limit');
+  return rows;
+}
+
 export function parseReadingCsv(input) {
   const csv = input.replace(/^\uFEFF/, '');
   const firstLine = csv.indexOf('\n');

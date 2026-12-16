@@ -12,3 +12,13 @@ HANDOVER.md
 design-qa.md
 /public/fonts/
 .ocr-spool/
+
+# Private backup jobs and disposable database copies
+.b2-stage-*/
+b2-jobs.json
+*.ucbackup
+usage-counter-backup-*.json
+usage-counter-recovery-*.json
+secrets/
+.env
+.env.*

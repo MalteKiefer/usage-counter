@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -42,6 +43,14 @@ async function send(method, url, body, raw, extraHeaders) {
 
 const getJson = async (url) => (await fetch(`${base}${url}`)).json();
 
+// Prepare valid legacy fixtures without consuming the shared HTTP preview and restore quota.
+async function replace(body) {
+  const { previewBackup } = await import('./backup.js');
+  const digest = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  const { previewId } = previewBackup(body, 25 * 1024 * 1024, { digest, userId: null });
+  return send('POST', '/api/restore?confirm=replace', body, undefined, { 'X-Restore-Preview': previewId });
+}
+
 let objectId;
 let waterId;
 let gardenId;
@@ -81,11 +90,13 @@ test('restore replaces data with the backup', async () => {
   const preview = await send('POST', '/api/restore/preview', backup);
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get('X-Data-Generation'), previousGeneration);
-  assert.deepEqual(await preview.json(), {
-    incoming: { objects: 1, meters: 2, readings: 2, refills: 0, tankLevels: 0, contractDocuments: 0 },
-    current: { objects: 1, meters: 2, readings: 3, refills: 0, tankLevels: 0, contractDocuments: 0 },
+  const { previewId, ...summary } = await preview.json();
+  assert.deepEqual(summary, {
+    version: 5, grants: 0,
+    incoming: { objects: 1, meters: 2, readings: 2, refills: 0, tankLevels: 0, contractDocuments: 0, tariffs: 0 },
+    current: { objects: 1, meters: 2, readings: 3, refills: 0, tankLevels: 0, contractDocuments: 0, tariffs: 0 },
   });
-  const res = await send('POST', '/api/restore?confirm=replace', backup);
+  const res = await send('POST', '/api/restore?confirm=replace', backup, undefined, { 'X-Restore-Preview': previewId });
   assert.equal(res.status, 200);
   assert.notEqual(generation, previousGeneration);
   assert.deepEqual(await res.json(), { objects: 1, meters: 2, readings: 2, refills: 0, tankLevels: 0, contractDocuments: 0 });
@@ -213,7 +224,7 @@ function timeOrderBackup(refillMeter) {
 test('restore checks refill meters against readings in time order, not id order', async () => {
   const below = await send('POST', '/api/restore?confirm=replace', timeOrderBackup(180));
   assert.equal(below.status, 422);
-  const above = await send('POST', '/api/restore?confirm=replace', timeOrderBackup(210));
+  const above = await replace(timeOrderBackup(210));
   assert.equal(above.status, 200);
 });
 
@@ -259,14 +270,14 @@ test('backup keeps natural gas and utility tariffs and restores older meters wit
   assert.deepEqual(parseBackup(old).meters.find((m) => m.id === gas.id).gasTariff, tariff);
   old.version = 3;
   for (const meter of old.data.meters) delete meter.gasTariff;
-  assert.equal((await send('POST', '/api/restore?confirm=replace', old)).status, 200);
+  assert.equal((await replace(old)).status, 200);
   const restoredMeter = async (id) => (await getJson(`/api/objects/${house.id}/meters`)).find((m) => m.id === id);
   assert.equal((await restoredMeter(gas.id)).gasTariff, null);
   assert.equal((await restoredMeter(water.id)).utilityTariff, null);
   const recovery = await getJson('/api/backup/recovery');
   assert.deepEqual(recovery.data.meters.find((m) => m.id === gas.id).gasTariff, tariff);
   assert.deepEqual(recovery.data.meters.find((m) => m.id === water.id).utilityTariff, utilityTariff);
-  assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
+  assert.equal((await replace(backup)).status, 200);
   const restored = await restoredMeter(gas.id);
   assert.deepEqual(restored.gasTariff, tariff);
   assert.equal(restored.kind, 'gas');
@@ -293,7 +304,7 @@ test('restore converts a version 1 backup and moves the tank to the oil meter', 
       tank_levels: [],
     },
   };
-  const res = await send('POST', '/api/restore?confirm=replace', body);
+  const res = await replace(body);
   assert.equal(res.status, 200);
   const [oil] = (await getJson('/api/objects/700/meters'));
   assert.equal(oil.tank_size, 2500);
@@ -318,7 +329,7 @@ test('backup keeps the gas tank density', async () => {
   const gas = await (await send('POST', `/api/objects/${house.id}/meters`, { kind: 'gas', name: 'Gas', tank_size: 4.5, tank_density: 0.52 })).json();
   const backup = await getJson('/api/backup');
   assert.equal(backup.data.meters.find((m) => m.id === gas.id).tank_density, 0.52);
-  assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
+  assert.equal((await replace(backup)).status, 200);
   const restored = (await getJson(`/api/objects/${house.id}/meters`)).find((m) => m.id === gas.id);
   assert.equal(restored.tank_density, 0.52);
 });
@@ -368,7 +379,7 @@ test('version 3 preserves the property zone, both repeated UTC instants and refi
   body.data.refills = [
     { id: 1, meter_id: 500, filled_at: '2020-10-25T01:00Z', meter: 195, liters: 10, total_eur: 100, currency: 'CHF' },
   ];
-  assert.equal((await send('POST', '/api/restore?confirm=replace', body)).status, 200);
+  assert.equal((await replace(body)).status, 200);
   const backup = await getJson('/api/backup');
   assert.equal(backup.data.objects[0].time_zone, 'Europe/Berlin');
   assert.deepEqual(backup.data.readings.map((item) => item.read_at), ['2020-10-25T00:30Z', '2020-10-25T01:30Z']);
@@ -411,7 +422,7 @@ test('unsafe recovery snapshot cancels replacement of an existing legacy databas
   const before = await getJson('/api/backup');
   const previousGeneration = generation;
   try {
-    const response = await send('POST', '/api/restore?confirm=replace', timeOrderBackup(210));
+    const response = await replace(timeOrderBackup(210));
     assert.equal(response.status, 422);
     const error = await response.json();
     assert.equal(error.error, 'backup.recoveryInvalid');

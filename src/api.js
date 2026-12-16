@@ -9,12 +9,34 @@ export class ApiError extends Error {
 
 let dataGeneration;
 const DATA_GENERATION = 'X-Data-Generation';
+let requests = new AbortController();
+
+export function endSession() {
+  if (requests.signal.aborted) return;
+  requests.abort();
+  dataGeneration = undefined;
+  window.dispatchEvent(new Event('usage-session-ended'));
+}
+
+// A change of grants retires the previous view and its outstanding requests.
+// Keep the generation so an access refresh cannot silently authorize stale IDs.
+export function renewAccess() {
+  requests.abort();
+  requests = new AbortController();
+}
 
 async function request(url, options, read = (res) => res.json()) {
   const dataRequest = !['/api/session', '/api/me/preferences', '/auth/logout'].includes(url);
   const headers = new Headers(options?.headers);
   if (dataRequest && dataGeneration) headers.set(DATA_GENERATION, dataGeneration);
-  const res = await fetch(url, { ...options, headers });
+  const signal = options?.signal ? AbortSignal.any([requests.signal, options.signal]) : requests.signal;
+  signal.throwIfAborted();
+  const res = await fetch(url, { ...options, headers, signal });
+  signal.throwIfAborted();
+  if (res.status === 401) {
+    endSession();
+    throw new ApiError('auth.required');
+  }
   const generation = res.headers.get(DATA_GENERATION);
   // A page must keep its original data identity. An unrelated refresh cannot authorize stale IDs.
   if (url === '/api/objects' && !options?.method && res.ok && !dataGeneration) dataGeneration = generation;
@@ -27,10 +49,18 @@ async function request(url, options, read = (res) => res.json()) {
   if (res.status === 204) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => null);
+    signal.throwIfAborted();
     if (body?.error === 'data.stale') window.dispatchEvent(new Event('usage-data-stale'));
+    // Scoped routes deliberately return 404 for an inaccessible object.
+    if (url !== '/api/objects' && url !== '/api/session' &&
+        ((res.status === 404 && body?.error === 'not_found') || (res.status === 403 && body?.error === 'auth.adminRequired'))) {
+      window.dispatchEvent(new Event('usage-access-changed'));
+    }
     throw new ApiError(body?.error ?? 'http.status', { status: res.status, ...body?.params });
   }
-  return read(res);
+  const value = await read(res);
+  signal.throwIfAborted();
+  return value;
 }
 
 // Message text for an error, translated. Nested causes (for example a row in a backup) are translated too.
@@ -55,7 +85,7 @@ const json = (method, body) => ({
   body: JSON.stringify(body),
 });
 
-export const fetchObjects = () => request('/api/objects');
+export const fetchObjects = (signal) => request('/api/objects', { signal });
 export const createObject = (object) => request('/api/objects', json('POST', object));
 export const updateObject = (id, object) => request(`/api/objects/${id}`, json('PUT', object));
 export const deleteObject = (id) => request(`/api/objects/${id}`, { method: 'DELETE' });
@@ -97,14 +127,34 @@ export const fetchBackup = (recovery = false) => request(recovery ? '/api/backup
 export const previewBackup = (text) =>
   request('/api/restore/preview', { method: 'POST', headers: jsonHeaders(), body: text });
 
-export const restoreBackup = (text) =>
-  request('/api/restore?confirm=replace', { method: 'POST', headers: jsonHeaders(), body: text });
+export const restoreBackup = (text, previewId) =>
+  request('/api/restore?confirm=replace', {
+    method: 'POST', headers: { ...jsonHeaders(), 'X-Restore-Preview': previewId }, body: text,
+  });
 
-export const fetchSession = () => request('/api/session');
+export const fetchSession = (signal) => request('/api/session', { signal }, async (res) => {
+  const session = await res.json();
+  const expires = Number(res.headers.get('X-Session-Expires-At'));
+  const serverTime = Date.parse(res.headers.get('Date'));
+  if (session.user && Number.isSafeInteger(expires) && expires > 0) {
+    session.expiresAt = Number.isFinite(serverTime) ? Date.now() + expires - serverTime : expires;
+  }
+  return session;
+});
 export const savePreferences = (prefs) => request('/api/me/preferences', json('PUT', prefs));
-export const logout = () => request('/auth/logout', { method: 'POST' });
+export const logout = async () => {
+  await request('/auth/logout', { method: 'POST' });
+  endSession();
+};
 
-export const fetchAccess = () => request('/api/admin/access');
+export const fetchB2Jobs = (signal) => request('/api/admin/b2', { signal });
+export const runB2Job = (id, action, body = {}) => request(
+  `/api/admin/b2/${encodeURIComponent(id)}/${encodeURIComponent(action)}`,
+  json('POST', body),
+  action === 'restore' ? (res) => res.text() : undefined,
+);
+
+export const fetchAccess = (before) => request('/api/admin/access' + (before ? '?before=' + before : ''));
 export const revokeSessions = (id) => request(`/api/admin/users/${id}/revoke-sessions`, { method: 'POST' });
 export const setAccountDisabled = (id, disabled) => request(`/api/admin/users/${id}/disabled`, json('PUT', { disabled }));
 export const setObjectAccess = (objectId, userId, role) => request(

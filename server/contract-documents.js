@@ -32,7 +32,6 @@ const put = db.prepare(`
   ON CONFLICT (meter_id) DO UPDATE SET uploaded_at = excluded.uploaded_at, pdf = excluded.pdf
 `);
 const remove = db.prepare('DELETE FROM contract_documents WHERE meter_id = ?');
-const exported = db.prepare('SELECT meter_id, uploaded_at, pdf FROM contract_documents ORDER BY meter_id');
 
 function isPdf(pdf) {
   return Buffer.isBuffer(pdf) && pdf.length > 14 && pdf.length <= FILE_LIMIT &&
@@ -40,7 +39,8 @@ function isPdf(pdf) {
     /%%EOF[\0\t\n\f\r ]*$/.test(pdf.subarray(-1024).toString('latin1'));
 }
 
-export function* exportContractDocuments() {
+export function* exportContractDocuments(source = db) {
+  const exported = source.prepare('SELECT meter_id, uploaded_at, pdf FROM contract_documents ORDER BY meter_id');
   for (const { pdf, ...row } of exported.iterate()) {
     yield { ...row, pdf_base64: Buffer.from(pdf).toString('base64') };
   }

@@ -15,7 +15,6 @@ import {
   fetchObjects,
   fetchReadings,
   fetchRefills,
-  fetchSession,
   fetchTankLevels,
   fetchWaterMigration,
   logout,
@@ -33,6 +32,7 @@ import { forgetWaterMigrationReceipt, loadWaterMigrationReceipt } from './compon
 import { I18nContext, translator } from './i18n.js';
 import { loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
+import { observeSession } from './lib/session.js';
 import { setFormatPrefs } from './lib/format.js';
 import MeterView from './views/MeterView.jsx';
 
@@ -92,24 +92,42 @@ async function loadObjectData(id) {
 export default function App() {
   const [session, setSession] = useState(null);
   const [sessionError, setSessionError] = useState(null);
+  const [checking, setChecking] = useState(false);
   const t = translator(loadPrefs().lang);
 
-  useEffect(() => {
-    fetchSession()
-      .then(setSession)
-      .catch((err) => setSessionError(err));
-  }, []);
+  useEffect(() => observeSession({
+    checking: () => setChecking(true),
+    ready: (next) => {
+      setSessionError(null);
+      setChecking(next.auth.enabled && document.visibilityState === 'hidden');
+      setSession(next);
+    },
+    ended: (auth) => {
+      forgetWaterMigrationReceipt();
+      saveSelectedObject(null);
+      setSessionError(null);
+      setChecking(false);
+      setSession({ auth: { ...auth, enabled: true }, user: null });
+    },
+    failed: setSessionError,
+  }), []);
 
-  if (sessionError) return <div className="banner error">{errorText(sessionError, t)}</div>;
-  if (!session) return <p className="app-loading" role="status">{t('app.loading')}</p>;
-  if (session.auth.enabled && !session.user) {
+  if (session?.auth.enabled && !session.user) {
     return (
       <I18nContext.Provider value={t}>
         <LoginScreen provider={session.auth.provider} />
       </I18nContext.Provider>
     );
   }
-  return <Main user={session.user} auth={session.auth} />;
+  return <>
+    {sessionError ? <div className="banner error" role="alert">
+      {errorText(sessionError, t)}{' '}
+      <button type="button" onClick={() => window.location.reload()}>{t('data.reload')}</button>
+    </div> : (!session || checking) && <p className="app-loading" role="status">{t('app.loading')}</p>}
+    {session && <div hidden={checking || Boolean(sessionError)}>
+      <Main key={session.access} user={session.user} auth={session.auth} />
+    </div>}
+  </>;
 }
 
 function Main({ user, auth }) {
@@ -202,6 +220,7 @@ function Main({ user, auth }) {
   }, [canCheckWater, waterRevision]);
 
   function refreshWaterReview() {
+    if (!canCheckWater) return;
     setWaterReview(null);
     setWaterError(null);
     setWaterRevision((revision) => revision + 1);
@@ -277,6 +296,14 @@ function Main({ user, auth }) {
     if (loader?.id === activeObjectId) return loader.refresh();
   }
 
+  function refreshReadings(changedMeterId = meter?.id) {
+    // CSV files may include readings from several meters in this property.
+    if (data?.meters.some((item) => item.kind === 'water' && (changedMeterId == null || item.id === changedMeterId))) {
+      refreshWaterReview();
+    }
+    return refreshObject();
+  }
+
   async function changePrefs(next) {
     await queuePrefs(async () => {
       if (user) await savePreferences(next);
@@ -300,13 +327,12 @@ function Main({ user, auth }) {
       try {
         await createReadings(payloads);
       } finally {
-        await refreshObject();
+        await refreshReadings();
       }
     },
     correctReading: async (id, values) => {
       await correctReading(id, values);
-      await refreshObject();
-      if (canCheckWater) refreshWaterReview();
+      await refreshReadings();
     },
     saveRefill: async (meterId, body) => {
       await createRefill(meterId, body);
@@ -324,7 +350,8 @@ function Main({ user, auth }) {
       if (!(await confirm(t('app.deleteEntry')))) return;
       try {
         await DELETE_ENDPOINTS[endpoint](id);
-        await refreshObject();
+        if (endpoint === 'readings') await refreshReadings();
+        else await refreshObject();
       } catch (err) {
         setError(err);
       }
@@ -337,6 +364,8 @@ function Main({ user, auth }) {
       await refreshObjects(created.id);
     } else {
       await updateObject(id, payload);
+      refreshWaterReview();
+      if (payload.time_zone) await refreshObject();
       await refreshObjects();
     }
   }
@@ -347,6 +376,7 @@ function Main({ user, auth }) {
 
   async function removeObject(id) {
     await deleteObject(id);
+    refreshWaterReview();
     await refreshObjects();
   }
 
@@ -358,7 +388,7 @@ function Main({ user, auth }) {
 
   async function updateMeterInfo(id, body) {
     await updateMeter(id, body);
-    await refreshObject();
+    await refreshReadings(id);
   }
 
   async function saveTariff(id, field, tariff, ocrRevision) {
@@ -369,7 +399,7 @@ function Main({ user, auth }) {
 
   async function removeMeter(id) {
     await deleteMeter(id);
-    await refreshObject();
+    await refreshReadings(id);
   }
 
   const meterSelector = data?.meters.length > 1 && (
@@ -453,7 +483,7 @@ function Main({ user, auth }) {
                 setDraft={setDraft}
                 canManage={canManage}
                 canRecord={canRecord}
-                onImported={refreshObject}
+                onImported={() => refreshReadings(null)}
                 canCreateObject={canCreateObject}
                 canBackup={canBackup}
                 waterReview={waterReview}

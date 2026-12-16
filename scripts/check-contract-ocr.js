@@ -5,6 +5,14 @@ import { deflateSync } from 'node:zlib';
 
 const origin = process.env.OCR_TEST_ORIGIN ?? 'http://127.0.0.1:8080';
 assert.equal(new URL(origin).hostname, '127.0.0.1');
+const restart = process.argv.includes('--check-worker-restart');
+if (restart) {
+  assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^usage-counter-ocr-ci-\d+$/, 'Requires a disposable CI project');
+  assert.equal(process.env.COMPOSE_DISABLE_ENV_FILE, '1');
+  const bound = execFileSync('docker', ['compose', 'port', 'app', '3001'], { encoding: 'utf8' }).trim();
+  assert.equal(origin, 'http://' + bound);
+  assert.ok(!process.argv.includes('--native'));
+}
 const revisions = [];
 
 function pdf(objects) {
@@ -33,21 +41,25 @@ function stream(contents, attributes = '') {
   ]);
 }
 
-function page(contents, resources, resourceObject) {
+function page(contents, resources, resourceObject, count = 1) {
+  const kids = Array.from({ length: count }, (_, i) => `${i === 0 ? 3 : i + 5} 0 R`);
+  const sheet = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents 4 0 R >>`;
   return pdf([
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << ${resources} >> /Contents 4 0 R >>`,
+    `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${count} >>`,
+    sheet,
     stream(contents),
     resourceObject,
+    ...Array(count - 1).fill(sheet),
   ]);
 }
 
-function contract(price) {
+function contract(price, count = 1) {
   return page(
     `BT /F1 30 Tf 50 732 Td (Stromtarif) Tj 0 -60 Td (Arbeitspreis: ${price} ct/kWh) Tj 0 -60 Td (Grundpreis: 12,50 EUR/Monat) Tj 0 -60 Td (Vertragsbeginn: 01.11.2026) Tj ET`,
     '/Font << /F1 5 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    count,
   );
 }
 
@@ -90,13 +102,23 @@ const document = `/api/meters/${meter.id}/contract-document`;
 const ocr = document + '/ocr';
 const tariff = `/api/meters/${meter.id}/utility-tariff`;
 
-async function analyze(bytes, expectedPrice) {
+async function analyze(bytes, expectedPrice, { truncated = false, stopWorker = false } = {}) {
   await request(document, 'PUT', bytes);
-  await request(ocr, 'POST', undefined, 202);
+  if (stopWorker) execFileSync('docker', ['compose', 'stop', 'ocr']);
+  try {
+    await request(ocr, 'POST', undefined, 202);
+    if (stopWorker) {
+      assert.equal((await request(ocr)).state, 'pending');
+      assert.equal((await request(meters))[0].utilityTariff, null);
+    }
+  } finally {
+    if (stopWorker) execFileSync('docker', ['compose', 'start', 'ocr']);
+  }
   for (let retry = 0; retry < 60; retry++) {
     const result = await request(ocr);
     assert.notEqual(result.state, 'failed');
     if (result.state === 'ready') {
+      assert.equal(result.truncated, truncated);
       assert.equal(result.suggestions.pricePerUnit?.value, expectedPrice, JSON.stringify(result.suggestions));
       assert.equal(result.suggestions.annualBasePrice?.value, 150);
       assert.equal(result.suggestions.validFrom?.value, '2026-11-01');
@@ -108,12 +130,20 @@ async function analyze(bytes, expectedPrice) {
   assert.fail('OCR did not finish in time');
 }
 
-revisions.push(await analyze(contract('35,23'), 0.3523));
+revisions.push(await analyze(contract('35,23', 8), 0.3523));
+revisions.push(await analyze(contract('36,00', 9), 0.36, { truncated: true, stopWorker: restart }));
 revisions.push(await analyze(scan(contract('42,00')), 0.42));
 assert.equal((await request(meters))[0].utilityTariff, null);
-assert.notEqual(revisions[0], revisions[1]);
+assert.equal(new Set(revisions).size, revisions.length);
 const values = { pricePerUnit: 0.42, annualBasePrice: 150, validFrom: '2026-11-01' };
-await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[0] }, 409);
-const saved = await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[1] });
+await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[1] }, 409);
+const saved = await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[2] });
 assert.equal(saved.utilityTariff.pricePerUnit, 0.42);
-console.log('Verified text PDF, scanned PDF, unchanged tariff before confirmation, and stale document rejection.');
+if (restart) {
+  const health = JSON.parse(execFileSync('docker', ['compose', 'exec', '-T', 'ocr', 'node', 'server/ocr-worker.js', '--healthcheck']));
+  assert.equal(health.ready, true);
+  assert.equal(health.queueDepth, 0);
+  assert.equal(health.failedJobs, 0);
+  console.log('Verified queued job across worker downtime, restart and health check.');
+}
+console.log('Verified text PDF, eight page limit, scanned PDF, unchanged tariff before confirmation, and stale document rejection.');

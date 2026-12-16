@@ -121,6 +121,7 @@ function TariffForm({ meter, field, onSave, stale }) {
           </label>
         </fieldset>
         <p id={helpId} className="muted">{t(gas ? 'energy.tariffHint' : meter.kind === 'water' ? 'energy.waterHint' : 'energy.utilityHint')}</p>
+        <p className="muted">{t('energy.historyHint')}</p>
         <div className="settings-actions">
           <button type="submit" className="primary" disabled={!valid || !changed || saving || stale}>{t('settingsPage.save')}</button>
           {existing && <button type="button" className="ghost" onClick={remove} disabled={saving || stale}>{t('energy.removeTariff')}</button>}

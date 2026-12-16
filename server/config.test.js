@@ -163,3 +163,20 @@ test('scoped access requires sign-in and explicit allowlisted administrators', (
     ...googleWorkspace, AUTH_ACCESS_MODE: 'scoped', AUTH_ADMIN_EMAILS: 'Anna@Alias.Example.ORG',
   }).access, { mode: 'scoped', adminEmails: ['anna@alias.example.org'] });
 });
+
+test('access policy summary reports broad roles without account or host details', async () => {
+  const { accessSummary } = await import('./access-summary.js');
+  assert.equal(accessSummary(loadConfig({})).warning, 'private_network_required');
+  const env = {
+    OIDC_ENABLED: 'true', OIDC_ISSUER_URL: 'https://issuer.example.org', OIDC_CLIENT_ID: 'test',
+    OIDC_CLIENT_SECRET: 'private-secret', OIDC_REDIRECT_URL: 'https://app.example.org/auth/callback',
+    OIDC_ALLOWED_EMAILS: 'reader@example.org,admin@example.org', ALLOWED_HOSTS: 'app.example.org',
+  };
+  const shared = accessSummary(loadConfig(env));
+  assert.equal(shared.warning, 'all_accounts_are_administrators');
+  assert.doesNotMatch(JSON.stringify(shared), /example\.org|private-secret/);
+  const scoped = accessSummary(loadConfig({ ...env, AUTH_ACCESS_MODE: 'scoped', AUTH_ADMIN_EMAILS: 'admin@example.org' }));
+  assert.equal(scoped.warning, null);
+  assert.equal(scoped.namedAdmins, 1);
+  assert.throws(() => loadConfig({ ACCESS_AUDIT_RETENTION_DAYS: '-1' }), /ACCESS_AUDIT_RETENTION_DAYS/);
+});

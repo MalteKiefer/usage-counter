@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { db } from './db.js';
+import { dataGeneration } from './backup-state.js';
 import { isId } from './validation.js';
 import { samlSigningStatus } from './saml-config.js';
 
@@ -29,11 +30,23 @@ db.exec(`
   );
 `);
 
+const auditColumns = new Set(db.prepare('PRAGMA table_info(access_audit)').all().map(({ name }) => name));
+for (const name of ['old_role', 'new_role', 'ledger']) {
+  if (!auditColumns.has(name)) db.exec(`ALTER TABLE access_audit ADD COLUMN ${name} TEXT`);
+}
+
+export function pruneAccessAudit(now = Date.now()) {
+  if (!config.auditRetentionDays) return;
+  db.prepare('DELETE FROM access_audit WHERE at < ?').run(now - config.auditRetentionDays * 86_400_000);
+}
+
 const byUser = db.prepare('SELECT object_id, role FROM object_access WHERE user_id = ?');
 const objectRole = db.prepare('SELECT role FROM object_access WHERE object_id = ? AND user_id = ?');
 const roleRows = db.prepare('SELECT object_id, user_id, role FROM object_access ORDER BY object_id, user_id');
 const objects = db.prepare('SELECT id, name FROM objects ORDER BY id');
-const audit = db.prepare('SELECT id, at, actor_id, action, object_id, subject_id FROM access_audit ORDER BY id DESC LIMIT 100');
+const audit = db.prepare(`
+  SELECT id, at, actor_id, action, object_id, subject_id, old_role, new_role, ledger
+  FROM access_audit WHERE id < ? ORDER BY id DESC LIMIT 101`);
 const putGrant = db.prepare(`
   INSERT INTO object_access (object_id, user_id, role) VALUES (?, ?, ?)
   ON CONFLICT (object_id, user_id) DO UPDATE SET role = excluded.role`);
@@ -48,7 +61,9 @@ const revokeUser = db.prepare('DELETE FROM sessions WHERE user_id = ?');
 const disableUser = db.prepare('INSERT OR IGNORE INTO disabled_accounts (user_id) VALUES (?)');
 const enableUser = db.prepare('DELETE FROM disabled_accounts WHERE user_id = ?');
 const dropUserGrants = db.prepare('DELETE FROM object_access WHERE user_id = ?');
-const insertAudit = db.prepare('INSERT INTO access_audit (at, actor_id, action, object_id, subject_id) VALUES (?, ?, ?, ?, ?)');
+const insertAudit = db.prepare(`
+  INSERT INTO access_audit (at, actor_id, action, object_id, subject_id, old_role, new_role, ledger)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
 const objectIds = new Map([
   ['object', findObject],
   ['meter', db.prepare('SELECT object_id AS id FROM meters WHERE id = ?')],
@@ -68,8 +83,20 @@ export function requireAdmin(req, res, next) {
   return reject(res, 403, 'auth.adminRequired');
 }
 
-export function recordAccessAudit(user, action, { objectId = null, subjectId = null } = {}) {
-  if (user) insertAudit.run(Date.now(), user.id, action, objectId, subjectId);
+export function recordAccessAudit(user, action, {
+  objectId = null, subjectId = null, oldRole = null, newRole = null,
+} = {}) {
+  if (user) insertAudit.run(Date.now(), user.id, action, objectId, subjectId, oldRole, newRole, dataGeneration().slice(0, 12));
+}
+
+// Preserve the previous role before a property deletion, replacement or account suspension.
+export function auditGrantRemoval(user, { objectId = null, subjectId = null } = {}) {
+  if (!user) return;
+  db.prepare(`
+    INSERT INTO access_audit (at, actor_id, action, object_id, subject_id, old_role, ledger)
+    SELECT ?, ?, 'remove_object_access', object_id, user_id, role, ? FROM object_access
+    WHERE (? IS NULL OR object_id = ?) AND (? IS NULL OR user_id = ?)
+  `).run(Date.now(), user.id, dataGeneration().slice(0, 12), objectId, objectId, subjectId, subjectId);
 }
 
 export function visibleObjects(user, objects) {
@@ -114,6 +141,11 @@ export function accessTransaction(callback) {
 // The login gate and Origin check are mounted before these routes.
 export function addAdminRoutes(router, requireLogin) {
   router.get('/api/admin/access', requireLogin, requireAdmin, (req, res) => {
+    const before = req.query.before ?? String(Number.MAX_SAFE_INTEGER);
+    if (typeof before !== 'string' || !/^\d+$/.test(before) || !isId(Number(before))) {
+      return reject(res, 400, 'id.invalid');
+    }
+    const entries = audit.all(Number(before));
     const users = adminUsers.all(req.user.issuer)
       .map((user) => ({
         ...user,
@@ -126,7 +158,9 @@ export function addAdminRoutes(router, requireLogin) {
       mode,
       users,
       objects: objects.all(),
-      audit: audit.all(),
+      audit: entries.slice(0, 100),
+      auditBefore: entries.length > 100 ? entries[99].id : null,
+      allAdmins: !admins.size && !scopedAccess,
       grants: scopedAccess ? roleRows.all().filter((grant) => ids.has(grant.user_id)) : [],
       saml: config.saml.enabled ? samlSigningStatus(config.saml) : null,
     });
@@ -139,11 +173,17 @@ export function addAdminRoutes(router, requireLogin) {
       const subjectId = Number(req.params.userId);
       const account = isId(subjectId) ? findUser.get(subjectId, req.user.issuer) : null;
       if (!isId(objectId) || !findObject.get(objectId) || !account) return reject(res, 404, 'not_found');
+      if (method === 'put' && db.prepare('SELECT 1 FROM disabled_accounts WHERE user_id = ?').get(subjectId)) {
+        return reject(res, 409, 'auth.invalidAccountState');
+      }
       if (method === 'put' && !roleLevels.has(req.body?.role)) return reject(res, 422, 'auth.invalidRole');
       accessTransaction(() => {
+        const oldRole = objectRole.get(objectId, subjectId)?.role ?? null;
+        const newRole = method === 'put' ? req.body.role : null;
+        if (oldRole === newRole) return;
         if (method === 'put') putGrant.run(objectId, subjectId, req.body.role);
         else removeGrant.run(objectId, subjectId);
-        recordAccessAudit(req.user, method === 'put' ? 'set_object_access' : 'remove_object_access', { objectId, subjectId });
+        recordAccessAudit(req.user, method === 'put' ? 'set_object_access' : 'remove_object_access', { objectId, subjectId, oldRole, newRole });
       });
       return res.status(204).end();
     });
@@ -171,6 +211,7 @@ export function addAdminRoutes(router, requireLogin) {
       if (disabled) {
         disableUser.run(subjectId);
         revokeUser.run(subjectId);
+        auditGrantRemoval(req.user, { subjectId });
         dropUserGrants.run(subjectId);
       } else {
         enableUser.run(subjectId);

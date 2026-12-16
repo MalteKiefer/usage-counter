@@ -2,6 +2,11 @@ import { chronologyKey, formatObservation } from './time.js';
 
 export function availableOilLitres(tankSize, level) {
   if (!Number.isFinite(tankSize) || !Number.isFinite(level) || level < 0 || tankSize <= level) return null;
+  const capacityTenths = tankSize * 10;
+  const levelTenths = level * 10;
+  if (Number.isSafeInteger(capacityTenths) && Number.isSafeInteger(levelTenths)) {
+    return (capacityTenths - levelTenths) / 10;
+  }
   return Math.floor((tankSize - level) * 10) / 10;
 }
 

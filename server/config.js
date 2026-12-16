@@ -135,6 +135,7 @@ export function loadConfig(env = process.env) {
     allowedHosts: list(env, 'ALLOWED_HOSTS'),
     trustedProxyCidrs: trustedProxies(env),
     access: authorization(env, oidc, samlEnabled),
+    auditRetentionDays: integer(env, 'ACCESS_AUDIT_RETENTION_DAYS', 0, 0, 36500),
     backupLimitMb: integer(env, 'BACKUP_LIMIT_MB', 25, 1, 100),
     oidc,
     saml: samlEnabled ? googleSamlConfig(env) : { enabled: false },

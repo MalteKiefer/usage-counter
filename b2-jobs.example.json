@@ -1,0 +1,34 @@
+[
+  {
+    "id": "daily",
+    "tenant": "Main account",
+    "region": "eu-central-003",
+    "bucket": "example-europe-backups",
+    "prefix": "usage-counter/daily",
+    "keyIdFile": "/run/b2/europe/key-id",
+    "applicationKeyFile": "/run/b2/europe/application-key",
+    "passwordFile": "/run/b2/europe/repository-password",
+    "intervalHours": 24,
+    "keepLast": 7,
+    "keepDaily": 14,
+    "keepWeekly": 8,
+    "keepMonthly": 12,
+    "autoPrune": false
+  },
+  {
+    "id": "weekly",
+    "tenant": "Secondary account",
+    "region": "us-west-004",
+    "bucket": "example-west-backups",
+    "prefix": "usage-counter/weekly",
+    "keyIdFile": "/run/b2/west/key-id",
+    "applicationKeyFile": "/run/b2/west/application-key",
+    "passwordFile": "/run/b2/west/repository-password",
+    "intervalHours": 168,
+    "keepLast": 7,
+    "keepDaily": 0,
+    "keepWeekly": 8,
+    "keepMonthly": 12,
+    "autoPrune": false
+  }
+]

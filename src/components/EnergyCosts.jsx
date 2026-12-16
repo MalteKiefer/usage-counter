@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { fetchEnergyPrices } from '../api.js';
 import { useT } from '../i18n.js';
 import { estimateGasCost, estimateOilCost, estimateUtilityCost, priceDate } from '../lib/energyCosts.js';
-import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatDecimalInput, parseDecimalInput } from '../lib/format.js';
+import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatDecimalInput, parseDecimalInput, quantityChoices } from '../lib/format.js';
+import { QuantityHint } from './QuantityField.jsx';
 
 const euros = (amount) => fmtMoney(amount, 'EUR');
 
@@ -29,8 +30,9 @@ function OilCosts({ price, loading, suggestedLitres, tankSize }) {
   const [quantity, setQuantity] = useState(null);
   const [errorId, headingId] = [useId(), useId()];
   const quantityText = quantity ?? (suggestedLitres > 0 ? formatDecimalInput(suggestedLitres) : '');
-  const litres = parseDecimalInput(quantityText);
-  const invalid = quantityText !== '' && (!Number.isFinite(litres) || litres <= 0 ||
+  const ambiguous = quantityChoices(quantityText);
+  const litres = ambiguous ? NaN : parseDecimalInput(quantityText);
+  const invalid = !ambiguous && quantityText !== '' && (!Number.isFinite(litres) || litres <= 0 ||
     (tankSize != null && litres > tankSize));
   const cost = !invalid && price ? estimateOilCost(litres, price.price) : null;
   return (
@@ -49,6 +51,7 @@ function OilCosts({ price, loading, suggestedLitres, tankSize }) {
           <input inputMode="decimal" value={quantityText} onChange={(event) => setQuantity(event.target.value)}
             aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined} />
         </label>
+        {ambiguous && <QuantityHint value={quantityText} unit="l" onChoose={setQuantity} />}
         {invalid && <p id={errorId} className="dashboard-note">{t(tankSize != null ? 'energy.oilQuantityLimit' : 'energy.oilQuantityInvalid', {
           volume: fmt(tankSize, 1),
         })}</p>}
@@ -128,21 +131,53 @@ function UtilityCosts({ meter, intervals, timeZone, unit, hasGarden, canManage, 
 }
 
 function MarketCosts({ meter, intervals, timeZone, canManage, onTariffs, suggestedLitres }) {
+  const t = useT();
   const [prices, setPrices] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
-    fetchEnergyPrices().then((result) => {
-      if (active) setPrices(result);
-    }).catch(() => {
-      if (active) setPrices({});
-    });
-    return () => { active = false; };
-  }, []);
+    let pending = false;
+    let next = 0;
+    async function readPrices() {
+      if (pending || Date.now() < next || document.hidden) return;
+      pending = true;
+      try {
+        const result = await fetchEnergyPrices();
+        if (active) setPrices(result);
+      } catch {
+        if (active) setPrices((old) => ({
+          oil: old?.oil && { ...old.oil, stale: true },
+          gas: old?.gas && { ...old.gas, stale: true },
+        }));
+      } finally {
+        pending = false;
+        next = Date.now() + 15 * 60_000;
+        if (active) setBusy(false);
+      }
+    }
+    void readPrices();
+    const timer = setInterval(readPrices, 60_000);
+    window.addEventListener('focus', readPrices);
+    document.addEventListener('visibilitychange', readPrices);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', readPrices);
+      document.removeEventListener('visibilitychange', readPrices);
+    };
+  }, [refresh]);
 
-  return meter.kind === 'oil'
-    ? <OilCosts price={prices?.oil} loading={prices === null} suggestedLitres={suggestedLitres} tankSize={meter.tank_size} />
-    : <GasCosts price={prices?.gas} loading={prices === null} tariff={meter.gasTariff} intervals={intervals}
-      timeZone={timeZone} canManage={canManage} onTariffs={onTariffs} />;
+  return <>
+    {meter.kind === 'oil'
+      ? <OilCosts price={prices?.oil} loading={prices === null} suggestedLitres={suggestedLitres} tankSize={meter.tank_size} />
+      : <GasCosts price={prices?.gas} loading={prices === null} tariff={meter.gasTariff} intervals={intervals}
+        timeZone={timeZone} canManage={canManage} onTariffs={onTariffs} />}
+    <button className="ghost" type="button" disabled={busy || prices === null} onClick={() => {
+      setBusy(true);
+      setRefresh((value) => value + 1);
+    }}>{t(busy ? 'energy.loading' : 'energy.refresh')}</button>
+  </>;
 }
 
 export default function EnergyCosts(props) {

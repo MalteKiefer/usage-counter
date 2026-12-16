@@ -1,0 +1,60 @@
+name: Dependency advisories
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tooling:
+    name: Audit npm packages including development tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm audit --package-lock-only --include=dev --audit-level=high
+
+  runtime:
+    name: Scan the deployed image including unfixed advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the configured digest or latest stable release
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/maltekiefer/usage-counter
+          DIGEST: ${{ vars.USAGE_COUNTER_DEPLOYED_DIGEST }}
+        run: |
+          if [[ -z "$DIGEST" ]]; then
+            tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            DIGEST="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:${tag#v}" | jq -er .digest)"
+          fi
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=$IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Image inspected: $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: 'v0.77.0'
+          image-ref: ${{ steps.target.outputs.image }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: false
+          exit-code: '1'

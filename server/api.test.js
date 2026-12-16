@@ -54,6 +54,63 @@ test('creates an object and rejects an empty name', async () => {
   objectId = (await res.json()).id;
 });
 
+test('a first property zone cannot merge observations or reverse counter history', async (t) => {
+  const property = await (await send('POST', '/api/objects', { name: 'Legacy' })).json();
+  const route = `/api/objects/${property.id}`;
+  t.after(() => send('DELETE', route));
+  const meter = await (await send('POST', route + '/meters', { name: 'Oil', kind: 'oil' })).json();
+  const addReading = (read_at, value) => send('POST', '/api/readings', { meter_id: meter.id, read_at, meter: value });
+  const assign = () => send('PUT', route, { name: 'Changed', time_zone: 'Europe/Berlin' });
+  async function expectConflict(timestamp) {
+    const response = await assign();
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { error: 'time.zoneConflict', params: { meter: 'Oil', timestamp } });
+    const current = (await getJson('/api/objects')).find(({ id }) => id === property.id);
+    assert.equal(current.time_zone, null);
+    assert.equal(current.name, 'Legacy');
+  }
+
+  assert.equal((await addReading('2025-01-15T10:00Z', 110)).status, 201);
+  const later = await addReading('2025-01-15T11:00', 120);
+  assert.equal(later.status, 201);
+  await expectConflict('2025-01-15T11:00');
+  await send('DELETE', `/api/readings/${(await later.json()).id}`);
+
+  const tank = `/api/meters/${meter.id}`;
+  const refill = await send('POST', tank + '/refills', { filled_at: '2025-01-15T10:30', liters: 50, meter: 120 });
+  assert.equal(refill.status, 201);
+  await expectConflict('2025-01-15T10:00Z');
+  await send('DELETE', `/api/refills/${(await refill.json()).id}`);
+
+  for (const read_at of ['2025-01-15T10:00Z', '2025-01-15T11:00']) {
+    assert.equal((await send('POST', tank + '/tank-levels', { read_at, level: 100 })).status, 201);
+  }
+  await expectConflict('2025-01-15T11:00');
+  const rename = await send('PUT', route, { name: 'Renamed' });
+  assert.equal(rename.status, 200);
+  assert.deepEqual(await rename.json(), { ...property, name: 'Renamed' });
+  assert.equal((await send('POST', '/api/restore/preview', await getJson('/api/backup'))).status, 200);
+});
+
+test('a safe first zone keeps legacy wall times and both UTC occurrences of the repeated hour recoverable', async (t) => {
+  const property = await (await send('POST', '/api/objects', { name: 'Legacy Berlin' })).json();
+  const route = `/api/objects/${property.id}`;
+  t.after(() => send('DELETE', route));
+  const meter = await (await send('POST', route + '/meters', { name: 'Power', kind: 'power' })).json();
+  // Keep the original spring gap string under the same legacy rules used when restoring.
+  const times = ['2025-01-15T11:00', '2025-03-30T02:30', '2025-10-26T00:30Z', '2025-10-26T01:30Z'];
+  for (const [i, read_at] of times.entries()) {
+    assert.equal((await send('POST', '/api/readings', { meter_id: meter.id, read_at, meter: i + 1 })).status, 201);
+  }
+  const updated = await send('PUT', route, { time_zone: 'Europe/Berlin' });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).time_zone, 'Europe/Berlin');
+  assert.equal((await send('PUT', route, { time_zone: 'UTC' })).status, 422);
+  const backup = await getJson('/api/backup');
+  assert.deepEqual(backup.data.readings.filter((r) => r.meter_id === meter.id).map((r) => r.read_at), times);
+  assert.equal((await send('POST', '/api/restore/preview', backup)).status, 200);
+});
+
 test('creates meters, garden meter only behind a water meter', async () => {
   const oil = await send('POST', `/api/objects/${objectId}/meters`, { kind: 'oil', name: 'Heizöl' });
   meters.oil = (await oil.json()).id;
@@ -168,7 +225,11 @@ test('reading, refill, gauge and restore use the browser calendar on a UTC serve
     assert.equal((await future.json()).error, 'date.future');
     assert.equal((await post(`/api/meters/${meter.id}/refills`, { filled_at: date, liters: 50 })).status, 201);
     assert.equal((await post(`/api/meters/${meter.id}/tank-levels`, { read_at: date, level: 50 })).status, 201);
-    assert.equal((await post('/api/restore?confirm=replace', await getJson('/api/backup'))).status, 200);
+    const backup = await getJson('/api/backup');
+    const { previewId } = await (await post('/api/restore/preview', backup)).json();
+    assert.equal((await send('POST', '/api/restore?confirm=replace', backup, undefined, {
+      'Time-Zone': 'Europe/Berlin', 'X-Restore-Preview': previewId,
+    })).status, 200);
   } finally {
     await send('DELETE', `/api/objects/${object.id}`);
   }
@@ -250,7 +311,10 @@ test('new readings and refills preserve the order of previously saved refill cou
   assert.equal((await send('POST', '/api/readings', { ...early, meter: 90 })).status, 201);
   assert.equal((await send('POST', '/api/readings', { ...late, meter: 110 })).status, 201);
   const backup = await getJson('/api/backup');
-  assert.equal((await send('POST', '/api/restore?confirm=replace', backup)).status, 200);
+  const { previewId } = await (await send('POST', '/api/restore/preview', backup)).json();
+  assert.equal((await send('POST', '/api/restore?confirm=replace', backup, undefined, {
+    'X-Restore-Preview': previewId,
+  })).status, 200);
   assert.equal((await send('DELETE', `/api/meters/${oil.id}`)).status, 204);
 });
 
@@ -559,4 +623,22 @@ test('offers water repair only as a review and applies matching proposals with a
   assert.ok(nextGeneration && nextGeneration !== generation);
   generation = nextGeneration;
   assert.deepEqual((await getJson('/api/water-migration')).suggestedPlan, []);
+});
+
+test('retries reuse a delivery, independent deliveries in the same minute are allowed', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const obj = await (await send('POST', '/api/objects', { name: 'Deliveries' })).json();
+  const tank = await (await send('POST', `/api/objects/${obj.id}/meters`, { kind: 'oil', name: 'Tank' })).json();
+  const receipt = { filled_at: '2025-08-03T10:00Z', liters: 500, total_eur: 550, currency: 'EUR', operationId: randomUUID() };
+  const save = (extra) => send('POST', `/api/meters/${tank.id}/refills`, { ...receipt, ...extra });
+  const first = await save();
+  assert.equal(first.status, 201);
+  const retry = await save();
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), await first.json());
+  assert.equal((await save({ liters: 501 })).status, 409);
+  assert.equal((await save({ operationId: 'invalid' })).status, 422);
+  assert.equal((await save({ operationId: randomUUID() })).status, 201);
+  assert.equal((await getJson(`/api/objects/${obj.id}/refills`)).length, 2);
+  assert.equal((await send('DELETE', `/api/objects/${obj.id}`)).status, 204);
 });

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { applyWaterMigration, errorText } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmt, fmtDateTime, formatWaterInput } from '../lib/format.js';
+import { MAX_WATER_CORRECTIONS, selectWaterCorrection } from '../lib/water.js';
 import { confirm } from './ConfirmDialog.jsx';
 
 const RECEIPT_KEY = 'usage-water-migration-receipt';
@@ -42,11 +43,12 @@ function reviewDate(value, timeZone) {
 
 export default function WaterMigration({ report, error, onRefresh, onHistory, stale, receipt }) {
   const t = useT();
-  const [selected, setSelected] = useState([]);
+  const [selected, setSelected] = useState(() => new Set());
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState(null);
   const proposals = new Map(report?.suggestedPlan.map((entry) => [entry.id, entry]));
-  const plan = report?.suggestedPlan.filter(({ id }) => selected.includes(id)) ?? [];
+  const plan = report?.suggestedPlan.filter((proposal) => selected.has(proposal)) ?? [];
+  const full = plan.length >= MAX_WATER_CORRECTIONS;
 
   async function apply() {
     if (!plan.length || stale || applying) return;
@@ -76,7 +78,9 @@ export default function WaterMigration({ report, error, onRefresh, onHistory, st
       {!report && !error && <p className="muted" role="status">{t('app.loading')}</p>}
       {report?.issues.length === 0 && <p className="muted" role="status">{t('waterMigration.none')}</p>}
       {report?.issues.length > 0 && <>
-        {report.truncated && <p className="muted">{t('waterMigration.truncated')}</p>}
+        {proposals.size > 0 && <p className="muted" role="status">
+          {t('waterMigration.selection', { count: plan.length, limit: MAX_WATER_CORRECTIONS })}
+        </p>}
         <ul className="water-migration-items">
           {report.issues.map((issue) => {
             const proposal = proposals.get(issue.id);
@@ -93,11 +97,11 @@ export default function WaterMigration({ report, error, onRefresh, onHistory, st
                   <label className="water-migration-choice">
                     <input
                       type="checkbox"
-                      checked={selected.includes(issue.id)}
-                      disabled={stale || applying}
+                      checked={selected.has(proposal)}
+                      disabled={stale || applying || (full && !selected.has(proposal))}
                       onChange={(event) => {
                         const checked = event.target.checked;
-                        setSelected((ids) => checked ? [...ids, issue.id] : ids.filter((id) => id !== issue.id));
+                        setSelected((items) => selectWaterCorrection(items, proposal, checked));
                       }}
                     />
                     {t('waterMigration.proposal', { value: formatWaterInput(proposal.corrected) })}

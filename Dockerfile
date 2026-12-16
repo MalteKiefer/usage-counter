@@ -20,16 +20,18 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     DB_PATH=/data/usage.db
 WORKDIR /app
+# Keep restic and OCR packages on the pinned Alpine release branch and pick up its security fixes.
+# hadolint ignore=DL3018
+RUN apk add --no-cache restic font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server ./server
 COPY --from=build /app/src/lib ./src/lib
 COPY --from=build /app/dist ./dist
-# Keep OCR packages on the pinned Alpine release branch and pick up its security fixes.
-# hadolint ignore=DL3018
-RUN apk add --no-cache font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng
 # The application and isolated OCR worker need Node at runtime. Remove package managers.
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# Source checkouts can use a restrictive umask. Keep runtime files root owned and readable.
+RUN chmod -R a+rX /app/package.json /app/server /app/src /app/dist \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
  && mkdir -p /data /ocr-spool && chown 1000:1000 /data /ocr-spool \
  && chmod 0700 /ocr-spool

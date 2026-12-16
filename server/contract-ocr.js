@@ -1,12 +1,14 @@
-import { createHash } from 'node:crypto';
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 
 export const OCR_FILE_LIMIT = 2 * 1024 * 1024;
 export const OCR_RESULT_LIMIT = 16 * 1024;
 export const OCR_JOB_NAME = /^[a-f0-9]{64}-(gas|power|water|pellets|firewood)$/;
 export const OCR_PENDING_AGE = 15 * 60 * 1000;
 const RESULT_AGE = 24 * 60 * 60 * 1000;
+const HEARTBEAT = '.worker-heartbeat';
+const HEARTBEAT_MAX_AGE = 120_000; // Allow one full 90 second job between updates.
 const QUEUE_LIMIT = 6;
 const JOB_LIMIT = 64;
 const suggestionFields = new Set([
@@ -14,7 +16,22 @@ const suggestionFields = new Set([
   'conditionNumber', 'wastewaterPricePerM3', 'wastewaterAnnualBasePrice',
 ]);
 
-export const ocrSpool = process.env.OCR_SPOOL_DIR || null;
+export function prepareOcrSpool(path) {
+  if (!isAbsolute(path)) throw new Error('OCR_SPOOL_DIR must be an absolute path');
+  const directory = resolve(path);
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const info = lstatSync(directory);
+    if (info.isDirectory() && info.uid === process.geteuid?.() && (info.mode & 0o777) === 0o700) {
+      return realpathSync(directory);
+    }
+  } catch {
+    // Filesystem errors can contain private paths.
+  }
+  throw new Error('OCR_SPOOL_DIR must be a private directory owned by the process user with mode 0700');
+}
+
+export const ocrSpool = process.env.OCR_SPOOL_DIR ? prepareOcrSpool(process.env.OCR_SPOOL_DIR) : null;
 
 function stat(file) {
   try {
@@ -80,7 +97,7 @@ export function readOcrJob(spool, meter, revision, now = Date.now()) {
   return { state: now - info.mtimeMs > OCR_PENDING_AGE ? 'failed' : 'pending', revision };
 }
 
-export function collectOcrJobs(spool, now = Date.now()) {
+export function collectOcrJobs(spool, now = Date.now(), { prune = true } = {}) {
   const jobs = [];
   for (const entry of readdirSync(spool, { withFileTypes: true })) {
     const match = OCR_JOB_NAME.exec(entry.name);
@@ -89,7 +106,7 @@ export function collectOcrJobs(spool, now = Date.now()) {
     const result = stat(join(directory, 'result.json'));
     const info = stat(directory);
     if (!info) continue;
-    if (now - (result ?? info).mtimeMs > (result ? RESULT_AGE : OCR_PENDING_AGE)) {
+    if (prune && now - (result ?? info).mtimeMs > (result ? RESULT_AGE : OCR_PENDING_AGE)) {
       rmSync(directory, { recursive: true, force: true });
     } else {
       jobs.push({ directory, kind: match[1], time: info.mtimeMs, done: Boolean(result) });
@@ -98,12 +115,42 @@ export function collectOcrJobs(spool, now = Date.now()) {
   return jobs;
 }
 
+export function markWorkerAlive(spool) {
+  const temporary = join(spool, randomUUID() + '.tmp');
+  writeFileSync(temporary, '', { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(temporary, join(spool, HEARTBEAT));
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+// Health probes must not consume work, prune the queue or print document data.
+export function ocrHealth(spool, now = Date.now()) {
+  const heartbeat = stat(join(spool, HEARTBEAT));
+  const age = heartbeat?.isFile() ? now - Math.floor(heartbeat.mtimeMs) : null;
+  const jobs = collectOcrJobs(spool, now, { prune: false });
+  const pending = jobs.filter(({ done }) => !done);
+  const oldest = pending.reduce((age, job) => {
+    // Claiming a PDF updates its directory timestamp, but not the PDF timestamp.
+    const pdf = stat(join(job.directory, 'input.pdf')) ?? stat(join(job.directory, 'work.pdf'));
+    return Math.max(age, now - Math.min(job.time, pdf?.mtimeMs ?? job.time));
+  }, 0);
+  return {
+    ready: age !== null && age >= 0 && age <= HEARTBEAT_MAX_AGE && oldest <= OCR_PENDING_AGE,
+    heartbeatAgeSeconds: age === null ? null : Math.floor(age / 1000),
+    queueDepth: pending.length,
+    oldestPendingSeconds: Math.floor(oldest / 1000),
+    failedJobs: jobs.filter(({ done, directory }) => done && resultState(directory, now)?.state === 'failed').length,
+  };
+}
+
 export function discardOcrJob(spool, meter, revision) {
   rmSync(jobPath(spool, meter, revision), { recursive: true, force: true });
 }
 
 export function enqueueOcrJob(spool, meter, revision, pdf) {
-  mkdirSync(spool, { recursive: true, mode: 0o700 });
+  prepareOcrSpool(spool);
   const jobs = collectOcrJobs(spool);
   const existing = readOcrJob(spool, meter, revision);
   if (existing.state === 'pending' || existing.state === 'ready') return existing;

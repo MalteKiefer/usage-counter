@@ -1,7 +1,7 @@
 import { after, before, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,6 +94,13 @@ before(async () => {
   process.env.OIDC_ALLOWED_EMAILS = [EMAIL, MEMBER].join(',');
   process.env.AUTH_ACCESS_MODE = 'scoped';
   process.env.AUTH_ADMIN_EMAILS = EMAIL;
+  // No secret files exist. The access test cannot contact a cloud endpoint.
+  process.env.B2_JOBS_FILE = path.join(dir, 'jobs.json');
+  writeFileSync(process.env.B2_JOBS_FILE, JSON.stringify(['house', 'office'].map((id) => ({
+    id, tenant: id, region: 'eu-central-003', bucket: 'example-' + id, prefix: 'data',
+    keyIdFile: path.join(dir, id, 'key-id'), applicationKeyFile: path.join(dir, id, 'application-key'),
+    passwordFile: path.join(dir, id, 'password'), intervalHours: 0,
+  }))));
   mock.method(globalThis, 'fetch', googleFetch);
   const { app } = await import('./app.js');
   const { initAuth } = await import('./auth.js');
@@ -202,6 +209,8 @@ test('scoped access limits reads and writes by property, and administrators can 
     return response.headers.get('set-cookie').match(/__Host-usage_oidc_session=[^;]+/)[0];
   }
   const admin = await sessionCookie(await signIn());
+  const expires = (await call('/api/session', admin)).headers.get('X-Session-Expires-At');
+  assert.ok(Number(expires) > Date.now());
   const memberLogin = { email: MEMBER, sub: 'google-member' };
   const member = await sessionCookie(await signIn(memberLogin));
   const otherMemberSession = await sessionCookie(await signIn(memberLogin));
@@ -247,6 +256,17 @@ test('scoped access limits reads and writes by property, and administrators can 
   assert.equal((await call(contractRoute + '/ocr')).status, 401);
   assert.equal((await writeContract(admin)).status, 200);
   const adminInfo = await (await call('/api/admin/access', admin)).json();
+  assert.equal((await call('/api/admin/b2')).status, 401);
+  const cloud = await (await call('/api/admin/b2', admin)).json();
+  assert.deepEqual(cloud.jobs.map((job) => job.id), ['house', 'office']);
+  assert.doesNotMatch(JSON.stringify(cloud), /keyIdFile|applicationKeyFile|passwordFile|key-id/);
+  assert.equal((await call('/api/admin/b2', member)).status, 403);
+  assert.equal((await write('POST', '/api/admin/b2/house/backup', member, {})).status, 403);
+  assert.equal((await write('POST', '/api/admin/b2/unknown/backup', admin, {})).status, 422);
+  assert.equal((await write('POST', '/api/admin/b2/house/prune', admin, {})).status, 409);
+  assert.equal((await write('POST', '/api/admin/b2/house/test', admin, {})).status, 502);
+  const failed = await (await call('/api/admin/b2', admin)).json();
+  assert.deepEqual(failed.jobs.map((job) => job.lastError), ['B2_SECRET', null]);
   const memberId = adminInfo.users.find((user) => user.email === MEMBER).id;
   assert.equal((await call('/api/admin/access', member)).status, 403);
   assert.equal((await call('/api/backup', member)).status, 403);
@@ -319,6 +339,31 @@ test('scoped access limits reads and writes by property, and administrators can 
   assert.equal(finalInfo.users.find((user) => user.id === memberId).disabled, true);
   assert.equal(finalInfo.grants.length, 0);
   assert.ok(finalInfo.audit.some(({ action, actor_id }) => action === 'disable_account' && actor_id !== memberId));
+  assert.equal(finalInfo.allAdmins, false);
+  assert.deepEqual(finalInfo.audit.filter((row) => row.old_role || row.new_role).map((row) =>
+    [row.old_role, row.new_role]), [['manager', null], ['recorder', 'manager'], ['viewer', 'recorder'], [null, 'viewer']]);
+  assert.ok(finalInfo.audit.every((row) => row.ledger === generation.slice(0, 12)));
+  assert.equal((await write('PUT', grant, admin, { role: 'viewer' })).status, 409);
+  assert.equal((await call('/api/admin/access?before=bad', admin)).status, 400);
+  const { db } = await import('./db.js');
+  const insert = db.prepare("INSERT INTO access_audit (at, actor_id, action) VALUES (?, 1, 'revoke_sessions')");
+  for (let i = 0; i < 100; i++) insert.run(Date.now());
+  const firstPage = await (await call('/api/admin/access', admin)).json();
+  assert.equal(firstPage.audit.length, 100);
+  const older = await (await call('/api/admin/access?before=' + firstPage.auditBefore, admin)).json();
+  assert.deepEqual(older.audit, finalInfo.audit);
+  assert.equal(older.auditBefore, null);
+  const { config } = await import('./config.js');
+  const { pruneAccessAudit } = await import('./access.js');
+  const previous = config.auditRetentionDays;
+  try {
+    config.auditRetentionDays = 1;
+    insert.run(Date.now() - 2 * 86_400_000);
+    pruneAccessAudit();
+    assert.equal(db.prepare('SELECT count(*) AS n FROM access_audit').get().n, finalInfo.audit.length + 100);
+  } finally {
+    config.auditRetentionDays = previous;
+  }
 });
 
 test('Google login diagnostics include a reference and exclude OAuth payload and account data', async (t) => {

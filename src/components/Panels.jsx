@@ -1,9 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import B2Backups from './B2Backups.jsx';
 import { useT } from '../i18n.js';
-import { fmt, nowLocalInput, parseNumber } from '../lib/format.js';
+import { fmt, formatDecimalInput, nowLocalInput, parseDecimalInput, parseQuantity } from '../lib/format.js';
+import QuantityField from './QuantityField.jsx';
 import { tankUnitLabel } from '../lib/units.js';
 import { DEFAULT_LPG_DENSITY, METER_KINDS, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
 import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
+import { BackupFileError, encryptBackup, minBackupPasswordLength, readBackup } from '../lib/backupFile.js';
 import { confirm } from './ConfirmDialog.jsx';
 import { SortHeader, TableTools, useDataTable } from './DataTable.jsx';
 
@@ -12,7 +15,7 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
   const t = useT();
   const [name, setName] = useState(object?.name ?? '');
   const zoneList = useId();
-  const [timeZone, setTimeZone] = useState(() => object?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [timeZone, setTimeZone] = useState(() => object ? object.time_zone ?? '' : Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -31,7 +34,8 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
 
   function submit(e) {
     e.preventDefault();
-    if (!busy) void save(() => onSave({ name, time_zone: timeZone }, object?.id ?? null));
+    const change = timeZone && !object?.time_zone ? { name, time_zone: timeZone } : { name };
+    if (!busy) void save(() => onSave(change, object?.id ?? null));
   }
 
   async function remove() {
@@ -54,12 +58,12 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
         <label>
           {t('object.timeZone')}
           <input value={timeZone} onChange={(event) => setTimeZone(event.target.value)}
-            list={object?.time_zone ? undefined : zoneList} readOnly={Boolean(object?.time_zone)} required />
+            list={object?.time_zone ? undefined : zoneList} readOnly={Boolean(object?.time_zone)} required={!object} />
           {!object?.time_zone && <datalist id={zoneList}>
             <option value="UTC" />
             {Intl.supportedValuesOf('timeZone').map((zone) => <option key={zone} value={zone} />)}
           </datalist>}
-          <span className="muted small">{t('object.timeZoneHint')}</span>
+          <span className="muted small">{t(object && !object.time_zone ? 'object.legacyTimeZoneHint' : 'object.timeZoneHint')}</span>
         </label>
         {error && <div className="banner error" role="alert">{error}</div>}
         <div className="inline">
@@ -78,7 +82,8 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
 }
 
 // Meters of the selected object: list with edit and delete, and a form to add one.
-const tankValue = (text) => (text === '' ? null : parseNumber(text));
+const tankValue = (text) => (text === '' ? null : parseQuantity(text));
+const densityValue = (text) => (text === '' ? null : parseDecimalInput(text));
 
 export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
   const t = useT();
@@ -102,7 +107,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
     setError(null);
     try {
       const size = TANK_KINDS.includes(kind) ? tankValue(tankSize) : null;
-      const lpgDensity = kind === 'gas' ? tankValue(density) : null;
+      const lpgDensity = kind === 'gas' ? densityValue(density) : null;
       if (Number.isNaN(size) || Number.isNaN(lpgDensity)) throw new Error(t('form.invalidNumber'));
       await onAdd({
         kind,
@@ -133,9 +138,9 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
       kind: meter.kind,
       name: meter.name,
       serial: meter.serial ?? '',
-      tank: meter.tank_size ?? '',
+      tank: meter.tank_size == null ? '' : formatDecimalInput(meter.tank_size),
       unit: meter.tank_unit ?? 'l',
-      density: meter.tank_density ?? '',
+      density: meter.tank_density == null ? '' : formatDecimalInput(meter.tank_density),
     });
   }
 
@@ -147,10 +152,10 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
     try {
       const body = { name: editing.name, serial: editing.serial };
       if (TANK_KINDS.includes(editing.kind)) {
-        body.tank_size = tankValue(String(editing.tank));
+        body.tank_size = tankValue(editing.tank);
         body.tank_unit = editing.kind === 'gas' ? editing.unit : 'l';
       }
-      if (editing.kind === 'gas') body.tank_density = tankValue(String(editing.density));
+      if (editing.kind === 'gas') body.tank_density = densityValue(editing.density);
       if ([body.tank_size, body.tank_density].some((value) => value !== undefined && Number.isNaN(value))) {
         throw new Error(t('form.invalidNumber'));
       }
@@ -211,15 +216,9 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                     </label>
                   )}
                   {TANK_KINDS.includes(m.kind) && (
-                    <label>
-                      {t('object.tankSize')} ({tankUnitLabel(editing.unit)})
-                      <input
-                        type="text"
-                        placeholder={t('meter.tankHint')}
-                        value={editing.tank}
-                        onChange={(e) => setEditing({ ...editing, tank: e.target.value })}
-                      />
-                    </label>
+                    <QuantityField label={`${t('object.tankSize')} (${tankUnitLabel(editing.unit)})`}
+                      unit={tankUnitLabel(editing.unit)} placeholder={t('meter.tankHint')} value={editing.tank}
+                      onChange={(tank) => setEditing({ ...editing, tank })} />
                   )}
                   {m.kind === 'gas' && (
                     <label>
@@ -289,15 +288,9 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
           </label>
         )}
         {TANK_KINDS.includes(kind) && (
-          <label>
-            {t('object.tankSize')} ({tankUnitLabel(kind === 'gas' ? tankUnit : 'l')})
-            <input
-              type="text"
-              placeholder={t('meter.tankHint')}
-              value={tankSize}
-              onChange={(e) => setTankSize(e.target.value)}
-            />
-          </label>
+          <QuantityField label={`${t('object.tankSize')} (${tankUnitLabel(kind === 'gas' ? tankUnit : 'l')})`}
+            unit={tankUnitLabel(kind === 'gas' ? tankUnit : 'l')} placeholder={t('meter.tankHint')}
+            value={tankSize} onChange={setTankSize} />
         )}
         {kind === 'gas' && (
           <label>
@@ -342,101 +335,216 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
   );
 }
 
-export function BackupPanel({ onRestored }) {
+function BackupDownload({ recovery = false, busy, setBusy }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState(null);
-  const [restoring, setRestoring] = useState(false);
-  const [preview, setPreview] = useState(null);
-  const fileInput = useRef(null);
+  const passwordInput = useRef(null);
+  const repeatInput = useRef(null);
+  const available = Boolean(globalThis.crypto?.subtle);
 
-  async function download(recovery = false) {
+  function submit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const password = passwordInput.current.value;
+    if (password.trim().length < minBackupPasswordLength) return setError(t('backup.passwordLength'));
+    if (password !== repeatInput.current.value) return setError(t('backup.passwordMismatch'));
+    form.reset();
+    download(password);
+  }
+
+  async function download(password) {
+    const plain = password === null;
+    if (plain && !(await confirm(t('backup.plainWarning'), {
+      title: t('backup.plain'), confirmLabel: t('backup.plain'), destructive: true,
+    }))) return;
+    setBusy(true);
     setError(null);
     try {
       const blob = await fetchBackup(recovery);
-      const url = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(plain ? blob : await encryptBackup(blob, password));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `usage-counter-${recovery ? 'recovery' : 'backup'}-${nowLocalInput().slice(0, 10)}.json`;
+      link.download = `usage-counter-${recovery ? 'recovery' : 'backup'}-${nowLocalInput().slice(0, 10)}.${plain ? 'json' : 'ucbackup'}`;
       document.body.append(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setOpen(false);
     } catch (err) {
-      setError(errorText(err, t));
-    }
-  }
-
-  async function inspect(event) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setError(null);
-    setPreview(null);
-    setRestoring(true);
-    try {
-      if (file.size > 100 * 1024 * 1024) throw new Error(t('backup.localLimit'));
-      const text = await file.text();
-      setPreview({ name: file.name, text, counts: await previewBackup(text) });
-    } catch (err) {
-      setError(errorText(err, t));
+      setError(err instanceof BackupFileError ? t(err.message) : errorText(err, t));
     } finally {
-      setRestoring(false);
-    }
-  }
-
-  async function replace() {
-    if (!(await confirm(t('backup.restoreConfirm'), {
-      title: t('settingsPage.restoreTitle'),
-      confirmLabel: t('backup.restore'),
-      destructive: true,
-    }))) return;
-    setRestoring(true);
-    setError(null);
-    try {
-      await restoreBackup(preview.text);
-      await onRestored();
-    } catch (err) {
-      setError(errorText(err, t));
-    } finally {
-      setRestoring(false);
+      setBusy(false);
     }
   }
 
   return (
-    <section className="card panel settings-backup" aria-busy={restoring}>
-      <h2>{t('backup.title')}</h2>
-      <div className="backup-row">
-        <div>
-          <h3>{t('settingsPage.exportTitle')}</h3>
-          <p className="muted">{t('backup.hint')}</p>
-        </div>
-        <button type="button" className="primary" onClick={() => download()} disabled={restoring}>{t('backup.download')}</button>
+    <div className="backup-row">
+      <div>
+        <h3>{t(recovery ? 'backup.recoveryTitle' : 'settingsPage.exportTitle')}</h3>
+        <p className="muted">{t(recovery ? 'backup.recoveryHint' : 'backup.hint')}</p>
       </div>
+      {open ? (
+        <button type="button" className="ghost" disabled={busy} onClick={() => setOpen(false)}>{t('common.cancel')}</button>
+      ) : (
+        <button type="button" className={recovery ? 'ghost' : 'primary'} disabled={busy}
+          onClick={() => { setOpen(true); setError(null); }}>
+          {t(recovery ? 'backup.recoveryDownload' : 'backup.download')}
+        </button>
+      )}
+      {open && <form className="form backup-password" onSubmit={submit}>
+        {available ? <>
+          <p>{t('backup.passwordHint')}</p>
+          <div className="grid-2">
+            <label>{t('backup.password')}
+              <input type="password" ref={passwordInput} autoComplete="new-password" minLength={minBackupPasswordLength} required disabled={busy} />
+            </label>
+            <label>{t('backup.repeatPassword')}
+              <input type="password" ref={repeatInput} autoComplete="new-password" required disabled={busy} />
+            </label>
+          </div>
+        </> : <p className="banner error" role="alert">{t('backup.cryptoUnavailable')}</p>}
+        <div className="inline">
+          {available && <button className="primary" type="submit" disabled={busy}>{t('backup.encrypt')}</button>}
+          <button type="button" className="ghost" disabled={busy} onClick={() => download(null)}>{t('backup.plain')}</button>
+        </div>
+        {error && <div className="banner error" role="alert">{error}</div>}
+      </form>}
+    </div>
+  );
+}
+
+function restoreImpact({ current, incoming, grants }, t) {
+  // Tariffs are embedded in meter records, so count them only in the breakdown.
+  const total = (rows) => rows.objects + rows.meters + rows.readings + rows.refills + rows.tankLevels + rows.contractDocuments;
+  return t('backup.impact', {
+    current: fmt(total(current), 0), incoming: fmt(total(incoming), 0), grants: fmt(grants, 0),
+    documents: fmt(current.contractDocuments, 0), newDocuments: fmt(incoming.contractDocuments, 0),
+    tariffs: fmt(current.tariffs, 0), newTariffs: fmt(incoming.tariffs, 0),
+  });
+}
+
+export function BackupPanel({ onRestored, canAdminister = false }) {
+  const t = useT();
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [encryptedFile, setEncryptedFile] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const previewHeading = useRef(null);
+  const fileInput = useRef(null);
+  const passwordInput = useRef(null);
+
+  useEffect(() => {
+    if (preview) previewHeading.current?.focus();
+  }, [preview]);
+
+  async function review(name, text) {
+    const counts = await previewBackup(text);
+    setPreview({ name, text, counts });
+    setEncryptedFile(null);
+  }
+
+  async function inspectRemote(name, readText) {
+    setPreview(null);
+    setEncryptedFile(null);
+    setError(null);
+    await review(name, await readText());
+  }
+
+  function choose(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPreview(null);
+    setEncryptedFile(null);
+    inspect(file);
+  }
+
+  function unlock(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    inspect(encryptedFile, passwordInput.current.value);
+    form.reset();
+  }
+
+  async function inspect(file, password) {
+    setError(null);
+    setBusy(true);
+    try {
+      const text = await readBackup(file, password);
+      if (text === null) return setEncryptedFile(file);
+      await review(file.name, text);
+    } catch (err) {
+      setError(err instanceof BackupFileError ? t(err.message) : errorText(err, t));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function replace() {
+    if (!(await confirm(t('backup.restoreConfirm', { impact: restoreImpact(preview.counts, t) }), {
+      title: t('settingsPage.restoreTitle'),
+      confirmLabel: t('backup.restore'),
+      destructive: true,
+    }))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await restoreBackup(preview.text, preview.counts.previewId);
+      setPreview(null);
+      await onRestored();
+    } catch (err) {
+      if (err.code === 'backup.previewChanged') setPreview(null);
+      setError(errorText(err, t));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card panel settings-backup" aria-busy={busy}>
+      <h2>{t('backup.title')}</h2>
+      <BackupDownload busy={busy} setBusy={setBusy} />
       <div className="backup-row">
         <div>
           <h3>{t('settingsPage.restoreTitle')}</h3>
           <p className="muted">{t('settingsPage.restoreHint')}</p>
         </div>
-        <button type="button" className="ghost" onClick={() => fileInput.current.click()} disabled={restoring}>
-          {t(restoring ? 'settingsPage.restoring' : 'backup.inspect')}
+        <button type="button" className="ghost" onClick={() => fileInput.current.click()} disabled={busy}>
+          {t('backup.inspect')}
         </button>
-        <input ref={fileInput} type="file" accept="application/json,.json" onChange={inspect} hidden />
+        <input ref={fileInput} type="file" accept=".ucbackup,application/json,.json" onChange={choose} hidden />
       </div>
+      {encryptedFile && <form className="form backup-password" onSubmit={unlock}>
+        <p>{encryptedFile.name}</p>
+        <label>{t('backup.password')}
+          <input type="password" ref={passwordInput} autoComplete="off" disabled={busy} required />
+        </label>
+        <div className="inline">
+          <button className="primary" type="submit" disabled={busy}>{t('backup.decrypt')}</button>
+          <button type="button" className="ghost" disabled={busy}
+            onClick={() => { setEncryptedFile(null); setError(null); }}>{t('common.cancel')}</button>
+        </div>
+      </form>}
       {preview && <section className="panel" aria-label={t('backup.preview')}>
-        <h3>{t('backup.preview')}</h3>
+        <h3 tabIndex={-1} ref={previewHeading}>{t('backup.preview')}</h3>
         <p>{preview.name}</p>
+        <div className="banner" role="status">
+          <strong>{restoreImpact(preview.counts, t)}</strong>
+          <p>{t('backup.accessHint')}</p>
+          {preview.counts.version < 5 && (preview.counts.current.contractDocuments > 0 || preview.counts.current.tariffs > 0) &&
+            <p className="danger-text">{t('backup.legacyWarning')}</p>}
+        </div>
         <BackupPreviewTable counts={preview.counts} t={t} />
         <p>{t('backup.recoveryHint')}</p>
         <div className="inline">
-          <button type="button" className="primary" onClick={replace} disabled={restoring}>{t('backup.restore')}</button>
-          <button type="button" className="ghost" onClick={() => setPreview(null)} disabled={restoring}>{t('common.cancel')}</button>
+          <button type="button" className="primary" onClick={replace} disabled={busy}>{t('backup.restore')}</button>
+          <button type="button" className="ghost" onClick={() => setPreview(null)} disabled={busy}>{t('common.cancel')}</button>
         </div>
       </section>}
-      <div className="backup-row">
-        <div><h3>{t('backup.recoveryTitle')}</h3><p className="muted">{t('backup.recoveryHint')}</p></div>
-        <button type="button" className="ghost" onClick={() => download(true)} disabled={restoring}>{t('backup.recoveryDownload')}</button>
-      </div>
       {error && <div className="banner error" role="alert">{error}</div>}
+      <BackupDownload recovery busy={busy} setBusy={setBusy} />
+      {canAdminister && <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote} />}
     </section>
   );
 }

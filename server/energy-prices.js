@@ -142,7 +142,8 @@ async function gasPrice(fetcher, now) {
   throw new Error('Eurostat has no valid German gas price.');
 }
 
-function cachedPrice(load, now) {
+function cachedPrice(source, load, now) {
+  let lastSuccess = null;
   let quote = null;
   let nextAttempt = 0;
   let failed = false;
@@ -153,11 +154,17 @@ function cachedPrice(load, now) {
         if (quote && result.period < quote.period) throw new Error('Public price feed returned an older period.');
         quote = result;
         failed = false;
-        nextAttempt = now() + REFRESH_INTERVAL;
+        lastSuccess = now();
+        nextAttempt = lastSuccess + REFRESH_INTERVAL;
       }).catch(() => {
         failed = true;
         nextAttempt = now() + RETRY_INTERVAL;
-      }).finally(() => { pending = null; });
+      }).finally(() => {
+        pending = null;
+        const stale = failed || now() >= quote.staleAt;
+        console.log(JSON.stringify({ event: 'prices.refresh', source, period: quote?.period ?? null,
+          lastSuccess, stale, failed, level: stale ? 'warn' : 'info' }));
+      });
       await pending;
     }
     if (!quote) return null;
@@ -167,8 +174,8 @@ function cachedPrice(load, now) {
 }
 
 export function createEnergyPriceReader({ fetcher = globalThis.fetch, now = Date.now } = {}) {
-  const oil = cachedPrice(() => oilPrice(fetcher, now), now);
-  const gas = cachedPrice(() => gasPrice(fetcher, now), now);
+  const oil = cachedPrice('oil', () => oilPrice(fetcher, now), now);
+  const gas = cachedPrice('gas', () => gasPrice(fetcher, now), now);
   return async function readEnergyPrices() {
     const [oilQuote, gasQuote] = await Promise.all([oil(), gas()]);
     return { oil: oilQuote, gas: gasQuote };

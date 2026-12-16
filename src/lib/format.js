@@ -141,11 +141,26 @@ export function parseNumber(text) {
   return Number.isFinite(parsed) ? parsed : NaN;
 }
 
+// A single grouping mark can also be the decimal point from a different locale.
+// Both choices are written back ungrouped, so neither can trigger another choice.
+export function quantityChoices(text) {
+  const match = /^(\d{1,3})([.,])(\d{3})$/.exec(String(text).trim());
+  if (!match || match[2] !== separators().group) return null;
+  const grouped = Number(match[1] + match[3]);
+  const decimal = Number(match[1] + '.' + match[3]);
+  return grouped === decimal ? null : [grouped, decimal];
+}
+
+export function parseQuantity(text) {
+  return quantityChoices(text) ? NaN : parseNumber(text);
+}
+
 // Inputs that request ungrouped decimals accept a dot or comma regardless of the browser's locale.
 export function parseDecimalInput(text) {
   const clean = text.trim();
-  if (/^\d+(?:[.,]\d+)?$/.test(clean)) return Number(clean.replace(',', '.'));
-  return NaN;
+  if (!/^\d+(?:[.,]\d+)?$/.test(clean)) return NaN;
+  const parsed = Number(clean.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : NaN;
 }
 
 export const parseWaterReading = parseDecimalInput;
@@ -153,7 +168,7 @@ export const parseWaterReading = parseDecimalInput;
 export function formatDecimalInput(value) {
   return cached(`decimal-input:${prefs.locale}`, () => new Intl.NumberFormat(prefs.locale, {
     useGrouping: false,
-    maximumFractionDigits: 20,
+    maximumSignificantDigits: 21,
   })).format(value);
 }
 

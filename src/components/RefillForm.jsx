@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { fmt, fmtMoney, parseNumber } from '../lib/format.js';
+import { fmtMoney, formatDecimalInput, parseQuantity } from '../lib/format.js';
+import { refillOperation } from '../lib/queue.js';
+import QuantityField from './QuantityField.jsx';
 import { CURRENCIES } from '../lib/locale.js';
 import { useObservation } from '../lib/useObservation.js';
 import ObservationInput from './ObservationInput.jsx';
@@ -24,10 +26,11 @@ export default function RefillForm({ unit, meterUnit, timeZone, defaultCurrency 
     setNote('');
     observation.reset();
   };
-  const { error, saving, saved, submit, fail } = useSubmit(onSave, reset);
+  const [saveRefill] = useState(refillOperation);
+  const { error, saving, saved, submit, fail } = useSubmit((body) => saveRefill(onSave, body), reset);
 
-  const litersNum = parseNumber(liters);
-  const totalNum = parseNumber(total);
+  const litersNum = parseQuantity(liters);
+  const totalNum = parseQuantity(total);
   const pricePerLiter = litersNum > 0 && total !== '' && !Number.isNaN(totalNum) ? totalNum / litersNum : null;
 
   function handleSubmit(e) {
@@ -36,9 +39,9 @@ export default function RefillForm({ unit, meterUnit, timeZone, defaultCurrency 
       fail(t(observation.gap ? 'form.gapTime' : 'form.chooseTime'));
       return;
     }
-    const meterNum = meter === '' ? null : parseNumber(meter);
+    const meterNum = meter === '' ? null : parseQuantity(meter);
     const totalValue = total === '' ? null : totalNum;
-    const levelNum = levelAfter === '' ? null : parseNumber(levelAfter);
+    const levelNum = levelAfter === '' ? null : parseQuantity(levelAfter);
     const values = [meterNum, litersNum, totalValue, levelNum];
     if (values.some((v) => v !== null && Number.isNaN(v))) {
       fail(t('form.invalidNumber'));
@@ -59,53 +62,20 @@ export default function RefillForm({ unit, meterUnit, timeZone, defaultCurrency 
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
       <fieldset className="record-fields" disabled={saving}>
         <ObservationInput observation={observation} timeZone={timeZone} error={observation.gap ? t('form.gapTime') : null} />
-        <label>
-          {t('form.refillMeter', { unit: meterUnit })}
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(2119.3, 1) })}
-            value={meter}
-            onChange={(e) => setMeter(e.target.value)}
-          />
-        </label>
-        <label>
-          {t('form.liters')} ({unit})
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(2500, 0) })}
-            value={liters}
-            onChange={(e) => setLiters(e.target.value)}
-            required
-          />
-        </label>
-        <label>
-          {t('form.total')}
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(2100.5, 2) })}
-            value={total}
-            onChange={(e) => setTotal(e.target.value)}
-          />
-        </label>
+        <QuantityField label={t('form.refillMeter', { unit: meterUnit })} unit={meterUnit}
+          placeholder={t('form.example', { v: formatDecimalInput(2119.3) })} value={meter} onChange={setMeter} />
+        <QuantityField label={`${t('form.liters')} (${unit})`} unit={unit} required
+          placeholder={t('form.example', { v: formatDecimalInput(2500) })} value={liters} onChange={setLiters} />
+        <QuantityField label={t('form.total')} unit={currency}
+          placeholder={t('form.example', { v: formatDecimalInput(2100.5) })} value={total} onChange={setTotal} />
         <label>
           {t('form.refillCurrency')}
           <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
             {CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
           </select>
         </label>
-        <label>
-          {t('form.levelAfter', { unit })}
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.emptyFull')}
-            value={levelAfter}
-            onChange={(e) => setLevelAfter(e.target.value)}
-          />
-        </label>
+        <QuantityField label={t('form.levelAfter', { unit })} unit={unit}
+          placeholder={t('form.emptyFull')} value={levelAfter} onChange={setLevelAfter} />
         <label>
           {t('form.note')}
           <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
