@@ -1,4 +1,4 @@
-import { DOMParser } from '@xmldom/xmldom';
+import { xmlRoot } from './xml.js';
 import yauzl from 'yauzl';
 
 const DAY = 86_400_000;
@@ -42,8 +42,7 @@ function elements(node, name) {
 function parseXml(bytes, documentType) {
   const xml = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) throw new Error('Unexpected XML declaration in oil bulletin.');
-  const document = new DOMParser({ errorHandler: () => { throw new Error('Invalid oil bulletin XML.'); } })
-    .parseFromString(xml, 'application/xml').documentElement;
+  const document = xmlRoot(xml);
   if (document?.namespaceURI !== XLSX_NS || document.localName !== documentType) {
     throw new Error('Unexpected oil bulletin workbook format.');
   }

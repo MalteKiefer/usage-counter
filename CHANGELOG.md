@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+* Update the XML parser to 0.9.12 and keep strict validation of Google SAML metadata, login responses and oil price workbooks.
 * Require an explicit choice for ambiguous quantities and preserve precise water readings. Check existing measurements before assigning a property's first time zone.
 * Require a fresh restore preview for changed files, records, grants or expired confirmations. Reject format 5 backups without an explicit document list.
 * Deduplicate delivery retries, limit water corrections to 500 per batch, explain CSV split limits and preserve exact tenths in refill estimates.
