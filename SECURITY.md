@@ -6,7 +6,7 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 4.2.2   | yes       |
+| 4.3.0   | yes       |
 
 ## Reporting a vulnerability
 
@@ -24,7 +24,7 @@ Reports are reviewed on a best-effort basis. You will receive an answer on the a
 - Shared mode keeps one trusted group. Set `AUTH_ADMIN_EMAILS` to reserve global actions for named administrators. Scoped mode requires sign-in and at least one allowlisted administrator. Object roles permit reading, recording and correcting, or managing meters and deleting entries. Only administrators can create or delete properties, manage access, or export and restore backups.
 - Access decisions run on the server and apply to direct API requests. A restore replaces property identities and removes their old grants. Review and reapply grants after restoring. Use the access audit to identify the actor and time for removals and administrative changes.
 - Offboard users in the identity provider and in Usage Counter. An administrator can disable a local account, revoke all sessions and clear its object grants. Remove a configured administrator from `AUTH_ADMIN_EMAILS` and the sign-in allowlist before restarting and disabling the old account. SAML uses the primary email as its local identity, so complete offboarding before reassigning an address.
-- Keep backups in protected storage. SQLite and exported backup files are unencrypted. Use a consistent SQLite snapshot for a legacy volume migration.
+- Protect SQLite, local recovery copies, plaintext exports and staging space with filesystem permissions and disk encryption. Use a consistent SQLite snapshot for a legacy volume migration.
 
 The in-app water reading review checks administrator access before exposing findings or
 applying corrections. The command-line water reading migration opens the database read-only for preview. Applying a reviewed
@@ -42,8 +42,7 @@ Tariffs and PDF contract documents are scoped to their properties. Administrator
 and property managers can maintain tariffs and upload, download, replace or remove
 documents. The app accepts size-limited PDF attachments and serves them as downloads.
 It stores the original bytes locally without sending them to price providers.
-Tariffs and PDFs are included in unencrypted data backups. Protect both live
-storage and backups accordingly.
+Tariffs and PDFs are included in backups. Protect all copies, including those created before upgrading.
 
 The optional Compose OCR worker runs with a read-only root filesystem, a private
 temporary filesystem, resource limits and no network or access to the app database.
@@ -59,3 +58,16 @@ Google Workspace OpenID Connect verifies the token signature, the issuer, the ho
 HTTPS OpenID Connect uses host-only secure cookies. Existing HTTPS browser sessions from older versions require one new sign-in. Account information and preferences stay in the local database. API responses use a private no-store policy.
 
 A failed sign-in produces a random reference that appears in the application and in the server log. The structured log includes the provider, phase and a bounded reason. It omits passwords, user addresses, authorization codes, tokens, assertion XML and request query strings. The authenticated administration view exposes the expiry of usable SAML signing metadata.
+
+## Recovery controls
+
+Browser exports default to AES 256 GCM with a fresh salt and IV. The browser derives a key using PBKDF2 with SHA 256 and 600000 iterations. The password stays in the browser. The API transfers plaintext ledger JSON and requires a protected transport. Use HTTPS. Anyone with an unencrypted export can read its PDFs and tariffs. A restore preview binds the current ledger and grants, submitted bytes, user and expiry. Confirm only after reviewing all affected data. One preceding ledger remains in SQLite.
+
+[Backblaze B2 jobs](BACKUPS.md) use client side restic encryption. Every repository contains all properties, accounts and access history. The SQLite copy excludes active sessions and pending logins. Use independent credentials and passwords, restrict the secret mount, and protect the plaintext staging volume. Require named administrators for interactive cloud operations. Keep an independent copy beyond the reach of the application. Assign a recovery owner, maximum acceptable data age and recovery time. Rehearse restores in isolation and record the results.
+
+## Operational checks
+
+* Confirm the actual listener, HTTPS origin, proxy trust, Google application assignment and named administrators after deployment. The `access.policy` startup event reports counts and a warning for private network mode or unrestricted shared administration. Review grants after replacements. Access history retains old and new roles and a ledger reference for new events. Retention defaults to unlimited. A nonzero `ACCESS_AUDIT_RETENTION_DAYS` deletes older records at startup and daily.
+* Monitor failed logins by provider, phase and reason. Correlate early SAML errors via `X-Login-Reference`. Alert on `auth.signing_keys_expiring` and `auth.signing_keys_unavailable` at startup and hourly. Rotate certificates before the last usable key expires. Keep callback bodies, cookies, query strings and user addresses out of logs.
+* Alert on failed `backup.operation` and `backup.b2` events, missed jobs and failed checks. Limit access and retention for operational logs independently. Check the OCR worker with `node server/ocr-worker.js --healthcheck`. Investigate stale heartbeats, queue age and repeated failures. Monitor `prices.refresh` for stale periods and feed failures.
+* The release workflow checks health, routes, OCR, restic, the image scan and build provenance on the candidate digest before promotion. It compares every published tag with that digest. The weekly **Dependency advisories** workflow includes development tools and unfixed high and critical image advisories. Set the repository variable `USAGE_COUNTER_DEPLOYED_DIGEST` to the deployed `sha256:…` digest. Otherwise the workflow checks the latest stable release. Assign each alert an owner, a decision and a remediation date.

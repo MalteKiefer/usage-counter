@@ -29,6 +29,13 @@ calculation changes in `src/lib/*.test.js`. For navigation or form changes, also
 affected flow in a browser. Use sample data and mock identity providers for local authentication
 tests.
 
+For image or storage changes, run `docker build -t usage-counter:ci .` and
+`bash scripts/check-image.sh usage-counter:ci`. The script starts a disposable
+Compose project on a free loopback port and checks OCR and encrypted recovery.
+Use synthetic databases and isolated repositories. Keep live storage credentials
+out of tests. Check that a restore preview expires after intervening writes and
+that retention cannot cross job boundaries.
+
 ## Languages, formats and units
 
 - Languages: add `src/i18n/<code>.js` with the same keys as `src/i18n/de.js`, then an entry in `LANGUAGES` in `src/lib/locale.js`. The test in `src/i18n.test.js` fails until the keys match.

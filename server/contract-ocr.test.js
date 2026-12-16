@@ -1,15 +1,17 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, renameSync, rmSync, utimesSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const directory = mkdtempSync(join(tmpdir(), 'usage-contract-ocr-test-'));
 const spool = join(directory, 'spool');
 process.env.DB_PATH = join(directory, 'test.db');
 process.env.OCR_SPOOL_DIR = spool;
 const { app } = await import('./app.js');
-const { enqueueOcrJob, ocrRevision, readOcrJob, OCR_PENDING_AGE } = await import('./contract-ocr.js');
+const { enqueueOcrJob, markWorkerAlive, ocrHealth, ocrRevision, prepareOcrSpool, readOcrJob, OCR_PENDING_AGE } = await import('./contract-ocr.js');
 const { processOcrJobs } = await import('./ocr-worker.js');
 
 const pdf = Buffer.from('%PDF-1.7\nSynthetic sample\n%%EOF\n');
@@ -31,12 +33,60 @@ after(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function send(method, route, { body, raw, expected = generation } = {}) {
+function send(method, route, { body, raw, expected = generation, previewId } = {}) {
   const headers = { 'X-Data-Generation': expected };
+  if (previewId) headers['X-Restore-Preview'] = previewId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (raw !== undefined) headers['Content-Type'] = 'application/pdf';
   return fetch(base + route, { method, headers, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) });
 }
+
+test('requires a private absolute OCR spool and never changes permissions on existing directories', () => {
+  const path = join(directory, 'spool-mode');
+  assert.throws(() => prepareOcrSpool('relative'), /absolute/);
+  prepareOcrSpool(path);
+  assert.equal(lstatSync(path).mode & 0o777, 0o700);
+  const alias = join(directory, 'spool-link');
+  symlinkSync(path, alias, 'dir');
+  assert.throws(() => prepareOcrSpool(alias + '/'), /private directory/);
+  chmodSync(path, 0o750);
+  assert.throws(() => prepareOcrSpool(path), /private directory/);
+  assert.equal(lstatSync(path).mode & 0o777, 0o750);
+});
+
+test('reports only heartbeat and queue metrics without consuming pending work', async () => {
+  const queue = prepareOcrSpool(join(directory, 'health'));
+  function check(exitCode) {
+    const worker = fileURLToPath(new URL('./ocr-worker.js', import.meta.url));
+    const result = spawnSync(process.execPath, [worker, '--healthcheck'], {
+      env: { OCR_SPOOL_DIR: queue }, encoding: 'utf8',
+    });
+    assert.equal(result.status, exitCode, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  assert.deepEqual(check(1), {
+    ready: false, heartbeatAgeSeconds: null, queueDepth: 0, oldestPendingSeconds: 0, failedJobs: 0,
+  });
+  const meter = { kind: 'power' };
+  enqueueOcrJob(queue, meter, 'a'.repeat(64), pdf);
+  await processOcrJobs(queue, async () => { throw new Error('test subprocess failure'); });
+  const revision = 'b'.repeat(64);
+  enqueueOcrJob(queue, meter, revision, pdf);
+  markWorkerAlive(queue);
+  const now = Date.now();
+  const health = check(0);
+  assert.equal(health.ready, true);
+  assert.ok(health.heartbeatAgeSeconds >= 0);
+  assert.equal(health.queueDepth, 1);
+  assert.equal(health.failedJobs, 1);
+  assert.equal(ocrHealth(queue, now + 121_000).ready, false);
+  const old = now - OCR_PENDING_AGE - 1000;
+  const job = join(queue, revision + '-power');
+  utimesSync(join(job, 'input.pdf'), old / 1000, old / 1000);
+  renameSync(join(job, 'input.pdf'), join(job, 'work.pdf'));
+  assert.ok(check(1).oldestPendingSeconds > OCR_PENDING_AGE / 1000);
+  assert.deepEqual(readdirSync(job), ['work.pdf']);
+});
 
 test('creates a protected OCR proposal and changes the tariff only after explicit user save', async () => {
   const property = await (await send('POST', '/api/objects', { body: { name: 'Contract review' } })).json();
@@ -100,7 +150,8 @@ test('creates a protected OCR proposal and changes the tariff only after explici
 
   // The same attached bytes use a new revision after a complete database restore.
   const backup = await (await send('GET', '/api/backup')).json();
-  const restored = await send('POST', '/api/restore?confirm=replace', { body: backup });
+  const { previewId } = await (await send('POST', '/api/restore/preview', { body: backup })).json();
+  const restored = await send('POST', '/api/restore?confirm=replace', { body: backup, previewId });
   assert.equal(restored.status, 200);
   generation = restored.headers.get('X-Data-Generation');
   const stale = await send('PUT', saveRoute, { body: { tariff, ocrRevision: revision } });

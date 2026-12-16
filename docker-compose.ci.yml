@@ -1,0 +1,5 @@
+# Give disposable checks a free local port, including on hosts with a running instance.
+services:
+  app:
+    ports: !override
+      - "127.0.0.1::3001"

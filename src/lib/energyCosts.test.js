@@ -7,6 +7,16 @@ const tariff = { calorificValue: 11, conditionNumber: 0.95, pricePerKwh: 0.1, an
 const timeZone = 'Europe/Berlin';
 const readings = (pairs) => buildIntervals(pairs.map(([read_at, meter], id) => ({ read_at, meter, id })), timeZone);
 
+test('suggested free volume preserves exact tenths and floors finer measurements', () => {
+  assert.equal(availableOilLitres(3000, 2048.3), 951.7);
+  assert.equal(availableOilLitres(3000.1, 2048.3), 951.8);
+  assert.equal(availableOilLitres(3000, 2048.3001), 951.6);
+  assert.equal(availableOilLitres(3000, 3000), null);
+  for (let tenths = 0; tenths < 30000; tenths++) {
+    assert.equal(availableOilLitres(3000, tenths / 10), (30000 - tenths) / 10);
+  }
+});
+
 test('estimate an oil refill for its desired volume and accept a tank-based suggestion', () => {
   assert.equal(availableOilLitres(2500, 1126.326), 1373.6);
   assert.equal(availableOilLitres(2500, 2500), null);

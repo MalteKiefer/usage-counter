@@ -52,7 +52,7 @@ const stmt = {
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
   // The picture is a large data URL, so it is read only for the session view, not on every API call.
   sessionUser: db.prepare(`
-    SELECT u.id, u.email, u.name, u.prefs, u.issuer FROM sessions s
+    SELECT u.id, u.email, u.name, u.prefs, u.issuer, s.expires_at FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ?
       AND NOT EXISTS (SELECT 1 FROM disabled_accounts d WHERE d.user_id = u.id)`),
@@ -90,12 +90,21 @@ function setCookie(name, value, path, maxAgeSeconds, sameSite = 'Lax') {
   ].join('; ');
 }
 
+// Check again while running, even if no administrator has the settings page open.
+export function reportSigningStatus(now = Date.now()) {
+  if (!saml.enabled) return;
+  const { activeKeys, usableUntil, expiresSoon } = samlSigningStatus(saml, now);
+  if (!activeKeys || expiresSoon) {
+    console.warn(JSON.stringify({
+      level: activeKeys ? 'warn' : 'error', provider: providerName, activeKeys, usableUntil,
+      event: activeKeys ? 'auth.signing_keys_expiring' : 'auth.signing_keys_unavailable',
+    }));
+  }
+}
+
 // Discovery runs once at start-up, so a wrong issuer stops the server instead of failing every sign-in.
 export async function initAuth() {
-  if (saml.enabled && samlSigningStatus(saml).expiresSoon) {
-    console.warn(JSON.stringify({ level: 'warn', event: 'auth.signing_keys_expiring', provider: providerName,
-      usableUntil: samlSigningStatus(saml).usableUntil }));
-  }
+  reportSigningStatus();
   if (!oidc.enabled) return;
   const authenticate = google ? client.ClientSecretPost(oidc.clientSecret) : client.ClientSecretBasic(oidc.clientSecret);
   const execute = [];
@@ -344,13 +353,26 @@ authRouter.get('/auth/callback', callbackLimit, async (req, res) => {
 
 if (saml.enabled) {
   const samlForm = express.urlencoded({ extended: false, limit: '128kb', parameterLimit: 2, inflate: false });
-  authRouter.post(/^\/auth\/saml\/callback$/, callbackLimit, samlForm, async (req, res) => {
+  function callbackError(res, status, reason) {
+    const reference = logFailure('callback', reason);
+    return res.status(status).set('X-Login-Reference', reference).type('text')
+      .send(`Sign-in could not be completed. Reference: ${reference}`);
+  }
+  function parseCallback(req, res, next) {
+    samlForm(req, res, (error) => {
+      if (!error) return next();
+      if (error.status >= 400 && error.status < 500) {
+        return callbackError(res, error.status, error.status === 413 ? 'saml_form_limit' : 'saml_form_invalid');
+      }
+      return callbackError(res, 500, 'saml_form_failed');
+    });
+  }
+  authRouter.post(/^\/auth\/saml\/callback$/, callbackLimit, parseCallback, async (req, res) => {
     if (req.originalUrl !== SAML_CALLBACK) return res.sendStatus(404);
     res.set('Cache-Control', 'no-store');
     if (loginPaused(req, res)) return;
     if (!req.is('application/x-www-form-urlencoded')) {
-      logFailure('callback', 'saml_unsupported_content_type');
-      return res.sendStatus(415);
+      return callbackError(res, 415, 'saml_unsupported_content_type');
     }
     const { RelayState: state, SAMLResponse: response } = req.body ?? {};
     if (typeof state !== 'string' || !/^[\w-]{43}$/.test(state) || readCookie(req, SAML_COOKIE) !== state

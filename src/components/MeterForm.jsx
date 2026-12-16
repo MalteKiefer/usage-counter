@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { ApiError, errorText } from '../api.js';
 import { elapsedDays } from '../lib/derive.js';
-import { fmt, formatWaterInput, parseNumber, parseWaterReading } from '../lib/format.js';
+import { fmt, formatDecimalInput, formatWaterInput, parseQuantity, parseWaterReading } from '../lib/format.js';
+import QuantityField from './QuantityField.jsx';
 import { isTankMeter } from '../lib/meters.js';
 import { chronologyKey } from '../lib/time.js';
 import { useObservation } from '../lib/useObservation.js';
@@ -65,7 +66,7 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
   const hasTank = isTankMeter(meter);
   const isMainWater = meter.kind === 'water' && meter.sub_of == null;
   const last = readings.at(-1);
-  const parseMeter = meter.kind === 'water' ? parseWaterReading : parseNumber;
+  const parseMeter = meter.kind === 'water' ? parseWaterReading : parseQuantity;
   const valueNum = parseMeter(value);
   const preview = hasTank && value !== '' && observation.value && Number.isFinite(valueNum)
     ? buildPreview(readings, valueNum, observation.value, timeZone, t)
@@ -80,7 +81,7 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
       return;
     }
     const main = valueNum;
-    const level = gauge === '' ? null : parseNumber(gauge);
+    const level = gauge === '' ? null : parseQuantity(gauge);
     if (!Number.isFinite(main) || main < 0) {
       setLocalIssue({ field: meter.id, message: t('form.invalidNumber') });
       return;
@@ -146,21 +147,13 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
           id={`${id}-date`}
           error={observation.gap ? t('form.gapTime') : issue?.field === 'date' ? issue.message : null}
         />
-        <label>
-          {label}
-          <input
-            {...fieldProperties(meter.id)}
-            type="text"
-            inputMode="decimal"
-            value={value}
-            onChange={(e) => update(setValue, e.target.value)}
-            required
-          />
+        <QuantityField {...fieldProperties(meter.id)} label={label} unit={unit} water={meter.kind === 'water'}
+          value={value} onChange={(next) => update(setValue, next)} required>
           {fieldFeedback(meter.id, last && t('form.last', { v: `${fmt(last.meter, 3)} ${unit}` }))}
           {meter.kind === 'water' && <small className="muted">{t('form.waterDecimals')}</small>}
           {meter.kind === 'water' && Number.isFinite(valueNum) &&
             <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(valueNum) })}</small>}
-        </label>
+        </QuantityField>
         {gardenMeters.map((gardenMeter) => {
           const previous = readingsByMeter.get(gardenMeter.id)?.at(-1);
           return (
@@ -182,18 +175,11 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
           );
         })}
         {hasTank && (
-          <label>
-            {t('form.gaugeOpt', { unit: gaugeUnit })}
-            <input
-              {...fieldProperties('gauge')}
-              type="text"
-              inputMode="decimal"
-              placeholder={t('form.example', { v: fmt(420, 0) })}
-              value={gauge}
-              onChange={(e) => update(setGauge, e.target.value)}
-            />
+          <QuantityField {...fieldProperties('gauge')} label={t('form.gaugeOpt', { unit: gaugeUnit })} unit={gaugeUnit}
+            placeholder={t('form.example', { v: formatDecimalInput(420) })}
+            value={gauge} onChange={(next) => update(setGauge, next)}>
             {fieldFeedback('gauge')}
-          </label>
+          </QuantityField>
         )}
         <label>
           {t('form.note')}

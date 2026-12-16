@@ -78,6 +78,10 @@ test('preserves bounded private contract PDFs across export and restore', async 
   const backup = await getJson('/api/backup');
   const exported = { meter_id: primary.id, uploaded_at: document.uploadedAt, pdf_base64: pdf.toString('base64') };
   assert.deepEqual(backup.data.contract_documents, [exported]);
+  const incomplete = structuredClone(backup);
+  delete incomplete.data.contract_documents;
+  assert.throws(() => parseBackup(incomplete), { code: 'backup.tableMissing' });
+  assert.doesNotThrow(() => parseBackup({ ...incomplete, version: 4 }));
   for (const documents of [
     [exported, exported],
     [{ ...exported, meter_id: garden.id }],
@@ -92,10 +96,10 @@ test('preserves bounded private contract PDFs across export and restore', async 
   assert.equal((await fetch(base + route)).status, 404);
   const preview = await send('POST', '/api/restore/preview', backup);
   assert.equal(preview.status, 200);
-  const { incoming, current } = await preview.json();
+  const { incoming, current, previewId } = await preview.json();
   assert.equal(incoming.contractDocuments, 1);
   assert.equal(current.contractDocuments, 0);
-  const restored = await send('POST', '/api/restore?confirm=replace', backup);
+  const restored = await send('POST', '/api/restore?confirm=replace', backup, undefined, { 'X-Restore-Preview': previewId });
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).contractDocuments, 1);
   assert.deepEqual(Buffer.from(await (await fetch(base + route)).arrayBuffer()), pdf);

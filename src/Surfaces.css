@@ -21,7 +21,16 @@
   border: 0;
 }
 
-.record-fields > label {
+.quantity-field {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.record-fields > label,
+.record-fields > .quantity-field > label {
   display: grid;
   grid-template-rows: 1fr auto;
   align-items: start;
@@ -100,6 +109,7 @@
 
 .tank .last-refill,
 .tank .tank-settings {
+  min-width: 0;
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
@@ -117,11 +127,17 @@
 
 .tank-capacity {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 8px;
 }
 
+.tank-capacity input {
+  flex: 1 1 7rem;
+}
+
 .tank-capacity button {
+  flex: 1 0 auto;
   white-space: normal;
 }
 

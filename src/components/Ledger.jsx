@@ -1,6 +1,8 @@
 import { useId, useMemo, useState } from 'react';
 import { useT } from '../i18n.js';
-import { fmt, fmtDateTime, formatWaterInput, parseNumber, parseWaterReading } from '../lib/format.js';
+import { fmt, fmtDateTime, formatDecimalInput, formatWaterInput, parseQuantity, parseWaterReading } from '../lib/format.js';
+import { unitsFor } from '../lib/units.js';
+import QuantityField from './QuantityField.jsx';
 import { possibleWaterScale } from '../lib/water.js';
 import { confirm } from './ConfirmDialog.jsx';
 import { SortHeader, TableTools, useDataTable } from './DataTable.jsx';
@@ -171,7 +173,7 @@ function EntryActions({ row, date, onEdit, onDelete, t }) {
 
 function CorrectReading({ row, date, onClose, onSave, t }) {
   const water = row.kind === 'water';
-  const initialValue = water ? formatWaterInput(row.meter) : fmt(row.meter, 15);
+  const initialValue = formatDecimalInput(row.meter);
   const [value, setValue] = useState(initialValue);
   const [note, setNote] = useState(row.note ?? '');
   const { error, saving, submit, fail } = useSubmit(onSave, onClose);
@@ -181,7 +183,7 @@ function CorrectReading({ row, date, onClose, onSave, t }) {
     event.preventDefault();
     const values = {};
     if (value !== initialValue) {
-      const meter = water ? parseWaterReading(value) : parseNumber(value);
+      const meter = water ? parseWaterReading(value) : parseQuantity(value);
       if (!Number.isFinite(meter) || meter < 0) {
         fail(t('form.invalidNumber'));
         return;
@@ -209,12 +211,12 @@ function CorrectReading({ row, date, onClose, onSave, t }) {
       <h2>{title}</h2>
       <p className="muted">{t('ledger.correctionDate', { date })}</p>
       <form className="form" onSubmit={save} aria-busy={saving}>
-        <label>{t('col.meter')}
-          <input type="text" inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} disabled={saving} required />
+        <QuantityField label={t('col.meter')} unit={unitsFor(row.kind, t).unit} value={value} onChange={setValue}
+          water={water} disabled={saving} required>
           {water && <small className="muted">{t('form.waterDecimals')}</small>}
           {water && value !== initialValue && Number.isFinite(parseWaterReading(value)) &&
             <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(parseWaterReading(value)) })}</small>}
-        </label>
+        </QuantityField>
         <label>{t('form.note')}
           <input type="text" maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
         </label>

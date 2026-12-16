@@ -181,7 +181,13 @@ test('rejects unsolicited or unbound callbacks without consuming the proper logi
     body: JSON.stringify({ RelayState: login.state, SAMLResponse: signed }),
   });
   assert.equal(wrongContentType.status, 415);
-  assert.equal((await submit(login, signed, { duplicateState: true })).status, 413);
+  const tooManyFields = await submit(login, signed, { duplicateState: true });
+  assert.equal(tooManyFields.status, 413);
+  for (const response of [wrongContentType, tooManyFields]) {
+    const reference = response.headers.get('X-Login-Reference');
+    assert.match(reference, /^[a-f0-9]{16}$/);
+    assert.equal(await response.text(), `Sign-in could not be completed. Reference: ${reference}`);
+  }
   assert.equal((await submit(login, 'A'.repeat(128 * 1024))).status, 413);
   assert.equal((await submit(login, signed, { url: `${CALLBACK}/` })).status, 403);
   assert.equal((await submit(login, signed, { url: `${CALLBACK}?extra=1` })).status, 403);
@@ -267,4 +273,17 @@ test('SAML audience failures log the bounded reason and never log the assertion 
     level: 'warn', event: 'auth.login_failed', provider: 'google-workspace-saml',
     phase: 'callback', reason: 'saml_audience_mismatch', reference,
   }));
+});
+
+test('running services warn before expiry and alert when no key remains', async (t) => {
+  const { reportSigningStatus } = await import('./auth.js');
+  const { config } = await import('./config.js');
+  const logger = t.mock.method(console, 'warn', () => {});
+  const expiry = Math.max(...config.saml.signingKeys.map((key) => key.until));
+  reportSigningStatus(expiry - 1);
+  reportSigningStatus(expiry);
+  const messages = logger.mock.calls.map((call) => JSON.parse(call.arguments[0]));
+  assert.equal(messages[0].event, 'auth.signing_keys_expiring');
+  assert.equal(messages[1].event, 'auth.signing_keys_unavailable');
+  assert.equal(messages[1].activeKeys, 0);
 });

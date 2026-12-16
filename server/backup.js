@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, deserializeMeter } from './db.js';
 import { dataGeneration, recordRestore } from './backup-state.js';
 import { exportContractDocuments, restoreContractDocuments, validateContractDocuments } from './contract-documents.js';
@@ -50,9 +51,9 @@ const EXPORT_QUERIES = {
 };
 
 // Build a bounded JSON snapshot incrementally instead of materializing all database rows.
-export function exportBackup(limit) {
-  const ownsTransaction = !db.isTransaction;
-  if (ownsTransaction) db.exec('BEGIN');
+export function exportBackup(limit, source = db) {
+  const ownsTransaction = !source.isTransaction;
+  if (ownsTransaction) source.exec('BEGIN');
   try {
     let bytes = 0;
     let chunk = '';
@@ -73,7 +74,7 @@ export function exportBackup(limit) {
     for (const [table, sql] of Object.entries(EXPORT_QUERIES)) {
       append(tableSeparator + JSON.stringify(table) + ':[');
       let rowSeparator = '';
-      for (const row of db.prepare(sql).iterate()) {
+      for (const row of source.prepare(sql).iterate()) {
         append(rowSeparator + JSON.stringify(table === 'meters' ? deserializeMeter(row) : row));
         rowSeparator = ',';
       }
@@ -82,17 +83,17 @@ export function exportBackup(limit) {
     }
     append(',"contract_documents":[');
     let documentSeparator = '';
-    for (const document of exportContractDocuments()) {
+    for (const document of exportContractDocuments(source)) {
       append(documentSeparator + JSON.stringify(document));
       documentSeparator = ',';
     }
     append(']}}');
     chunks.push(chunk);
     const json = chunks.join('');
-    if (ownsTransaction) db.exec('COMMIT');
+    if (ownsTransaction) source.exec('COMMIT');
     return json;
   } catch (error) {
-    if (ownsTransaction && db.isTransaction) db.exec('ROLLBACK');
+    if (ownsTransaction && source.isTransaction) source.exec('ROLLBACK');
     throw error;
   }
 }
@@ -123,14 +124,28 @@ function checkRows(rows, table, check) {
   }
 }
 
-function checkObservationTimes(rows, table, timeZoneOf) {
+function duplicateObservation(rows, timeZoneOf) {
   const keys = new Set();
   for (const row of rows) {
     const time = chronologyKey(row.read_at, timeZoneOf(row.meter_id));
     const key = `${row.meter_id}|${time}`;
-    if (keys.has(key)) fail('backup.duplicate', { table });
+    if (keys.has(key)) return row;
     keys.add(key);
   }
+  return null;
+}
+
+function checkObservationTimes(rows, table, timeZoneOf) {
+  if (duplicateObservation(rows, timeZoneOf)) fail('backup.duplicate', { table });
+}
+
+// Assigning a zone changes how legacy wall times compare with UTC timestamps.
+// Check the proposed ordering with the same rules as a backup of this property.
+export function timeZoneConflict(zone, readings, refills, levels) {
+  const timeZoneOf = () => zone;
+  return duplicateObservation(readings, timeZoneOf)
+    ?? duplicateObservation(levels, timeZoneOf)
+    ?? counterConflict(readings, refills, timeZoneOf)?.row;
 }
 
 // Version 1 kept the tank on the object and its refills and gauge values on the object.
@@ -260,7 +275,8 @@ export function parseBackup(input) {
     if (!isTankMeter(meter)) return problem('meter.noTank');
     return validateRefill(f, meter.tank_size, Infinity);
   });
-  checkCounterSeries(readings, refills, timeZoneOfMeter);
+  const conflict = counterConflict(readings, refills, timeZoneOfMeter);
+  if (conflict) fail('backup.row', { table: conflict.table, id: conflict.row.id, cause: conflict.error });
 
   const levels = data.tank_levels;
   checkIds(levels, 'tank_levels');
@@ -271,7 +287,7 @@ export function parseBackup(input) {
     return validateTankLevel(l, meter.tank_size, Infinity);
   });
   checkObservationTimes(levels, 'tank_levels', timeZoneOfMeter);
-  if (Object.hasOwn(data, 'contract_documents')) {
+  if (input.version === 5 || Object.hasOwn(data, 'contract_documents')) {
     validateContractDocuments(rowsOf(data, 'contract_documents'), meterById, () => fail('backup.contractDocument'));
   }
 
@@ -280,7 +296,7 @@ export function parseBackup(input) {
 
 // The regular write routes compare each value with earlier and later readings and refills.
 // Events at the same instant are unordered because legacy data records only the minute.
-function checkCounterSeries(readings, refills, timeZoneOf) {
+function counterConflict(readings, refills, timeZoneOf) {
   const byMeter = new Map();
   function add(row, date, table) {
     const item = { row, at: chronologyKey(date, timeZoneOf(row.meter_id)), table };
@@ -304,10 +320,11 @@ function checkCounterSeries(readings, refills, timeZoneOf) {
         at = item.at;
       }
       const error = neighbourError(previous, null, item.row.meter);
-      if (error) fail('backup.row', { table: item.table, id: item.row.id, cause: error });
+      if (error) return { table: item.table, row: item.row, error };
       if (!maximum || item.row.meter > maximum.meter) maximum = item.row;
     }
   }
+  return null;
 }
 
 function counts(data) {
@@ -325,16 +342,51 @@ function countBackupRows(data) {
   return counts(Object.fromEntries([...TABLES, 'contract_documents'].map((table) => [table, data[table]?.length ?? 0])));
 }
 
-export function previewBackup(body) {
-  const data = parseBackup(body);
-  // Run all counts in one SQLite statement for a consistent view of the current ledger.
-  const tables = [...TABLES, 'contract_documents'];
-  const current = db.prepare(`SELECT ${tables.map((table) => `(SELECT COUNT(*) FROM ${table}) AS ${table}`).join(',')}`).get();
-  return { incoming: countBackupRows(data), current: counts(current) };
+// Bind a short lived review to the exact upload, principal, current ledger and grants.
+// The export has stable row order. Skip only its changing metadata, including exportedAt.
+const previewKey = randomBytes(32);
+const previewLifetime = 15 * 60_000;
+
+function reviewSignature(snapshot, review, expires) {
+  const hmac = createHmac('sha256', previewKey)
+    .update(JSON.stringify([expires, review.userId, review.digest, dataGeneration()]))
+    .update(snapshot.slice(snapshot.indexOf(',"data":')));
+  let grants = 0;
+  for (const row of db.prepare('SELECT object_id, user_id, role FROM object_access ORDER BY object_id, user_id').iterate()) {
+    hmac.update(JSON.stringify(row));
+    grants++;
+  }
+  return { grants, signature: hmac.digest('hex') };
+}
+
+function reviewCounts(data) {
+  const tariffs = data.meters.filter((m) => m.gasTariff != null || m.utilityTariff != null).length;
+  return { ...countBackupRows(data), tariffs };
+}
+
+export function previewBackup(body, limit, review) {
+  const incoming = reviewCounts(parseBackup(body));
+  db.exec('BEGIN');
+  try {
+    const snapshot = exportBackup(limit);
+    const expires = Date.now() + previewLifetime;
+    const { signature, grants } = reviewSignature(snapshot, review, expires);
+    const current = reviewCounts(JSON.parse(snapshot).data);
+    return { incoming, current, version: body.version, grants, previewId: expires + '.' + signature };
+  } finally {
+    db.exec('ROLLBACK');
+  }
+}
+
+function checkPreview(snapshot, review) {
+  const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(review.previewId ?? '');
+  if (!match || Number(match[1]) <= Date.now()) fail('backup.previewChanged');
+  const { signature } = reviewSignature(snapshot, review, Number(match[1]));
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(match[2]))) fail('backup.previewChanged');
 }
 
 // Replace only ledger data. The previous snapshot and new generation commit with the replacement.
-export function restoreBackup(body, limit, generation, onRestore) {
+export function restoreBackup(body, limit, generation, review, onRestore) {
   const data = parseBackup(body);
   const insertObject = db.prepare('INSERT INTO objects (id, name, time_zone) VALUES (?, ?, ?)');
   const insertMeter = db.prepare(
@@ -352,6 +404,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
   try {
     if (generation !== dataGeneration()) fail('data.stale');
     const recovery = exportBackup(limit);
+    checkPreview(recovery, review);
     // Previous releases could store data the current importer rightly refuses.
     // Abort the replacement unless the automatic recovery file can be restored.
     try {
@@ -360,6 +413,7 @@ export function restoreBackup(body, limit, generation, onRestore) {
       if (!(error instanceof BackupError)) throw error;
       fail('backup.recoveryInvalid', { cause: problem(error.code, error.params) });
     }
+    onRestore();
     db.exec('DELETE FROM readings; DELETE FROM refills; DELETE FROM tank_levels; DELETE FROM meters; DELETE FROM objects;');
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('readings', 'refills', 'tank_levels', 'meters', 'objects')");
     for (const o of data.objects) insertObject.run(o.id, o.name.trim(), o.time_zone ?? null);
@@ -389,7 +443,6 @@ export function restoreBackup(body, limit, generation, onRestore) {
     for (const l of data.tank_levels) insertLevel.run(l.id, l.meter_id, l.read_at, l.level, l.note ?? '');
     restoreContractDocuments(data.contract_documents ?? []);
     recordRestore(recovery);
-    onRestore();
     db.exec('COMMIT');
   } catch (err) {
     if (db.isTransaction) db.exec('ROLLBACK');

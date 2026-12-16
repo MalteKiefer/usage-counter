@@ -2,7 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIntervals } from './derive.js';
 import { usageTrend } from './charts.js';
-import { buildWaterIntervals, pairWater, possibleWaterScale } from './water.js';
+import { buildWaterIntervals, pairWater, possibleWaterScale, selectWaterCorrection } from './water.js';
+
+test('water review caps each batch at 500 and keeps approval tied to the reviewed proposal', () => {
+  const proposals = Array.from({ length: 501 }, (_, id) => ({ id }));
+  let selected = new Set(proposals.slice(0, 499));
+  selected = selectWaterCorrection(selected, proposals[499], true);
+  assert.equal(selected.size, 500);
+  selected = selectWaterCorrection(selected, proposals[500], true);
+  assert.equal(selected.has(proposals[500]), false);
+  assert.equal(selected.has({ ...proposals[0], corrected: 42 }), false);
+  selected = selectWaterCorrection(selected, proposals[0], false);
+  assert.equal(selected.size, 499);
+  selected = selectWaterCorrection(selected, proposals[500], true);
+  assert.equal(selected.size, 500);
+  assert.equal(selected.has(proposals[500]), true);
+});
 
 test('garden share needs both meters read at the same times', () => {
   const main = buildIntervals([

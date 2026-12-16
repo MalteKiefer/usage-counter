@@ -1,9 +1,50 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { NUMBER_LOCALES } from './locale.js';
+import { fmt, formatDecimalInput, parseDecimalInput, parseQuantity, parseWaterReading, quantityChoices, separators } from './format.js';
 import { fmtDateTime, fmtMonth, fmtShortDate, fmtMoney, nowLocalInput, parseNumber, setFormatPrefs, unitText, weekdayLabel } from './format.js';
 
 const german = { locale: 'de-DE', dates: 'dmy', currency: 'EUR' };
 const english = { locale: 'en-US', dates: 'ymd', currency: 'USD' };
+
+test('meter edits, tank settings and delivery examples round trip without grouping', () => {
+  for (const locale of NUMBER_LOCALES) {
+    setFormatPrefs({ ...german, locale });
+    for (const value of [0, 2.5, 2500, 3000, 12345, 2119.3, 2100.5, 123.456, 1126.326, 2499, 1e-21]) {
+      const input = formatDecimalInput(value);
+      assert.equal(quantityChoices(input), null, locale);
+      assert.equal(parseQuantity(input), value, locale);
+      assert.equal(parseWaterReading(input), value, locale);
+    }
+    assert.equal(parseQuantity(formatDecimalInput(2499).replace('499', '500')), 2500, locale);
+    for (const value of [2500, 3000, 12345]) {
+      const displayed = fmt(value, 0);
+      const choices = quantityChoices(displayed);
+      if (['.', ','].includes(separators().group) && displayed !== String(value)) {
+        assert.ok(Number.isNaN(parseQuantity(displayed)), locale);
+        assert.deepEqual(choices, [value, value / 1000], locale);
+        for (const choice of choices) assert.equal(parseQuantity(formatDecimalInput(choice)), choice);
+      } else {
+        assert.equal(parseQuantity(displayed), value, locale);
+      }
+    }
+  }
+});
+
+test('ambiguous deliveries require a choice while water keeps its decimal convention', () => {
+  setFormatPrefs(german);
+  assert.deepEqual(quantityChoices(' 2.500 '), [2500, 2.5]);
+  assert.deepEqual(quantityChoices('3.000'), [3000, 3]);
+  assert.deepEqual(quantityChoices('819.081'), [819081, 819.081]);
+  assert.equal(parseWaterReading('819.081'), 819.081);
+  assert.equal(parseQuantity('819,081'), 819.081);
+  assert.equal(parseQuantity('1.234,56'), 1234.56);
+  assert.ok(Number.isNaN(parseQuantity('2.500')));
+  assert.ok(Number.isNaN(parseQuantity('2.50x')));
+  setFormatPrefs(english);
+  assert.deepEqual(quantityChoices('2,500'), [2500, 2.5]);
+  assert.equal(parseQuantity('2.500'), 2.5);
+});
 
 test('a lone dot stays decimal, so 816.613 is not 816613', () => {
   setFormatPrefs(german);
@@ -36,6 +77,7 @@ test('invalid text gives NaN', () => {
   assert.ok(Number.isNaN(parseNumber('1,2.3')));
   assert.ok(Number.isNaN(parseNumber('1 2')));
   assert.ok(Number.isNaN(parseNumber('9'.repeat(310))));
+  assert.ok(Number.isNaN(parseDecimalInput('9'.repeat(310))));
   assert.equal(parseNumber('1.234.567'), 1234567);
   setFormatPrefs(english);
   assert.ok(Number.isNaN(parseNumber('1,2')));

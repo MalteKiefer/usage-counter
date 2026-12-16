@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ApiError, errorText, exportReadingCsv, mergeReadingCsv, previewReadingCsv } from '../api.js';
 import { useT } from '../i18n.js';
-import { parseReadingCsv } from '../lib/readingsCsv.js';
+import { readCsvFile } from '../lib/readingsCsv.js';
 
 export default function ReadingCsv({ object, canRecord, onImported }) {
   const t = useT();
@@ -30,9 +30,7 @@ export default function ReadingCsv({ object, canRecord, onImported }) {
     if (!file) return;
     setPreview(null);
     void run(async () => {
-      if (file.size > 250 * 1024) throw new Error('csv.limit');
-      const rows = parseReadingCsv(await file.text());
-      if (new TextEncoder().encode(JSON.stringify({ rows })).length > 500 * 1024) throw new Error('csv.limit');
+      const rows = await readCsvFile(file);
       setPreview({ rows, result: await previewReadingCsv(object.id, rows), filename: file.name });
     });
   }
@@ -63,6 +61,7 @@ export default function ReadingCsv({ object, canRecord, onImported }) {
   return <section className="card panel" aria-busy={busy}>
     <h2>{t('csv.title')}</h2>
     <p>{t('csv.hint', { name: object.name })}</p>
+    <p className="muted small">{t('csv.splitHint')}</p>
     <div className="inline">
       <button type="button" className="ghost" onClick={download} disabled={busy}>{t('csv.export')}</button>
       {canRecord && <>

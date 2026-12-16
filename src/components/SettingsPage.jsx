@@ -209,7 +209,7 @@ export default function SettingsPage({
       {activeSection === 'energy' && <EnergySettings key={`energy:${object?.id ?? 'new'}`}
         object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
       />}
-      {activeSection === 'backup' && <BackupPanel onRestored={onRestored} />}
+      {activeSection === 'backup' && <BackupPanel onRestored={onRestored} canAdminister={canAdminister} />}
       {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
         report={waterReview}
         error={waterError}

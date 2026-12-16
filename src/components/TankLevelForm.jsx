@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { fmt, parseNumber } from '../lib/format.js';
+import { formatDecimalInput, parseQuantity } from '../lib/format.js';
+import QuantityField from './QuantityField.jsx';
 import { useObservation } from '../lib/useObservation.js';
 import ObservationInput from './ObservationInput.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
@@ -25,7 +26,7 @@ export default function TankLevelForm({ unit, timeZone, onSave }) {
       fail(t(observation.gap ? 'form.gapTime' : 'form.chooseTime'));
       return;
     }
-    const value = parseNumber(level);
+    const value = parseQuantity(level);
     if (Number.isNaN(value)) {
       fail(t('form.invalidNumber'));
       return;
@@ -37,17 +38,8 @@ export default function TankLevelForm({ unit, timeZone, onSave }) {
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
       <fieldset className="record-fields" disabled={saving}>
         <ObservationInput observation={observation} timeZone={timeZone} error={observation.gap ? t('form.gapTime') : null} />
-        <label>
-          {t('form.gaugeLevel')} ({unit})
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder={t('form.example', { v: fmt(420, 0) })}
-            value={level}
-            onChange={(e) => setLevel(e.target.value)}
-            required
-          />
-        </label>
+        <QuantityField label={`${t('form.gaugeLevel')} (${unit})`} unit={unit} required
+          placeholder={t('form.example', { v: formatDecimalInput(420) })} value={level} onChange={setLevel} />
         <label>
           {t('form.note')}
           <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />

@@ -1,0 +1,119 @@
+.b2-backups,
+.b2-job,
+.b2-prune {
+  display: grid;
+  min-width: 0;
+  gap: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.b2-backups {
+  border-top: 1px solid var(--border);
+  padding-top: 1.4rem;
+}
+
+.b2-backups :is(h3, h4, p, dl, dd, ul) {
+  margin: 0;
+}
+
+.b2-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.b2-job {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: clamp(0.9rem, 3vw, 1.4rem);
+}
+
+.b2-job h4 {
+  font-size: 1.08rem;
+}
+
+.b2-job h4 span,
+.b2-facts dt {
+  color: var(--muted);
+}
+
+.b2-schedule {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.b2-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.b2-facts dt {
+  font-size: 0.83rem;
+  margin-bottom: 0.3rem;
+}
+
+.b2-facts dd {
+  font-size: 0.92rem;
+  font-weight: 550;
+}
+
+.b2-snapshots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.b2-snapshots code {
+  grid-column: 1 / -1;
+}
+
+.b2-snapshots :is(label, select) {
+  min-width: 0;
+  width: 100%;
+}
+
+.b2-maintenance {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+
+.b2-maintenance summary {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.b2-maintenance > :not(summary) {
+  margin-top: 0.8rem;
+}
+
+.b2-prune ul {
+  max-height: 10rem;
+  overflow: auto;
+  padding-left: 1.2rem;
+}
+
+@media (max-width: 720px) {
+  .b2-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .b2-snapshots {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .b2-job button {
+    flex: 1 1 12rem;
+    white-space: normal;
+  }
+}

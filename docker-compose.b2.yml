@@ -1,0 +1,11 @@
+services:
+  app:
+    environment:
+      B2_JOBS_FILE: /run/b2/jobs.json
+    volumes:
+      - type: bind
+        source: ./secrets/b2
+        target: /run/b2
+        read_only: true
+        bind:
+          create_host_path: false

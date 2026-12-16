@@ -5,6 +5,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chronologyKey } from '../src/lib/time.js';
+import { MAX_WATER_CORRECTIONS } from '../src/lib/water.js';
 import { DATE_TIME, isId, isNumber, isRealDateTime } from './validation.js';
 
 const DAY_MS = 86_400_000;
@@ -189,8 +190,8 @@ async function saveSnapshot(source, destination, approve) {
 
 export async function applyWaterReadingPlan(path, plan, destination, { approve } = {}) {
   checkPlan(plan);
-  if (approve && (plan.length > 500 || plan.some((row) => Object.keys(row).length !== planFields.length))) {
-    throw new WaterMigrationError('waterMigration.planInvalid', 'Select between 1 and 500 proposed corrections.');
+  if (approve && (plan.length > MAX_WATER_CORRECTIONS || plan.some((row) => Object.keys(row).length !== planFields.length))) {
+    throw new WaterMigrationError('waterMigration.planInvalid', `Select between 1 and ${MAX_WATER_CORRECTIONS} proposed corrections.`);
   }
   // Opening the source read-only first prevents accidentally creating a new file from a mistyped path.
   const source = new DatabaseSync(path, { readOnly: true });

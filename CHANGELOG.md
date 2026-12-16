@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.3.0] 2026-12-16
+
+### Added
+
+* Schedule encrypted Backblaze B2 backups with independent accounts, buckets, paths, credentials, passwords and retention policies. Review snapshots, check repository data, preview cleanup and recover the ledger from Settings. The [recovery guide](BACKUPS.md) covers full SQLite recovery and restore drills.
+* Encrypt downloaded backups in the browser by default. Display document counts and the impact on property grants before restoring.
+* Show paginated access history with role changes and ledger references. Configure optional audit retention and monitor signing certificates, OCR health, backup outcomes and public price refreshes.
+* Run weekly advisory checks and test the exact candidate image, including isolated OCR and encrypted backups, before promoting release tags.
+
+### Fixed
+
+* Require an explicit choice for ambiguous quantities and preserve precise water readings. Check existing measurements before assigning a property's first time zone.
+* Require a fresh restore preview for changed files, records, grants or expired confirmations. Reject format 5 backups without an explicit document list.
+* Deduplicate delivery retries, limit water corrections to 500 per batch, explain CSV split limits and preserve exact tenths in refill estimates.
+* Clear private views after session loss and recheck permissions when returning to the app. Refresh market quotes on long running screens and distinguish current tariffs from historical prices.
+* Keep the container readable for the application user when building from a checkout with restrictive permissions.
+
 ## [4.2.2] 2026-12-11
 
 ### Added

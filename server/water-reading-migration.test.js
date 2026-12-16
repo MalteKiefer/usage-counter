@@ -52,6 +52,32 @@ test('preview suggests scaling an implausible suffix, leaves valid decimals alon
   assert.deepEqual(reads(), [716.082, 716.613, 719081, 719300, 160000]);
 });
 
+test('large water reviews require a new approval for the remaining batch and reject changed proposals', async (t) => {
+  const { db, dbPath, backupPath } = fixture(t);
+  db.exec("DELETE FROM readings; INSERT INTO readings VALUES (1, 5, '2020-01-01T00:00Z', 810, '')");
+  const insert = db.prepare("INSERT INTO readings VALUES (?, 5, ?, ?, '')");
+  for (let day = 1; day <= 501; day++) {
+    const date = new Date(Date.UTC(2020, 0, day + 1)).toISOString().slice(0, 16) + 'Z';
+    insert.run(day + 1, date, 810000 + day);
+  }
+  const review = () => previewWaterReadings(dbPath).suggestedPlan;
+  const apply = (plan, path) => applyWaterReadingPlan(dbPath, plan, path, { approve: () => 1 });
+  const all = review();
+  assert.equal(all.length, 501);
+  await assert.rejects(apply(all, backupPath), { code: 'waterMigration.planInvalid' });
+  assert.equal(existsSync(backupPath), false);
+  assert.equal((await apply(all.slice(0, 500), backupPath)).corrected, 500);
+  assert.ok(existsSync(backupPath));
+  const remaining = review();
+  assert.deepEqual(remaining, [all[500]]);
+  db.prepare('UPDATE readings SET meter = ? WHERE id = ?').run(810502, remaining[0].id);
+  const secondBackup = backupPath + '.second';
+  await assert.rejects(apply(remaining, secondBackup), { code: 'waterMigration.reviewChanged' });
+  assert.equal(existsSync(secondBackup), false);
+  assert.equal((await apply(review(), secondBackup)).corrected, 1);
+  assert.deepEqual(review(), []);
+});
+
 test('one-minute rates are reviewed without proposing a unit conversion', (t) => {
   const { db, dbPath } = fixture(t);
   db.exec(`

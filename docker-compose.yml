@@ -2,7 +2,7 @@ name: usage-counter
 
 services:
   app:
-    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-4.2.2}}
+    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-4.3.0}}
     build:
       context: .
     restart: unless-stopped
@@ -21,6 +21,7 @@ services:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       AUTH_ACCESS_MODE: ${AUTH_ACCESS_MODE:-shared}
+      ACCESS_AUDIT_RETENTION_DAYS: ${ACCESS_AUDIT_RETENTION_DAYS:-0}
       AUTH_ADMIN_EMAILS: ${AUTH_ADMIN_EMAILS:-}
       BACKUP_LIMIT_MB: ${BACKUP_LIMIT_MB:-25}
       # Sign-in with Pocket-ID or Google Workspace, see README. Uncomment the secret line when OIDC_ENABLED=true.

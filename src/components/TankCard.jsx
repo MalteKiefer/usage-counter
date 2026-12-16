@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import { fmt, fmtDateTime, fmtMoney, parseNumber } from '../lib/format.js';
+import { fmt, fmtDateTime, fmtMoney, formatDecimalInput, parseQuantity } from '../lib/format.js';
+import { QuantityHint } from './QuantityField.jsx';
 import { useT } from '../i18n.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import TankLevelSummary from './TankLevelSummary.jsx';
@@ -7,12 +8,12 @@ import TankLevelSummary from './TankLevelSummary.jsx';
 export default function TankCard({ tankSize, unit, equivalent, state, projection, measured, reach, rate, meterUnit, unitDay, lastRefill, sinceRefill, onSaveTank, timeZone, reachDate }) {
   const t = useT();
   const capacityId = useId();
-  const [size, setSize] = useState(tankSize ?? '');
+  const [size, setSize] = useState(() => tankSize == null ? '' : formatDecimalInput(tankSize));
   const { error, saving, saved, submit, fail } = useSubmit(onSaveTank);
 
   function saveCapacity(e) {
     e.preventDefault();
-    const value = parseNumber(size);
+    const value = parseQuantity(size);
     if (!Number.isFinite(value)) {
       fail(t('form.invalidNumber'));
       return;
@@ -71,7 +72,7 @@ export default function TankCard({ tankSize, unit, equivalent, state, projection
               id={capacityId}
               type="text"
               inputMode="decimal"
-              placeholder={t('form.example', { v: fmt(3000, 0) })}
+              placeholder={t('form.example', { v: formatDecimalInput(3000) })}
               value={size}
               onChange={(e) => setSize(e.target.value)}
               disabled={saving}
@@ -81,6 +82,7 @@ export default function TankCard({ tankSize, unit, equivalent, state, projection
               {saving ? t('common.saving') : t('common.save')}
             </button>
           </div>
+          <QuantityHint value={size} unit={unit} onChoose={setSize} disabled={saving} />
         </form>
         {equivalent && (
           <p className="muted small">

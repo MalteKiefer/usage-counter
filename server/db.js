@@ -393,3 +393,13 @@ db.exec(`
     new_note TEXT NOT NULL
   )
 `);
+
+// Operation identifiers are local delivery receipts. A restore clears them with the refills.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS refill_operations (
+    actor_id INTEGER NOT NULL,
+    operation_id TEXT NOT NULL,
+    refill_id INTEGER NOT NULL UNIQUE REFERENCES refills(id) ON DELETE CASCADE,
+    PRIMARY KEY (actor_id, operation_id)
+  )
+`);

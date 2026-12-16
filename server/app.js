@@ -1,7 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db, deserializeMeter } from './db.js';
 import { config } from './config.js';
@@ -25,14 +25,15 @@ import {
   validateRefill,
   validateTankLevel,
 } from './rules.js';
-import { BackupError, exportBackup, previewBackup, restoreBackup } from './backup.js';
+import { BackupError, exportBackup, previewBackup, restoreBackup, timeZoneConflict } from './backup.js';
 import { dataGeneration, recoveryBackup } from './backup-state.js';
 import { acceptsOcrRevision, contractDocumentRouter } from './contract-documents.js';
+import { createB2Jobs, loadB2Jobs } from './b2-jobs.js';
 import { getEnergyPrices } from './energy-prices.js';
 import { applyWaterReadingPlan, inspectWaterReadings, WaterMigrationError } from './water-reading-migration.js';
 import { MAX_CSV_ROWS, classifyReadingCsv, exportReadingCsv, insertReadingCsv } from './reading-import.js';
 import { authEnabled, authRouter, checkOrigin, loadUser, requireLogin, sessionView } from './auth.js';
-import { accessTransaction, isAdmin, recordAccessAudit, requireAdmin, requireObjectAccess, requireReadingBatchAccess, visibleObjects } from './access.js';
+import { accessTransaction, auditGrantRemoval, isAdmin, recordAccessAudit, requireAdmin, requireObjectAccess, requireReadingBatchAccess, visibleObjects } from './access.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const app = express();
@@ -105,6 +106,8 @@ const stmt = {
   insertRefill: db.prepare(
     'INSERT INTO refills (meter_id, filled_at, meter, liters, total_eur, currency, level_after, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   ),
+  refillOperation: db.prepare('SELECT refill_id FROM refill_operations WHERE actor_id = ? AND operation_id = ?'),
+  rememberRefill: db.prepare('INSERT INTO refill_operations (actor_id, operation_id, refill_id) VALUES (?, ?, ?)'),
   refillById: db.prepare(
     'SELECT id, meter_id, filled_at, meter, liters, total_eur, currency, level_after, note FROM refills WHERE id = ?',
   ),
@@ -139,10 +142,19 @@ function checkCounter(meter, date, value) {
     (isTankMeter(meter) ? counterBounds(stmt.refillBounds, meter.id, zone, time, value) : null);
 }
 
-function objectTimeZoneError(zone, oldZone) {
-  if (zone != null && !validTimeZone(zone)) return problem('time.zoneInvalid');
-  if (oldZone != null && zone !== oldZone) return problem('time.zoneLocked');
-  return null;
+function objectTimeZoneError(zone, object) {
+  if (zone == null || zone === object?.time_zone) return null;
+  if (!validTimeZone(zone)) return problem('time.zoneInvalid');
+  if (!object) return null;
+  if (object.time_zone != null) return problem('time.zoneLocked');
+
+  const conflict = timeZoneConflict(zone, stmt.readingsOf.all(object.id),
+    stmt.refillsOf.all(object.id), stmt.tankLevelsOf.all(object.id));
+  if (!conflict) return null;
+  return problem('time.zoneConflict', {
+    meter: stmt.meterById.get(conflict.meter_id).name,
+    timestamp: conflict.read_at ?? conflict.filled_at,
+  });
 }
 
 function highestLevel(meterId) {
@@ -201,7 +213,10 @@ app.use(checkOrigin);
 app.use(['/api', '/auth'], guardMigrationWrites);
 app.use(['/api', '/auth'], loadUser);
 // Session status stays accessible when sign-in is enabled but nobody is signed in.
-app.get('/api/session', (req, res) => res.set('Cache-Control', 'no-store').json(sessionView(req.user)));
+app.get('/api/session', (req, res) => {
+  if (req.user) res.set('X-Session-Expires-At', String(req.user.expires_at));
+  res.set('Cache-Control', 'no-store').json(sessionView(req.user));
+});
 
 const GENERATION_HEADER = 'X-Data-Generation';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -241,9 +256,21 @@ function backupResponse(res, action) {
   } catch (error) {
     if (!(error instanceof BackupError)) throw error;
     if (error.code === 'backup.tooLarge') return sendError(res, 413, error.code, error.params);
-    if (error.code === 'data.stale') return sendError(res, 409, error.code, error.params);
+    if (error.code === 'data.stale' || error.code === 'backup.previewChanged') return sendError(res, 409, error.code, error.params);
     return sendError(res, 422, error.code, error.params);
   }
+}
+
+// The route is a fixed application string. Never log URLs, filenames, bodies or database errors.
+function monitorRecovery(operation) {
+  return (_req, res, next) => {
+    res.once('finish', () => {
+      const status = res.statusCode;
+      console.log(JSON.stringify({ event: 'backup.operation', at: Date.now(), operation, status,
+        level: status >= 400 ? 'warn' : 'info' }));
+    });
+    next();
+  };
 }
 
 const backupExportLimit = rateLimit({
@@ -254,11 +281,11 @@ const backupExportLimit = rateLimit({
   handler: (_req, res) => sendError(res, 429, 'restore.busy'),
 });
 
-app.get('/api/backup', requireLogin, requireAdmin, requireGeneration, backupExportLimit, (_req, res) => {
+app.get('/api/backup', monitorRecovery('export'), requireLogin, requireAdmin, requireGeneration, backupExportLimit, (_req, res) => {
   backupResponse(res, () => sendBackup(res, exportBackup(BACKUP_LIMIT_BYTES), new Date().toISOString()));
 });
 
-app.get('/api/backup/recovery', requireLogin, requireAdmin, requireGeneration, backupExportLimit, (_req, res) => {
+app.get('/api/backup/recovery', monitorRecovery('recovery'), requireLogin, requireAdmin, requireGeneration, backupExportLimit, (_req, res) => {
   const { body, date } = recoveryBackup();
   if (body == null) return sendError(res, 404, 'backup.recoveryMissing');
   return sendBackup(res, body, date, 'recovery');
@@ -271,12 +298,28 @@ const restoreLimit = rateLimit({
   legacyHeaders: false,
   handler: (_req, res) => sendError(res, 429, 'restore.busy'),
 });
-const restoreJson = express.json({ limit: BACKUP_LIMIT_BYTES, inflate: false });
+const restoreJson = express.json({
+  limit: BACKUP_LIMIT_BYTES,
+  inflate: false,
+  verify(req, _res, bytes) {
+    req.backupDigest = createHash('sha256').update(bytes).digest('hex');
+  },
+});
+
+function restoreReview(req) {
+  return { userId: req.user?.id ?? null, digest: req.backupDigest, previewId: req.get('X-Restore-Preview') };
+}
+
 let activeRestore = false;
+const b2Jobs = loadB2Jobs(process.env.B2_JOBS_FILE);
+export const b2 = b2Jobs.length ? createB2Jobs({
+  jobs: b2Jobs, db, dbPath: config.dbPath,
+  blocked: () => activeRestore || app.locals.activeWaterMigration,
+}) : null;
 
 function admitRestore(req, res, next) {
   if (!req.is('application/json')) return sendError(res, 415, 'request.invalid');
-  if (activeRestore || app.locals.activeWaterMigration) return sendError(res, 429, 'restore.busy');
+  if (activeRestore || b2?.busy || app.locals.activeWaterMigration) return sendError(res, 429, 'restore.busy');
   activeRestore = true;
   const deadline = setTimeout(() => req.destroy(), 60_000);
   function release() {
@@ -293,8 +336,8 @@ function admitRestore(req, res, next) {
 const restoreGuards = [requireLogin, requireAdmin, requireGeneration];
 const restoreBody = [restoreLimit, admitRestore, restoreJson, loadUser, ...restoreGuards];
 
-app.post('/api/restore/preview', ...restoreGuards, ...restoreBody, (req, res) => {
-  backupResponse(res, () => res.json(previewBackup(req.body)));
+app.post('/api/restore/preview', monitorRecovery('preview'), ...restoreGuards, ...restoreBody, (req, res) => {
+  backupResponse(res, () => res.json(previewBackup(req.body, BACKUP_LIMIT_BYTES, restoreReview(req))));
 });
 
 function requireRestoreConfirmation(req, res, next) {
@@ -302,10 +345,13 @@ function requireRestoreConfirmation(req, res, next) {
   next();
 }
 
-app.post('/api/restore', ...restoreGuards, requireRestoreConfirmation, ...restoreBody, (req, res) => {
+app.post('/api/restore', monitorRecovery('replace'), ...restoreGuards, requireRestoreConfirmation, ...restoreBody, (req, res) => {
   backupResponse(res, () => {
-    const count = restoreBackup(req.body, BACKUP_LIMIT_BYTES, req.get(GENERATION_HEADER),
-      () => recordAccessAudit(req.user, 'restore_backup'));
+    const count = restoreBackup(req.body, BACKUP_LIMIT_BYTES, req.get(GENERATION_HEADER), restoreReview(req),
+      () => {
+        auditGrantRemoval(req.user);
+        recordAccessAudit(req.user, 'restore_backup');
+      });
     res.set(GENERATION_HEADER, dataGeneration()).json(count);
   });
 });
@@ -332,9 +378,9 @@ function approveWaterMigration(req, res) {
   return req.user?.id ?? null;
 }
 
-app.post('/api/water-migration', ...restoreGuards, waterMigrationLimit, waterMigrationJson, loadUser, ...restoreGuards,
+app.post('/api/water-migration', monitorRecovery('water_migration'), ...restoreGuards, waterMigrationLimit, waterMigrationJson, loadUser, ...restoreGuards,
   async (req, res) => {
-    if (activeRestore || app.locals.activeWaterMigration || !config.dbPath || config.dbPath === ':memory:') {
+    if (activeRestore || b2?.busy || app.locals.activeWaterMigration || !config.dbPath || config.dbPath === ':memory:') {
       return sendError(res, 503, 'waterMigration.unavailable');
     }
     const filename = `usage-counter-before-water-migration-${randomUUID()}.db`;
@@ -347,7 +393,6 @@ app.post('/api/water-migration', ...restoreGuards, waterMigrationLimit, waterMig
       return res.set(GENERATION_HEADER, dataGeneration()).json({ corrected: result.corrected, backup: filename });
     } catch (error) {
       if (!(error instanceof WaterMigrationError)) {
-        console.error('Water migration could not be completed.', error);
         return sendError(res, 503, 'waterMigration.unavailable');
       }
       switch (error.code) {
@@ -406,7 +451,39 @@ app.use(contractDocumentRouter(requireGeneration));
 app.use(express.json());
 app.use(['/api', '/auth'], guardMigrationWrites);
 if (authEnabled) {
-  app.use('/api/admin', requireLogin, requireAdmin, requireGeneration);
+  app.use('/api/admin', loadUser, requireLogin, requireAdmin, requireGeneration);
+  // Cloud administration is restricted to explicitly named administrators.
+  const cloudLimit = rateLimit({
+    limit: 30, windowMs: 60_000, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => sendError(res, 429, 'b2.busy'),
+  });
+  app.get('/api/admin/b2', (_req, res) => {
+    res.json(b2 && config.access.adminEmails.length ? b2.status() : { jobs: [], busy: false });
+  });
+  app.post('/api/admin/b2/:id/:action', cloudLimit, async (req, res) => {
+    if (!b2 || !config.access.adminEmails.length) return sendError(res, 403, 'b2.unavailable');
+    const actor = req.user.id;
+    const generation = dataGeneration();
+    const authorized = () => {
+      loadUser(req, res, () => {});
+      return req.user?.id === actor && isAdmin(req.user) && generation === dataGeneration();
+    };
+    const { id, action } = req.params;
+    try {
+      const result = await b2.run(id, action, req.body, actor, authorized);
+      if (!authorized()) return sendError(res, 401, 'auth.required');
+      if (action === 'restore') return res.type('application/json').send(result);
+      res.json(result);
+    } catch (error) {
+      switch (error.code) {
+        case 'b2.busy': return sendError(res, 429, error.code);
+        case 'b2.invalid': return sendError(res, 422, error.code);
+        case 'b2.previewChanged': return sendError(res, 409, error.code);
+        case 'b2.unavailable': return sendError(res, 503, error.code);
+        default: return sendError(res, 502, 'b2.failed');
+      }
+    }
+  });
   app.use(authRouter);
 }
 app.use('/api', requireLogin, requireGeneration);
@@ -430,20 +507,26 @@ app.post('/api/objects', requireAdmin, (req, res) => {
 });
 
 app.put('/api/objects/:id', requireObjectAccess('object', 'manager'), (req, res) => {
-  const object = objectOr404(Number(req.params.id), res);
-  if (!object) return;
-  const name = req.body?.name ?? object.name;
-  const zone = req.body?.time_zone ?? object.time_zone;
-  const error = nameError(name) ?? objectTimeZoneError(zone, object.time_zone);
-  if (error) return sendProblem(res, 422, error);
-  stmt.updateObject.run(name.trim(), zone, object.id);
-  res.json(stmt.objectById.get(object.id));
+  const result = accessTransaction(() => {
+    const object = objectOr404(Number(req.params.id), res);
+    if (!object) return null;
+    const name = req.body?.name ?? object.name;
+    const zone = req.body?.time_zone ?? object.time_zone;
+    const error = nameError(name) ?? objectTimeZoneError(zone, object);
+    if (error) return { error };
+    stmt.updateObject.run(name.trim(), zone, object.id);
+    return { object: stmt.objectById.get(object.id) };
+  });
+  if (!result) return;
+  if (result.error) return sendProblem(res, 422, result.error);
+  res.json(result.object);
 });
 
 app.delete('/api/objects/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   if (!objectOr404(id, res)) return;
   const remove = () => {
+    auditGrantRemoval(req.user, { objectId: id });
     stmt.removeObject.run(id);
     recordAccessAudit(req.user, 'delete_object', { objectId: id });
   };
@@ -720,17 +803,30 @@ app.post('/api/meters/:id/refills', requireObjectAccess('meter', 'recorder'), (r
     date.error ?? validateRefill(body, meter.tank_size, readingWallNow(req.get('Time-Zone'))) ??
     (body.meter == null ? null : checkCounter(meter, body.filled_at, body.meter));
   if (error) return sendProblem(res, 422, error);
-  const info = stmt.insertRefill.run(
-    meter.id,
-    body.filled_at,
-    body.meter ?? null,
-    body.liters,
-    body.total_eur ?? null,
-    body.currency ?? null,
-    body.level_after ?? null,
-    (body.note ?? '').trim(),
-  );
-  res.status(201).json(stmt.refillById.get(Number(info.lastInsertRowid)));
+  const operation = body.operationId;
+  if (operation !== undefined && (typeof operation !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operation))) {
+    return sendError(res, 422, 'request.invalid');
+  }
+  const actor = req.user?.id ?? 0;
+  const fields = {
+    meter_id: meter.id, filled_at: body.filled_at, meter: body.meter ?? null,
+    liters: body.liters, total_eur: body.total_eur ?? null, currency: body.currency ?? null,
+    level_after: body.level_after ?? null, note: (body.note ?? '').trim(),
+  };
+  const result = accessTransaction(() => {
+    const prior = operation && stmt.refillOperation.get(actor, operation);
+    if (prior) {
+      const row = stmt.refillById.get(prior.refill_id);
+      if (!Object.entries(fields).every(([key, value]) => row[key] === value)) return null;
+      return { status: 200, row };
+    }
+    const { lastInsertRowid } = stmt.insertRefill.run(...Object.values(fields));
+    if (operation) stmt.rememberRefill.run(actor, operation, lastInsertRowid);
+    return { status: 201, row: stmt.refillById.get(lastInsertRowid) };
+  });
+  if (!result) return sendError(res, 409, 'refill.operationChanged');
+  res.status(result.status).json(result.row);
 });
 
 app.delete('/api/refills/:id', requireObjectAccess('refill', 'manager'), removeById(stmt.removeRefill, 'delete_refill'));
@@ -754,6 +850,6 @@ app.use((err, _req, res, _next) => {
   if (err.status >= 400 && err.status < 500) {
     return sendError(res, err.status, 'request.invalid');
   }
-  console.error(err);
+  console.error(JSON.stringify({ event: 'request.failed', at: Date.now(), status: 500 }));
   sendError(res, 500, 'server.error');
 });

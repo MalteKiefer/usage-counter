@@ -21,6 +21,22 @@ export default function AccessSettings() {
     return () => { active = false; };
   }, []);
 
+  async function loadOlder() {
+    if (job.current) return;
+    job.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await fetchAccess(access.auditBefore);
+      setAccess({ ...next, audit: [...access.audit, ...next.audit] });
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      job.current = false;
+      setBusy(false);
+    }
+  }
+
   async function change(action) {
     if (job.current) return;
     job.current = true;
@@ -45,9 +61,12 @@ export default function AccessSettings() {
     {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
     {message && <p className="banner" role="status">{message}</p>}
     {access && <>
-      {access.saml && <p className={access.saml.expiresSoon ? 'banner error' : 'muted'}>
-        {t('access.signing', { count: access.saml.activeKeys, date: access.saml.usableUntil ?? '—' })}
-      </p>}
+      {access.allAdmins && <p className="banner" role="status">{t('access.allAdmins')}</p>}
+      {access.saml && (access.saml.activeKeys === 0
+        ? <p className="banner error" role="alert">{t('access.noSigningKeys')}</p>
+        : <p className={access.saml.expiresSoon ? 'banner error' : 'muted'}>
+          {t('access.signing', { count: access.saml.activeKeys, date: access.saml.usableUntil })}
+        </p>)}
       <h3>{t('access.accounts')}</h3>
       {access.users.length === 0 && <p>{t('access.noUsers')}</p>}
       <ul className="settings-management">
@@ -108,8 +127,16 @@ export default function AccessSettings() {
             {access.users.find(({ id }) => id === entry.actor_id)?.email ?? `#${entry.actor_id}`}
             {entry.object_id && ` · ${t('object.label')} #${entry.object_id}`}
             {entry.subject_id && ` · #${entry.subject_id}`}
+            {(entry.old_role || entry.new_role) && <>
+              {' · '}{entry.old_role ? t(`access.role.${entry.old_role}`) : '—'}
+              {' → '}{entry.new_role ? t(`access.role.${entry.new_role}`) : '—'}
+            </>}
+            {entry.ledger && <small className="muted"> · {t('access.ledger')} {entry.ledger}</small>}
           </li>)}
         </ul>
+        {access.auditBefore && <button type="button" className="ghost" disabled={busy} onClick={loadOlder}>
+          {t('access.older')}
+        </button>}
       </details>}
     </>}
   </section>;

@@ -33,7 +33,7 @@ Record readings, compare measured intervals, and estimate how long a heating oil
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
 | 🗓️ | **Periods** | 30, 90, 120 days, one year or all data |
-| 💾 | **Backup** | JSON export and validated restore of objects, meters, readings, tank levels and refills |
+| 💾 | **Backup** | Encrypted ledger exports and optional [Backblaze B2 jobs](BACKUPS.md) with separate accounts, retention and recovery |
 | 🌍 | **Languages** | German and English, number and date formats per browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
 
@@ -49,6 +49,8 @@ Appearance to preview language, number, date and currency formats before saving,
 `Objects and meters` to manage properties and their meters, and Backup to export or restore data. The JSON
 backup excludes accounts, sessions and display preferences. When a physical meter is replaced,
 create a separate meter and record its starting value. Keep the old meter for its history.
+
+Use ungrouped amounts when editing readings or deliveries. If an entry such as `2.500` has two interpretations, choose the intended value before saving. Water readings keep their cubic metre decimal convention. A first property time zone assignment checks existing timestamps and meter order. Resolve reported conflicts before retrying. Renaming a property can leave its time zone unset.
 
 Refill prices keep the currency entered with the transaction. Existing refill prices use EUR.
 Appearance settings determine the default currency for a new refill.
@@ -85,8 +87,8 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
 - **Contract documents:** A property manager can upload one PDF of up to 2 MiB per
   primary meter. Use the same settings to download, replace or remove it. Enter
   the rates from the contract into the tariff form. The server stores the document
-  with the property data. The installation limit is the smaller of 8 MiB and
-  half the configured JSON backup limit.
+  with the property data. New uploads are limited to the smaller of 8 MiB in total and
+  half the configured JSON backup limit. Restores accept existing PDF collections up to 8 MiB within the overall JSON limit.
 
 #### Local recognition for contract PDFs
 
@@ -114,7 +116,7 @@ unrelated files, services and networks.
 
 Market prices are in EUR. The overview shows the source and observation date or
 reporting period. The server refreshes public prices as needed and marks cached
-values when a refresh fails. Saved delivery receipts keep the amounts entered
+values when a refresh fails. Visible price panels recheck every 15 minutes and on return when due. Manual refresh respects the server cache. Estimates use the single current tariff and do not reconstruct historical contracts. Saved delivery receipts keep the amounts entered
 with the transaction. JSON backups use format 5 to include tariffs and contract documents. The app
 can still restore backups in formats 1 through 4.
 
@@ -126,7 +128,7 @@ display only. Restore uses the complete backup.
 In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
-before merging. Import supports up to 500 readings per file. Split larger exports and retain the
+before merging. Import supports up to 500 readings and 250 KiB per file. Split larger exports and retain the
 header in each file. Use JSON or SQLite backups for full
 recovery.
 
@@ -135,7 +137,7 @@ recovery.
 ### Docker Compose (recommended)
 
 ```bash
-USAGE_COUNTER_VERSION=4.2.2 docker compose up -d
+USAGE_COUNTER_VERSION=4.3.0 docker compose up -d
 ```
 
 Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
@@ -163,8 +165,11 @@ old volume. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#the_wal
 
 ### Back up and restore
 
-The **Backup** settings section exports the ledger and previews the counts for a
-replacement before changing the database. A successful replacement saves one
+**Settings → Backup** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
+
+[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline SQLite recovery. Each job backs up the whole installation. B2 is disabled by default.
+
+Review the full counts and grants before replacing the ledger. Format 5 requires a document list even when empty. Earlier formats contain no contract documents. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
 the next restore. Keep separate recovery copies off the server.
 
@@ -181,7 +186,7 @@ snapshot and recovery process.
 Programmatic writers must send the `X-Data-Generation` header obtained from a
 ledger read such as `GET /api/objects`. After a `409 data.stale` response, reload
 the current records before constructing a new write. This prevents a stale
-client from writing against IDs reused by a restore.
+client from writing against IDs reused by a restore. For restore, first send the JSON to `POST /api/restore/preview`, then send identical bytes to `POST /api/restore?confirm=replace` with the returned `previewId` in `X-Restore-Preview`. A `409 backup.previewChanged` requires another review. Refill clients should send a fresh UUID v4 as `operationId` and reuse it only for retries of that delivery.
 
 ### Review water readings after an upgrade
 
@@ -242,7 +247,7 @@ that override unset when building the application from the main branch with
 docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
   -v usage-counter:/data --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:4.2.2
+  ghcr.io/maltekiefer/usage-counter:4.3.0
 ```
 
 ### From source
@@ -275,13 +280,15 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `TRUSTED_PROXY_CIDRS` | *(empty)* | Proxy addresses or exact CIDRs that overwrite forwarded headers |
 | `AUTH_ACCESS_MODE` | `shared` | Use `scoped` with sign-in and explicit object permissions |
 | `AUTH_ADMIN_EMAILS` | *(empty)* | Allowlisted accounts authorized to administer access and global actions |
-| `BACKUP_LIMIT_MB` | `25` | Largest backup that can be exported or restored, 1 to 100 |
+| `ACCESS_AUDIT_RETENTION_DAYS` | `0` | Keep access history indefinitely, or set 1 to 36500 days |
+| `B2_JOBS_FILE` | unset | Absolute job file path. Compose supplies it through [the B2 overlay](docker-compose.b2.yml). |
+| `BACKUP_LIMIT_MB` | `25` | Largest JSON export or restore in MiB, 1 to 100 |
 | `OCR_SPOOL_DIR` | unset | Absolute private spool directory shared with the local OCR worker |
 | `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `4.2.2` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `4.3.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 
@@ -386,7 +393,9 @@ without grants see an empty property list. The Access page can revoke sessions o
 
 When Google Workspace login fails, the page displays a reference. Search for that reference in
 `docker compose logs app` or the server logs. The structured event identifies the provider,
-processing phase and reason. Proxy access logs should omit authentication query strings.
+processing phase and reason. Early SAML errors also return `X-Login-Reference`. Proxy access logs should omit authentication query strings.
+
+At startup check `access.policy` against the intended provider, administrator count, access mode, hosts and trusted proxies. The access history pages show old and new roles and a ledger identifier for new events. The app rechecks sessions and property access when users return to a tab. Monitor signing certificate, recovery, OCR and price events as described in [the security policy](SECURITY.md).
 
 When serving HTTPS through a reverse proxy, set `TRUSTED_PROXY_CIDRS` to only the immediate proxy
 addresses or a dedicated trusted network. Configure the proxy to overwrite forwarded headers.

@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { extractTariffSuggestions } from '../src/lib/contractTariff.js';
-import { collectOcrJobs, OCR_FILE_LIMIT, OCR_RESULT_LIMIT, ocrSpool } from './contract-ocr.js';
+import { collectOcrJobs, markWorkerAlive, ocrHealth, OCR_FILE_LIMIT, OCR_RESULT_LIMIT, ocrSpool } from './contract-ocr.js';
 
 const runFile = promisify(execFile);
 const MAX_PAGES = 8;
@@ -99,16 +99,43 @@ export async function processOcrJobs(spool, run) {
   return false;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (!ocrSpool) throw new Error('OCR_SPOOL_DIR must be configured for the OCR worker');
-  mkdirSync(ocrSpool, { recursive: true, mode: 0o700 });
+async function runWorker() {
+  const options = { timeout: 10_000, killSignal: 'SIGKILL', maxBuffer: MAX_TEXT };
+  for (const program of ['pdfinfo', 'pdftotext', 'pdftoppm']) {
+    await runFile(program, ['-v'], options);
+  }
+  const { stdout, stderr } = await runFile('tesseract', ['--list-langs'], options);
+  const languages = new Set((stdout + '\n' + stderr).split(/\s+/));
+  if (!languages.has('deu') || !languages.has('eng')) throw new Error('OCR needs German and English language data');
+  markWorkerAlive(ocrSpool);
+  let nextHeartbeat = Date.now() + 10_000;
   for (;;) {
     try {
       await processOcrJobs(ocrSpool);
+      if (Date.now() >= nextHeartbeat) {
+        markWorkerAlive(ocrSpool);
+        nextHeartbeat = Date.now() + 10_000;
+      }
     } catch (error) {
       // Only include system error codes. Paths and file data are private.
       console.warn('Contract OCR worker could not access its queue', error.code ?? '');
     }
     await sleep(1000);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!ocrSpool) throw new Error('OCR_SPOOL_DIR must be configured for the OCR worker');
+  if (process.argv[2] === '--healthcheck') {
+    try {
+      const health = ocrHealth(ocrSpool);
+      console.log(JSON.stringify(health));
+      if (!health.ready) process.exitCode = 1;
+    } catch {
+      console.log(JSON.stringify({ ready: false, error: 'queue_unavailable' }));
+      process.exitCode = 1;
+    }
+  } else {
+    await runWorker();
   }
 }

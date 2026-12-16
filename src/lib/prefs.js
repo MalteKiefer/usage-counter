@@ -33,7 +33,8 @@ export function loadSelectedObject() {
 
 export function saveSelectedObject(id) {
   try {
-    localStorage.setItem(SELECTED_KEY, String(id));
+    if (id == null) localStorage.removeItem(SELECTED_KEY);
+    else localStorage.setItem(SELECTED_KEY, String(id));
   } catch (err) {
     console.warn('Object selection could not be stored', err);
   }

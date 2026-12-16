@@ -29,3 +29,11 @@ design-qa.md
 
 # The bundled Tabler assets are application files.
 !/public/icons/
+
+# Private backup jobs and disposable database copies
+.b2-stage-*/
+b2-jobs.json
+*.ucbackup
+usage-counter-backup-*.json
+usage-counter-recovery-*.json
+coverage/
