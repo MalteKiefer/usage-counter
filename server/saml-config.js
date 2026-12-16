@@ -1,6 +1,6 @@
 import { X509Certificate } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { DOMParser } from '@xmldom/xmldom';
+import { xmlRoot } from './xml.js';
 
 const METADATA_NS = 'urn:oasis:names:tc:SAML:2.0:metadata';
 const SIGNATURE_NS = 'http://www.w3.org/2000/09/xmldsig#';
@@ -49,11 +49,9 @@ function googleMetadata(file, allowExpired = false) {
   if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) {
     throw new Error('SAML metadata cannot contain a DTD or entity declarations');
   }
-  function malformed() {
-    throw new Error('SAML_IDP_METADATA_FILE must contain valid XML');
-  }
-  const { documentElement: root } = new DOMParser({ errorHandler: malformed }).parseFromString(xml, 'application/xml');
-  if (root?.namespaceURI !== METADATA_NS || root.localName !== 'EntityDescriptor') {
+  const root = xmlRoot(xml);
+  if (!root) throw new Error('SAML_IDP_METADATA_FILE must contain valid XML');
+  if (root.namespaceURI !== METADATA_NS || root.localName !== 'EntityDescriptor') {
     throw new Error('Expected Google SAML EntityDescriptor metadata');
   }
   const validUntil = root.getAttribute('validUntil');
@@ -68,7 +66,7 @@ function googleMetadata(file, allowExpired = false) {
     throw new Error('Expected a Google Workspace IdP entity ID in the metadata');
   }
   const idps = elements(root, METADATA_NS, 'IDPSSODescriptor')
-    .filter((node) => node.getAttribute('protocolSupportEnumeration').split(/\s+/).includes(SAML_PROTOCOL));
+    .filter((node) => node.getAttribute('protocolSupportEnumeration')?.split(/\s+/).includes(SAML_PROTOCOL));
   if (idps.length !== 1) throw new Error('Expected one Google SAML 2.0 identity provider in the metadata');
 
   const [idp] = idps;
@@ -82,7 +80,7 @@ function googleMetadata(file, allowExpired = false) {
   }
 
   const signingKeys = elements(idp, METADATA_NS, 'KeyDescriptor')
-    .filter((key) => ['', 'signing'].includes(key.getAttribute('use')))
+    .filter((key) => ['', 'signing'].includes(key.getAttribute('use') ?? ''))
     .flatMap((key) => Array.from(key.getElementsByTagNameNS(SIGNATURE_NS, 'X509Data')))
     .map((data) => elements(data, SIGNATURE_NS, 'X509Certificate')[0])
     .filter(Boolean)

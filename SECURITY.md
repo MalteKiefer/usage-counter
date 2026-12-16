@@ -53,7 +53,7 @@ and restrict access to the application and its worker.
 
 ## Authentication and diagnostics
 
-Google Workspace OpenID Connect verifies the token signature, the issuer, the hosted domain and the verified email. SAML verifies a signed response against locally configured, time-valid signing certificates and binds the request to the browser. SAML accepts overlapping keys from a second metadata file only for the same identity provider.
+Google Workspace OpenID Connect verifies the token signature, the issuer, the hosted domain and the verified email. SAML verifies a signed response against locally configured, time-valid signing certificates and binds the request to the browser. SAML accepts overlapping keys from a second metadata file only for the same identity provider. The application rejects XML parser warnings in SAML documents and price workbooks. Raw parser diagnostics stay out of authentication logs.
 
 HTTPS OpenID Connect uses host-only secure cookies. Existing HTTPS browser sessions from older versions require one new sign-in. Account information and preferences stay in the local database. API responses use a private no-store policy.
 

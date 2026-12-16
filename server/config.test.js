@@ -135,6 +135,8 @@ test('Google SAML rejects malformed XML and non-Google metadata', (t) => {
     ['<!DOCTYPE EntityDescriptor><EntityDescriptor/>', /DTD or entity/],
     ['<Element', /valid XML/],
     ['<Element/>', /EntityDescriptor/],
+    [`<EntityDescriptor xmlns="${ns}" entityID="https://accounts.google.com/o/saml2?idpid=test">
+      <IDPSSODescriptor/></EntityDescriptor>`, /identity provider/],
     [descriptor('https://other.example.org/o/saml2?idpid=test'), /Google Workspace IdP/],
     [descriptor('https://accounts.google.com/o/saml2?idpid=test', 'validUntil="2000-01-01T00:00:00Z"'), /expired/],
     [' '.repeat(128 * 1024 + 1), /128 KB/],

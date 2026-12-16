@@ -1,4 +1,4 @@
-import { DOMParser } from '@xmldom/xmldom';
+import { xmlRoot } from './xml.js';
 import { SAML } from '@node-saml/node-saml';
 import { currentSamlKeys } from './saml-config.js';
 
@@ -65,7 +65,9 @@ function invalidResponse(reason = 'saml_response_structure_invalid') {
 
 function parseXml(xml) {
   if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) invalidResponse('saml_xml_invalid');
-  return new DOMParser({ errorHandler: () => invalidResponse('saml_xml_invalid') }).parseFromString(xml, 'application/xml').documentElement;
+  const root = xmlRoot(xml);
+  if (!root) invalidResponse('saml_xml_invalid');
+  return root;
 }
 
 function children(parent, name, namespace = ASSERTION) {

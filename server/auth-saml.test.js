@@ -130,6 +130,17 @@ function submit(login, signed, { cookie = login.cookie, url = CALLBACK, duplicat
   });
 }
 
+test('SAML accepts an unspecified key use and rejects encryption only keys', async () => {
+  const { loadConfig } = await import('./config.js');
+  const xml = readFileSync(process.env.SAML_IDP_METADATA_FILE, 'utf8');
+  const file = join(dir, 'key-use.xml');
+  const env = { ...process.env, SAML_IDP_METADATA_FILE: file };
+  writeFileSync(file, xml.replace(' use="signing"', ''));
+  assert.equal(loadConfig(env).saml.signingKeys.length, 1);
+  writeFileSync(file, xml.replace('use="signing"', 'use="encryption"'));
+  assert.throws(() => loadConfig(env), /signing certificate/);
+});
+
 test('publishes canonical SAML metadata and keeps the OIDC callback unavailable', async () => {
   const metadata = await fetch(`${base}/auth/saml/metadata`);
   assert.equal(metadata.status, 200);
