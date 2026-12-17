@@ -271,7 +271,7 @@ const localBackupActions = [
   { recovery: true, icon: 'History', title: 'backup.recoveryTitle', description: 'backup.previous' },
 ];
 
-export function BackupPanel({ onRestored, canAdminister = false, section, onSection }) {
+export function BackupPanel({ onRestored, canAdminister = false, section, onSection, initialStorageId }) {
   const t = useT();
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -376,9 +376,12 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
           <button type="button" className="ghost" onClick={back} disabled={busy}>{t('common.cancel')}</button>
         </div>
       </section>}
-      {!preview && section === 'b2' && (canAdminister
-        ? <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote} />
-        : <p className="muted small">{t('b2.setup')}</p>)}
+      {section === 'b2' && <div hidden={Boolean(preview)}>
+        {canAdminister
+          ? <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote}
+            onStorage={() => onSection('storage')} initialStorageId={initialStorageId} />
+          : <p className="muted small">{t('b2.setup')}</p>}
+      </div>}
       {!preview && action?.restore &&
         <div className="form backup-password">
           <p>{t('settingsPage.restoreHint')}</p>
@@ -410,6 +413,8 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
         ))}
         {canAdminister && <section className="backup-other">
           <h3>{t('backup.automatic')}</h3>
+          <BackupRow icon="HardDrive" title={t('settingsPage.storage')} description={t('b2.manageTargets')}
+            disabled={busy} onClick={() => onSection('storage')} />
           <BackupRow icon="Cloud" title={t('settingsPage.b2')} description={t('backup.cloud')}
             disabled={busy} onClick={() => onSection('b2')} />
         </section>}

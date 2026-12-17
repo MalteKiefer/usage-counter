@@ -1,10 +1,13 @@
 """Private loopback fixtures, no provider accounts, cloud storage or host credentials."""
 
 import base64
+import io
 import json
 import os
 import socket
+import socketserver
 import ssl
+import stat
 import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -227,6 +230,8 @@ def https_server(tmp_path, monkeypatch):
         def request_fixture(self):
             data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             calls.append((self.command, self.path, self.headers, data))
+            if hasattr(self.server, "respond"):
+                return self.server.respond(self, data)
             status = {"PROPFIND": 207, "MKCOL": 405, "PUT": 201, "GET": 200}[self.command]
             self.send_response(self.server.code or status)
             if self.server.code == 302:
@@ -235,7 +240,7 @@ def https_server(tmp_path, monkeypatch):
             if self.command == "GET":
                 self.wfile.write(DATA)
 
-        do_PROPFIND = do_MKCOL = do_PUT = do_GET = request_fixture
+        do_PROPFIND = do_MKCOL = do_PUT = do_GET = do_HEAD = do_DELETE = request_fixture
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Dav) as server:
         server.socket = server_tls.wrap_socket(server.socket, server_side=True)
@@ -284,13 +289,16 @@ def test_webdav_pinned_tls_and_auth(https_server):
         storage.test_storage(config)
 
 
-def test_sftp_host_key_pin_before_authentication_and_exclusive_write(tmp_path, monkeypatch):
+@pytest.fixture
+def sftp_server(monkeypatch):
+    """Real password and host key handshake, in-memory SFTP namespace."""
     import paramiko
 
     logins = []
     server_key = paramiko.ECDSAKey.generate()
-    directory = tmp_path / "usage-documents"
-    file = directory / KEY
+    folders = {"."}
+    files = {}
+    symlinks = set()
 
     class Server(paramiko.ServerInterface):
         def check_auth_password(self, username, password):
@@ -305,71 +313,85 @@ def test_sftp_host_key_pin_before_authentication_and_exclusive_write(tmp_path, m
             )
 
     class Files(paramiko.SFTPServerInterface):
-        def stat(self, path):
-            return (
-                paramiko.SFTPAttributes.from_stat(tmp_path.stat()) if path == "." else paramiko.SFTP_NO_SUCH_FILE
-            )
-
         def lstat(self, path):
-            assert path == "./usage-documents"
-            if not directory.exists():
+            item = paramiko.SFTPAttributes()
+            item.filename = path.rsplit("/", 1)[-1]
+            if path in symlinks:
+                item.st_mode = stat.S_IFLNK
+            elif path in folders:
+                item.st_mode = stat.S_IFDIR
+            elif path in files:
+                item.st_mode = stat.S_IFREG
+                item.st_size = len(files[path].getvalue())
+            else:
                 return paramiko.SFTP_NO_SUCH_FILE
-            return paramiko.SFTPAttributes.from_stat(directory.stat())
+            return item
+
+        stat = lstat
+
+        def list_folder(self, path):
+            return [self.lstat(p) for p in list(files) if p.rsplit("/", 1)[0] == path]
 
         def mkdir(self, path, attr):
-            assert path == "./usage-documents" and attr.st_mode == 0o700
-            directory.mkdir(mode=attr.st_mode)
+            assert attr.st_mode == 0o700
+            if path.rsplit("/", 1)[0] not in folders:
+                return paramiko.SFTP_NO_SUCH_FILE
+            folders.add(path)
             return paramiko.SFTP_OK
 
         def open(self, path, flags, attr):
-            assert path == "./usage-documents/" + KEY
             handle = paramiko.SFTPHandle(flags)
             if flags & os.O_CREAT:
-                if not flags & os.O_EXCL or flags & os.O_TRUNC or file.exists():
+                if not flags & os.O_EXCL or flags & os.O_TRUNC or path in files:
                     return paramiko.SFTP_FAILURE
-                handle.writefile = file.open("xb")
+                if path.rsplit("/", 1)[0] not in folders:
+                    return paramiko.SFTP_NO_SUCH_FILE
+                files[path] = io.BytesIO()
+                handle.writefile = files[path]
+                handle.close = lambda: None
+            elif path in files:
+                handle.readfile = io.BytesIO(files[path].getvalue())
             else:
-                handle.readfile = file.open("rb")
+                return paramiko.SFTP_NO_SUCH_FILE
             return handle
 
-    stop = threading.Event()
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        listener.settimeout(0.1)
+        def remove(self, path):
+            return paramiko.SFTP_OK if files.pop(path, None) is not None else paramiko.SFTP_NO_SUCH_FILE
 
-        def serve():
-            while not stop.is_set():
-                try:
-                    peer, _ = listener.accept()
-                except TimeoutError:
-                    continue
-                with peer, paramiko.Transport(peer) as server:
-                    server.add_server_key(server_key)
-                    server.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
-                    server.start_server(server=Server())
-                    while server.is_active() and not stop.wait(0.01):
-                        pass
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            with paramiko.Transport(self.request) as server:
+                server.add_server_key(server_key)
+                server.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
+                server.start_server(server=Server())
+                server.join(timeout=30)
 
-        worker = threading.Thread(target=serve, daemon=True)
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as listener:
+        worker = threading.Thread(target=listener.serve_forever, args=(0.05,), daemon=True)
         worker.start()
         monkeypatch.setattr(storage, "_resolve", lambda host, port: "127.0.0.1")
-        config = {**SFTP, "port": listener.getsockname()[1]}
+        config = {**SFTP, "port": listener.server_address[1], "hostKey": server_key.fingerprint}
         try:
-            with pytest.raises(ApiError, match="storage.auth"):
-                storage.test_storage(config)
-            assert not logins
-            config["hostKey"] = server_key.fingerprint
-            with pytest.raises(ApiError, match="storage.auth"):
-                storage.test_storage({**config, "password": "wrong"})
-            storage.test_storage(config)
-            assert not list(tmp_path.iterdir())
-            storage.put(config, KEY, DATA)
-            assert file.read_bytes() == DATA
-            with pytest.raises(ApiError):
-                storage.put(config, KEY, b"different ciphertext")
-            assert storage.get(config, KEY, len(DATA)) == DATA
+            yield config, files, folders, symlinks, logins
         finally:
-            stop.set()
-            worker.join(timeout=3)
-            assert not worker.is_alive()
+            listener.shutdown()
+            worker.join()
+
+
+def test_sftp_host_key_pin_before_authentication_and_exclusive_write(sftp_server):
+    config, files, folders, symlinks, logins = sftp_server
+    with pytest.raises(ApiError, match="storage.auth"):
+        storage.test_storage({**config, "hostKey": SFTP["hostKey"]})
+    assert not logins
+    with pytest.raises(ApiError, match="storage.auth"):
+        storage.test_storage({**config, "password": "wrong"})
+    storage.test_storage(config)
+    assert not files and folders == {"."}
+    storage.put(config, KEY, DATA)
+    assert files["./usage-documents/" + KEY].getvalue() == DATA
+    with pytest.raises(ApiError):
+        storage.put(config, KEY, b"different ciphertext")
+    assert storage.get(config, KEY, len(DATA)) == DATA
+    symlinks.add("./usage-documents")
+    with pytest.raises(ApiError):
+        storage.get(config, KEY, len(DATA))

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { errorText, fetchB2Jobs, runB2Job } from '../api.js';
 import { useT } from '../i18n.js';
+import { jobLocation } from '../lib/backupJobs.js';
 import { fmt, fmtDateTime } from '../lib/format.js';
 import { confirm } from './ConfirmDialog.jsx';
 import B2Settings from './B2Settings.jsx';
@@ -11,6 +12,7 @@ import './B2Backups.css';
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const errorCodes = new Set([
   'B2_CONFIG', 'B2_SECRET', 'B2_UNINITIALIZED', 'B2_LOCKED', 'B2_PASSWORD', 'B2_SNAPSHOT', 'B2_LIMIT',
+  'storage.disabled', 'storage.invalid', 'storage.auth', 'storage.unavailable',
   'b2.invalid', 'b2.unavailable', 'b2.previewChanged', 'b2.failed', 'b2.busy', 'b2.secret',
 ]);
 
@@ -20,7 +22,7 @@ function localDate(value) {
   return fmtDateTime(date.toISOString().slice(0, 16) + 'Z', zone);
 }
 
-export default function B2Backups({ busy, setBusy, onInspect, onStorageBack }) {
+export default function B2Backups({ busy, setBusy, onInspect, onStorageBack, onStorage, initialStorageId }) {
   const t = useT();
   const [status, setStatus] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -60,9 +62,10 @@ export default function B2Backups({ busy, setBusy, onInspect, onStorageBack }) {
     {!status && !failure && <p role="status">{t('app.loading')}</p>}
     {(status?.available === false || failure?.code === 'auth.adminRequired') && <p className="muted">{t('b2.setup')}</p>}
     {status?.available &&
-      <B2Settings status={status} onStorageBack={onStorageBack} disabled={busy || status.busy || Boolean(failure)}
+      <B2Settings status={status} onStorageBack={onStorageBack} onStorage={onStorage} initialStorageId={initialStorageId}
+        disabled={busy || status.busy || Boolean(failure)}
         busy={busy} setBusy={setBusy} refresh={refresh}
-        renderJob={(job, controls) => <B2Job key={JSON.stringify([job.id, job.bucket, job.prefix, job.region, job.tenant])}
+        renderJob={(job, controls) => <B2Job key={JSON.stringify([job.id, job.storageId, job.enabled, job.bucket, job.prefix, job.region, job.tenant])}
           job={job} disabled={busy || status.busy || Boolean(failure)}
           setBusy={setBusy} refresh={refresh} onInspect={onInspect} controls={controls} />} />}
   </section>;
@@ -77,8 +80,10 @@ function B2Job({ job, disabled, setBusy, refresh, onInspect, controls }) {
   const [snapshotId, setSnapshotId] = useState('');
   const [prune, setPrune] = useState(null);
   const running = pending || job.busy;
-  const locked = disabled || Boolean(running);
-  const destination = [job.tenant, job.bucket, job.prefix].filter(Boolean).join(' / ');
+  const paused = job.enabled === false;
+  const locked = paused || disabled || Boolean(running);
+  const destination = jobLocation(job, t);
+  const provider = t('storage.' + (job.provider || 'b2'));
   const selected = snapshots?.find((item) => item.id === snapshotId);
 
   async function run(action) {
@@ -102,7 +107,7 @@ function B2Job({ job, disabled, setBusy, refresh, onInspect, controls }) {
     }
     try {
       if (action === 'restore') {
-        const name = `Backblaze B2 · ${job.id} · ${destination} · ${localDate(selected.time)} · ${snapshotId}`;
+        const name = `${job.id} · ${destination} · ${localDate(selected.time)} · ${snapshotId}`;
         await onInspect(name, () => runB2Job(job.id, action, { snapshotId }));
       } else {
         const body = action === 'prune' ? { previewId: prune.previewId, confirm: 'prune' } : {};
@@ -131,27 +136,34 @@ function B2Job({ job, disabled, setBusy, refresh, onInspect, controls }) {
   }
 
   const schedule = job.intervalHours > 0 ? t('b2.schedule', { hours: fmt(job.intervalHours) }) : t('b2.manual');
+  const targetName = job.storageId ? job.storageName : [job.tenant, job.bucketLabel || job.bucket].filter(Boolean).join(' / ');
+  let status;
+  if (paused) status = <span className="b2-status">{t('b2.paused')}</span>;
+  else if (running) status = <span className="b2-status">{t('b2.running', { action: t('b2.action.' + running) })}</span>;
+  else if (job.lastError || job.overdue) {
+    status = <span className="b2-status danger-text">{t(job.overdue ? 'b2.late' : 'b2.failed')}</span>;
+  } else if (job.lastSuccess != null) {
+    status = <span className="b2-status b2-ok"><Icon name="Check" size={13} />{t('b2.success')}</span>;
+  }
   return <details className="backup-choice" aria-busy={Boolean(running)}>
-    <BackupRow icon="CalendarClock" title={job.id}
-      description={[job.tenant, job.bucketLabel || job.bucket, schedule].filter(Boolean).join(' · ')}>
-      {running ? <span className="b2-status">{t('b2.running', { action: t('b2.action.' + running) })}</span>
-        : job.lastError || job.overdue ? <span className="b2-status danger-text">{t(job.overdue ? 'b2.late' : 'b2.failed')}</span>
-          : job.lastSuccess != null && <span className="b2-status b2-ok">
-            <Icon name="Check" size={13} />{t('b2.success')}
-          </span>}
+    <BackupRow icon="CalendarClock" title={job.id} description={[provider, targetName, schedule].filter(Boolean).join(' · ')}>
+      {status}
     </BackupRow>
     <div className="b2-job">
       <dl className="b2-facts">
-        <div><dt>{t('b2.bucket')}</dt><dd>{job.bucketLabel && job.bucketLabel !== job.bucket && <>{job.bucketLabel} · </>}{job.bucket}</dd></div>
+        {job.storageId ? <div><dt>{t('b2.destination')}</dt><dd>{job.storageName}</dd></div>
+          : <div><dt>{t('b2.bucket')}</dt><dd>{job.bucketLabel && job.bucketLabel !== job.bucket && <>{job.bucketLabel} · </>}{job.bucket}</dd></div>}
         <div><dt>{t('b2.prefix')}</dt><dd>{job.prefix || '/'}</dd></div>
-        <div><dt>{t('b2.region')}</dt><dd>{job.region || '—'}</dd></div>
+        {job.storageId ? <div><dt>{t('storage.provider')}</dt><dd>{provider}</dd></div>
+          : <div><dt>{t('b2.region')}</dt><dd>{job.region || '—'}</dd></div>}
         <div><dt>{t('b2.lastSuccess')}</dt><dd>{localDate(job.lastSuccess)}</dd></div>
-        <div><dt>{t('b2.nextRun')}</dt><dd>{localDate(job.nextRun)}</dd></div>
+        <div><dt>{t('b2.nextRun')}</dt><dd>{paused ? t('b2.paused') : localDate(job.nextRun)}</dd></div>
         <div><dt>{t('b2.lastAction')}</dt><dd>{job.lastAction
           ? `${t('b2.action.' + job.lastAction)} · ${localDate(job.lastAt)}` : '—'}</dd></div>
       </dl>
-      {job.overdue && <p className="banner error" role="alert">{t('b2.overdue')}</p>}
-      {job.lastError && <p className="danger-text">
+      {paused && <p className="muted">{t('b2.pausedHint')}</p>}
+      {!paused && job.overdue && <p className="banner error" role="alert">{t('b2.overdue')}</p>}
+      {!paused && job.lastError && <p className="danger-text">
         {errorCodes.has(job.lastError)
           ? t((job.lastError.startsWith('B2_') ? 'b2.' : 'err.') + job.lastError)
           : t('b2.lastFailed')}

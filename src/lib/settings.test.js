@@ -19,14 +19,14 @@ test('search and navigation only expose the current role’s settings', () => {
   assert.deepEqual(filterSettings(reader, 'Rechnung', de), []);
   assert.deepEqual(filterSettings(anonymous, 'Rechnung', de), ['documents']);
   assert.deepEqual(filterSettings(anonymous, 'WebDAV', de), []);
-  assert.deepEqual(filterSettings(admin, 'WebDAV', de), ['storage']);
+  assert.deepEqual(filterSettings(admin, 'WebDAV', de), ['storage', 'b2']);
 });
 
 test('settings search matches several localized terms, including unaccented names', () => {
   assert.deepEqual(filterSettings(admin, '  ZAHLER  garten ', de), ['meters']);
   assert.deepEqual(filterSettings(admin, 'Gartenzaehler', de), ['meters']);
   assert.deepEqual(filterSettings(admin, 'Verwaltung SAML', de), ['access']);
-  assert.deepEqual(filterSettings(admin, 'buckets', translator('en')), ['b2']);
+  assert.deepEqual(filterSettings(admin, 'buckets', translator('en')), ['storage', 'b2']);
   for (const section of Object.keys(SETTINGS)) {
     for (const lang of ['de', 'en']) {
       const t = translator(lang);

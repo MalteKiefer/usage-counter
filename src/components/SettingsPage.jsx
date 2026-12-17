@@ -109,6 +109,7 @@ export default function SettingsPage(props) {
   const [menu, setMenu] = useState(() => section === 'appearance' && mobileSettings());
   const [detail, setDetail] = useState(null);
   const [csv, setCsv] = useState(false);
+  const [jobTarget, setJobTarget] = useState(null);
   const [draft, setDraft] = useState(prefs);
   const [spacing, setSpacing] = useState(density);
   const changed = spacing !== density || Object.keys(prefs).some((key) => prefs[key] !== draft[key]);
@@ -145,7 +146,8 @@ export default function SettingsPage(props) {
     setMenu(false);
     setQuery('');
     setCsv(false);
-    onSection(key, id);
+    setJobTarget(key === 'b2' ? id : null);
+    onSection(key, key === 'b2' ? undefined : id);
   }
 
   function back() {
@@ -206,9 +208,9 @@ export default function SettingsPage(props) {
               {active === 'documents' && <DocumentLibrary key={object?.id} object={object} meters={meters}
                 preferredMeterId={props.documentMeterId} stale={dataStale} onApplied={props.onDocumentApplied}
                 defaultCurrency={prefs.currency} onStorage={canAdminister ? () => select('storage') : undefined} />}
-              {active === 'storage' && <StorageSettings stale={dataStale} />}
+              {active === 'storage' && <StorageSettings stale={dataStale} onCreateJob={(id) => select('b2', id)} />}
               {(active === 'backup' || active === 'b2') && <BackupPanel key={active} section={active}
-                onSection={select} onRestored={onRestored} canAdminister={canAdminister} />}
+                onSection={select} initialStorageId={jobTarget} onRestored={onRestored} canAdminister={canAdminister} />}
               {((active === 'backup' && !detail) || csv) && object && <ReadingCsv key={object.id} initialOpen={csv}
                 object={object} canRecord={canRecord} onImported={onImported} />}
               {active === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}

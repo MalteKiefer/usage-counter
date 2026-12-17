@@ -1,4 +1,4 @@
-"""Document destinations. Credentials stay in the local vault, separate from portable ledger data."""
+"""Shared document and backup destinations. Credentials stay in the local vault, separate from portable ledger data."""
 
 import secrets
 from contextlib import contextmanager
@@ -9,11 +9,12 @@ from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import b2_config
 from . import document_storage as transport
 from .b2_restic import B2Error
 from .core import audit, fail, reauthorize, require_admin, transaction
 
-router = APIRouter(prefix="/api/admin/storage", tags=["Document storage"])
+router = APIRouter(prefix="/api/admin/storage", tags=["Storage destinations"])
 Identifier = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 Provider = Literal["b2", "s3", "sftp", "webdav", "dropbox"]
 SECRETS = {
@@ -26,9 +27,8 @@ SECRETS = {
     "refreshToken",
     "accessToken",
 }
-TARGETS = (
-    """SELECT t.*, EXISTS(SELECT 1 FROM documents d WHERE d.storage_id=t.id) AS linked FROM storage_targets t"""
-)
+TARGETS = """SELECT t.*, (EXISTS(SELECT 1 FROM documents d WHERE d.storage_id=t.id)
+                   OR EXISTS(SELECT 1 FROM b2_jobs j WHERE j.storage_id=t.id)) AS linked FROM storage_targets t"""
 
 
 class TargetInfo(BaseModel):
@@ -86,9 +86,7 @@ def _purpose(id, provider):
 
 def _open(request, row):
     with vault_errors():
-        return request.app.state.b2.vault.open(
-            request.state.db, _purpose(row["id"], row["provider"]), row["config"]
-        )
+        return request.app.state.b2.vault.storage(request.state.db, row)
 
 
 def _redact(config):
@@ -152,12 +150,6 @@ def _resolve(request, provider, config):
             "prefix": config.get("prefix", "usage-documents"),
         }
     )
-    for job in db.execute(
-        "SELECT j.prefix FROM b2_jobs j JOIN b2_buckets b ON b.id=j.bucket_id WHERE b.name=%s", (bucket["name"],)
-    ):
-        a, b = job[0] + "/", resolved["prefix"] + "/"
-        if a.startswith(b) or b.startswith(a):
-            fail(409, "b2.overlap")
     return resolved
 
 
@@ -179,6 +171,16 @@ def _merge(previous, new, provider):
 
 def _save(request, body, current_id=None):
     require_admin(request, named=True)
+    lock = request.app.state.recovery_lock
+    if not lock.acquire(blocking=False):
+        fail(429, "b2.busy")
+    try:
+        return _save_locked(request, body, current_id)
+    finally:
+        lock.release()
+
+
+def _save_locked(request, body, current_id):
     name = body.name.strip()
     if not name or not name.isprintable():
         fail(422, "storage.invalid")
@@ -199,6 +201,12 @@ def _save(request, body, current_id=None):
         elif db.execute("SELECT count(*) FROM storage_targets").fetchone()[0] >= 64:
             fail(422, "storage.invalid")
         validated = _resolve(request, body.provider, config)
+        try:
+            b2_config.check_document_location(db, request.app.state.b2.vault, body.provider, validated)
+        except B2Error as exc:
+            if str(exc) == "b2.overlap":
+                fail(409, "b2.overlap")
+            raise
         if body.provider == "b2":
             config = {"bucketId": config["bucketId"], "prefix": validated["prefix"]}
         else:
@@ -213,6 +221,7 @@ def _save(request, body, current_id=None):
                           prefix=excluded.prefix,config=excluded.config,enabled=excluded.enabled""",
             (id, name, body.provider, config.get("bucketId"), config["prefix"], sealed, body.enabled),
         )
+        request.app.state.b2.plans.clear()
         audit(request, "storage.update" if current_id else "storage.create")
         return _public(request, _row(request, id))
 

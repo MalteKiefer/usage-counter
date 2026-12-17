@@ -1,4 +1,4 @@
-"""Persistent B2 destinations. No secret fields are selected for the status API."""
+"""Persistent backup jobs and destinations. No secret fields are selected for the status API."""
 
 import hashlib
 import json
@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -26,11 +27,15 @@ POLICY = {
 LEGACY_FILES = ("keyIdFile", "applicationKeyFile", "passwordFile")
 
 JOBS = """
-SELECT j.id, j.prefix, j.bucket_id AS "bucketId", b.name AS bucket, b.label AS "bucketLabel",
-    a.id AS "accountId", a.region, a.name AS tenant, j.interval_hours AS "intervalHours",
-    j.keep_last AS "keepLast", j.keep_daily AS "keepDaily", j.keep_weekly AS "keepWeekly",
-    j.keep_monthly AS "keepMonthly", j.auto_prune AS "autoPrune"
-FROM b2_jobs j JOIN b2_buckets b ON b.id=j.bucket_id JOIN b2_accounts a ON a.id=b.account_id
+SELECT j.id, j.prefix, j.bucket_id AS "bucketId", j.storage_id AS "storageId",
+    t.name AS "storageName", COALESCE(t.provider,'b2') AS provider, COALESCE(t.enabled,true) AS enabled,
+    COALESCE(b.name,'') AS bucket, COALESCE(b.label,'') AS "bucketLabel",
+    a.id AS "accountId", COALESCE(a.region,'') AS region, COALESCE(a.name,t.name) AS tenant,
+    j.interval_hours AS "intervalHours", j.keep_last AS "keepLast", j.keep_daily AS "keepDaily",
+    j.keep_weekly AS "keepWeekly", j.keep_monthly AS "keepMonthly", j.auto_prune AS "autoPrune"
+FROM b2_jobs j LEFT JOIN storage_targets t ON t.id=j.storage_id
+LEFT JOIN b2_buckets b ON b.id=COALESCE(j.bucket_id,t.bucket_id)
+LEFT JOIN b2_accounts a ON a.id=b.account_id
 """
 
 
@@ -131,6 +136,9 @@ class Vault:
         require(row)
         return self.open(db, "account:" + account_id, row[0])
 
+    def storage(self, db, row):
+        return self.open(db, f"document-target:{row['id']}:{row['provider']}", row["config"])
+
     def password(self, db, job_id):
         row = db.execute("SELECT password FROM b2_jobs WHERE id=%s", (job_id,)).fetchone()
         require(row)
@@ -140,6 +148,8 @@ class Vault:
 def target(job):
     # Preserve the schedule and last known success recorded by previous installations.
     labels = [job[key] for key in ("id", "region", "bucket", "prefix")]
+    if job.get("storageId"):
+        labels.append(job["storageId"])
     return hashlib.sha256(json.dumps(labels, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -168,41 +178,99 @@ def add_bucket(db, account_id, name, label):
     return bucket_id
 
 
-def check_document_prefix(db, bucket, prefix):
-    targets = db.execute(
-        """SELECT t.prefix FROM storage_targets t JOIN b2_buckets b ON b.id=t.bucket_id
-           WHERE b.name=%s""",
-        (bucket,),
+def _location(provider, config, prefix):
+    """Match nested paths across aliases as well as jobs on the same destination."""
+    base = ""
+    if provider == "b2":
+        group = (provider, config["bucket"])
+    elif provider == "s3":
+        group = (provider, config.get("endpoint", "aws").removesuffix(":443"), config["bucket"])
+    elif provider == "webdav":
+        url = urlsplit(config["endpoint"])
+        group = (provider, url.hostname, url.port or 443)
+        base = unquote(url.path)
+    elif provider == "sftp":
+        group = (provider, config["host"], config["port"])
+        base = config.get("directory", "")
+    else:
+        # Dropbox app tokens do not reveal a stable namespace without a network request.
+        group = (provider,)
+    return group, (base.rstrip("/") + "/" + prefix + "/").casefold()
+
+
+def _disjoint(left, right):
+    group, path = left
+    other, candidate = right
+    require(group != other or not (path.startswith(candidate) or candidate.startswith(path)), "b2.overlap")
+
+
+def _storage(db, vault, provider):
+    rows = db.execute(
+        """SELECT t.id,t.provider,t.prefix,t.config,t.enabled,b.name AS bucket
+                        FROM storage_targets t LEFT JOIN b2_buckets b ON b.id=t.bucket_id
+                        WHERE t.provider=%s""",
+        (provider,),
     )
-    for row in targets:
-        a, b = prefix + "/", row[0] + "/"
-        require(not (a.startswith(b) or b.startswith(a)), "b2.overlap")
+    return {
+        r["id"]: ({"bucket": r["bucket"]} if provider == "b2" else vault.storage(db, r), r["prefix"]) for r in rows
+    }
+
+
+def _job_location(job, targets):
+    settings = job if job["provider"] == "b2" else targets[job["storageId"]][0]
+    return _location(job["provider"], settings, job["prefix"])
+
+
+def check_document_location(db, vault, provider, settings):
+    location = _location(provider, settings, settings["prefix"])
+    matching = [j for j in jobs(db) if j["provider"] == provider]
+    if matching:
+        targets = _storage(db, vault, provider)
+        for job in matching:
+            _disjoint(location, _job_location(job, targets))
 
 
 def save_job(db, vault, values, current=None):
-    require(not (values.keys() - (POLICY.keys() | {"id", "bucketId", "prefix", "password"})))
+    require(not (values.keys() - (POLICY.keys() | {"id", "bucketId", "storageId", "prefix", "password"})))
     job = {**POLICY, **(current or {}), **values}
     job_id = text(job.get("id"), 64)
     require(JOB_ID.fullmatch(job_id))
-    bucket_id = text(job.get("bucketId"))
+    bucket_id = job.get("bucketId")
+    storage_id = job.get("storageId")
+    require((bucket_id is None) != (storage_id is None))
     prefix = text(job.get("prefix"), 256)
     require(valid_prefix(prefix))
     if current:
-        require(all(current[key] == job[key] for key in ("id", "bucketId", "prefix")))
-    bucket = db.execute("SELECT account_id,name FROM b2_buckets WHERE id=%s", (bucket_id,)).fetchone()
-    require(bucket)
-    check_document_prefix(db, bucket["name"], prefix)
+        require(all(current[key] == job[key] for key in ("id", "bucketId", "storageId", "prefix")))
+    provider = "b2"
+    actual_bucket = bucket_id
+    if storage_id is not None:
+        selected = db.execute(
+            "SELECT provider,bucket_id,enabled FROM storage_targets WHERE id=%s", (text(storage_id),)
+        ).fetchone()
+        require(selected)
+        require(current or selected["enabled"], "storage.disabled")
+        provider, actual_bucket = selected["provider"], selected["bucket_id"]
+    targets = _storage(db, vault, provider)
+    if provider == "b2":
+        bucket = db.execute(
+            "SELECT account_id,name FROM b2_buckets WHERE id=%s", (text(actual_bucket),)
+        ).fetchone()
+        require(bucket)
+        settings = {"bucket": bucket["name"]}
+    else:
+        settings = targets[storage_id][0]
+    location = _location(provider, settings, prefix)
+    for config, doc_prefix in targets.values():
+        _disjoint(location, _location(provider, config, doc_prefix))
     others = jobs(db)
     require(current or len(others) < 64)
     for other in others:
         if current and other["id"] == job_id:
             continue
-        a, b = prefix + "/", other["prefix"] + "/"
-        require(
-            other["id"] != job_id
-            and (other["bucket"] != bucket["name"] or not (a.startswith(b) or b.startswith(a))),
-            "b2.overlap",
-        )
+        require(other["id"] != job_id, "b2.overlap")
+        if other["provider"] == provider:
+            _disjoint(location, _job_location(other, targets))
     for field in POLICY:
         value = job[field]
         if field == "autoPrune":
@@ -214,8 +282,9 @@ def save_job(db, vault, values, current=None):
             )
     if not current or "password" in values:
         password = text(values.get("password"), 4096)
+        credentials = vault.account(db, bucket[0])[:2] if provider == "b2" else settings.values()
         require(
-            len(password) >= 16 and len(set(password)) >= 4 and password not in vault.account(db, bucket[0])[:2],
+            len(password) >= 16 and len(set(password)) >= 4 and password not in credentials,
             "b2.password",
         )
         sealed = vault.seal(db, "job:" + job_id, password)
@@ -230,7 +299,9 @@ def save_job(db, vault, values, current=None):
         )
     else:
         db.execute(
-            "INSERT INTO b2_jobs VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (job_id, bucket_id, prefix, *params)
+            """INSERT INTO b2_jobs(id,bucket_id,prefix,password,interval_hours,keep_last,keep_daily,keep_weekly,
+                      keep_monthly,auto_prune,storage_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (job_id, bucket_id, prefix, *params, storage_id),
         )
     return job_id
 

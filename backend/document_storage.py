@@ -13,6 +13,7 @@ import socket
 import ssl
 import stat
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
@@ -165,7 +166,7 @@ def _auth(username, password):
     return "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
 
 
-def _http(method, url, headers, body=None, *, limit=_META_LIMIT, accepted=(200,)):
+def _response(method, url, headers, body=None, *, limit=_META_LIMIT):
     """Single request over verified TLS. No redirects, proxies, cookies or response logging."""
     target = urlsplit(url)
     port = target.port or 443
@@ -179,18 +180,24 @@ def _http(method, url, headers, body=None, *, limit=_META_LIMIT, accepted=(200,)
             sock.settimeout(12)
             sock.connect((ip, port))
             client.sock = context.wrap_socket(sock, server_hostname=target.hostname)
-            client.request(method, target.path, body, {**headers, "host": target.netloc})
+            uri = target.path + ("?" + target.query if target.query else "")
+            client.request(method, uri, body, {**headers, "host": target.netloc})
             with client.getresponse() as response:
                 if response.status in (401, 403):
                     fail(502, "storage.auth")
-                if response.status not in accepted:
-                    fail(502, "storage.unavailable")
                 result = response.read(limit + 1)
-                if len(result) > limit:
+                if len(result) > limit or response.length:
                     fail(502, "storage.integrity")
-                return result
+                return response.status, response.headers, result
     finally:
         client.close()
+
+
+def _http(method, url, headers, body=None, *, limit=_META_LIMIT, accepted=(200,)):
+    status, _, result = _response(method, url, headers, body, limit=limit)
+    if status not in accepted:
+        fail(502, "storage.unavailable")
+    return result
 
 
 def _sign(cfg, method, url, body, now):
@@ -207,7 +214,7 @@ def _sign(cfg, method, url, body, now):
         headers["if-none-match"] = "*"
     names = ";".join(sorted(headers))
     canonical = "".join(f"{key}:{headers[key]}\n" for key in sorted(headers))
-    request = f"{method}\n{target.path}\n\n{canonical}\n{names}\n{digest}"
+    request = f"{method}\n{target.path}\n{target.query}\n{canonical}\n{names}\n{digest}"
     to_sign = f"AWS4-HMAC-SHA256\n{now}\n{scope}\n{hashlib.sha256(request.encode()).hexdigest()}"
     key = ("AWS4" + cfg["secretAccessKey"]).encode()
     for part in (day, region, "s3", "aws4_request"):
@@ -250,7 +257,7 @@ def _webdav(cfg, path, body, limit):
     return _http("PUT", f"{cfg['endpoint']}/{path}", headers, body, accepted=(201,))
 
 
-def _dropbox(cfg, path, body, limit):
+def _dropbox_auth(cfg):
     token = cfg.get("accessToken")
     if not token:
         response = _http(
@@ -265,7 +272,11 @@ def _dropbox(cfg, path, body, limit):
         token = json.loads(response)["access_token"]
         if not isinstance(token, str) or not re.fullmatch("[!-~]{1,4096}", token):
             fail(502, "storage.auth")
-    headers = {"Authorization": "Bearer " + token}
+    return {"Authorization": "Bearer " + token}
+
+
+def _dropbox(cfg, path, body, limit):
+    headers = _dropbox_auth(cfg)
     if not path:
         return _http("POST", "https://api.dropboxapi.com/2/users/get_current_account", headers)
     args = {"path": "/" + path}
@@ -277,32 +288,33 @@ def _dropbox(cfg, path, body, limit):
     return _http("POST", f"https://content.dropboxapi.com/2/files/{route}", headers, body, limit=limit)
 
 
-def _sftp_files(client, cfg, path, body, limit):
-    base = cfg.get("directory", ".")
-    if not path:
-        if not stat.S_ISDIR(client.stat(base).st_mode):
-            fail(502, "storage.unavailable")
-        return
-    target = posixpath.join(base, path)
-    if body is None:
-        with client.open(target, "rb") as stream:
-            return stream.read(limit + 1)
-    directory = base
-    for component in cfg["prefix"].split("/"):
+def _sftp_folder(client, cfg, folder, *, create=False):
+    """Walk the existing base and each application folder without accepting symlinks."""
+    base = cfg.get("directory")
+    directory = "/" if base else "."
+    if not stat.S_ISDIR(client.stat(directory).st_mode):
+        fail(502, "storage.unavailable")
+    parents = base.strip("/").split("/") if base and base != "/" else []
+    for index, component in enumerate(parents + (folder.split("/") if folder else [])):
         directory = posixpath.join(directory, component)
         try:
             attributes = client.lstat(directory)
         except FileNotFoundError:
-            client.mkdir(directory, mode=0o700)
+            if not create or index < len(parents):
+                raise
+            try:
+                client.mkdir(directory, mode=0o700)
+            except OSError:
+                # Another upload may have created the directory. Recheck its type below.
+                pass
             attributes = client.lstat(directory)
         if not stat.S_ISDIR(attributes.st_mode):
             fail(502, "storage.unavailable")
-    # x+ requests exclusive creation and write access without truncation.
-    with client.open(target, "x+b") as stream:
-        stream.write(body)
+    return directory
 
 
-def _sftp(cfg, path, body, limit):
+@contextmanager
+def _sftp_client(cfg, *, timeout=30):
     import paramiko
 
     ip = _resolve(cfg["host"], cfg["port"])
@@ -314,7 +326,7 @@ def _sftp(cfg, path, body, limit):
             with paramiko.Transport(sock) as connection:
                 connection.set_log_channel("usage.storage.ssh")
                 connection.banner_timeout = connection.auth_timeout = connection.channel_timeout = 12
-                deadline = threading.Timer(30, connection.close)
+                deadline = threading.Timer(timeout, connection.close)
                 deadline.daemon = True
                 deadline.start()
                 try:
@@ -327,13 +339,30 @@ def _sftp(cfg, path, body, limit):
                         fail(502, "storage.auth")
                     with connection.open_sftp_client() as client:
                         client.get_channel().settimeout(12)
-                        return _sftp_files(client, cfg, path, body, limit)
+                        yield client
                 finally:
                     deadline.cancel()
     except paramiko.AuthenticationException:
         fail(502, "storage.auth")
     except paramiko.SSHException, paramiko.SFTPError, EOFError:
         fail(502, "storage.unavailable")
+
+
+def _sftp(cfg, path, body, limit):
+    with _sftp_client(cfg) as client:
+        folder, name = posixpath.split(path or "")
+        directory = _sftp_folder(client, cfg, folder, create=body is not None)
+        if not path:
+            return
+        target = posixpath.join(directory, name)
+        if body is None:
+            if not stat.S_ISREG(client.lstat(target).st_mode):
+                fail(502, "storage.unavailable")
+            with client.open(target, "rb") as stream:
+                return stream.read(limit + 1)
+        # x+ requests exclusive creation and write access without truncation.
+        with client.open(target, "x+b") as stream:
+            stream.write(body)
 
 
 def _transfer(config, key=None, data=None, limit=_META_LIMIT):
