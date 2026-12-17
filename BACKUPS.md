@@ -158,6 +158,37 @@ docker compose exec -T db pg_restore --list < "$out/usage.dump"
 
 Encrypt the dump before moving it off the host. Keep its matching B2 key separately and preserve deployment configuration, database roles and secrets independently. Reviewing the archive list checks the catalog only. Rehearse a full [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) into a fresh isolated database with `--exit-on-error`. Keep the app stopped while reviewing restored sessions, API tokens, accounts, job schedules and authentication configuration. Invalidate outdated credentials and prevent rehearsal jobs from contacting production repositories.
 
+## External storage recovery
+
+The native PostgreSQL dump preserves originals, references and encrypted settings. A separate server service can copy the actual provider objects into the encrypted server restic repository on B2. It includes linked document ciphertext and all snapshots, keys, indexes, packs and repository configuration in each configured job folder. It works with B2, S3, Dropbox, WebDAV and SFTP. Provider version histories, unlinked uploads, arbitrary bucket contents and transient locks are outside this scope.
+
+### Server installation
+
+The [5.3.0 release](https://github.com/MalteKiefer/usage-counter/releases/tag/v5.3.0) includes a signed bundle of the five host files from `scripts/`. Verify the detached signature with the release signing key before installation. Updating the container image alone leaves host services unchanged. The templates support the tested 5.2 and 5.3 deployments with Docker Compose project `usage5` and one healthy service named `web` or `web` followed by digits. For the default Compose service `app`, adjust the project and service selector in `external_service.py` and the installation paths first. The host needs systemd, Python 3.13 or later, Docker and restic. The destination must be a dedicated, initialized server repository. Keep it separate from every application job. Configure the existing restic environment file `/etc/restic/b2.env` and password file `/etc/restic/password` through the server secret manager. Do not copy these files into the app.
+
+1. Install `external_backup.py`, `external_service.py`, `external_restore.py` and `usage-external-backup.service` in the protected, root owned directory `/srv/usage-v5/backup-external/`. Keep its contents in the configuration backup.
+2. Install the service unit in `/etc/systemd/system/` and `30-external.conf` in `/etc/systemd/system/usage-postgres-backup.service.d/`. Reload systemd, verify the dependency and start `usage-external-backup.service` once. The existing PostgreSQL and configuration service triggers a separate external run on success. A failure in a provider cannot invalidate the native dump. The external reader needs a healthy web service. After a maintenance window, verify a new run with the web service online.
+3. Monitor both services and the encrypted run index. Check for overdue runs and paused sources. Verify that recovery of documents and provider access is possible with a corresponding database dump and vault key. Back up these files after key rotation.
+
+Each active source is read again on every run. Plan for provider download charges, available bandwidth and the 48 minute service deadline. Restic deduplicates content at the destination. Failed sources are reported independently. A missing repository, an active lock, a changed inventory or a failed integrity check prevents that source from being recorded as complete. Disabled sources are listed and skipped. No source cleanup is requested. The server repository's own retention policy still applies. These separate snapshots do not form an atomic transaction with the database or with each other.
+
+### Rehearse a restore
+
+Use a trusted server restic environment, private storage and a new directory. List snapshots with tag `usage-external-index`. Select the exact index by time. Restore `/usage-external.json` with `restic --no-lock restore "$INDEX" --target "$WORK/index" --verify --overwrite never`. The index maps each opaque source identifier to its exact `usage-external` snapshot. An empty index means no linked copies or jobs were present. Review `failed`, `disabled` and `stable` before selecting a recovery point. For an older source, use the index from the corresponding time.
+
+With `SOURCE` and `SNAPSHOT` from the chosen index, restore only into new directories.
+
+```sh
+umask 077
+restic --no-lock restore "$SNAPSHOT" --target "$WORK/input" --verify --overwrite never
+python3 scripts/external_restore.py "$WORK/input/$SOURCE.tar" "$WORK/verified"
+```
+
+A successful extraction writes `manifest.json` last. Disregard incomplete output. Use a fresh path for a retry. The restore tool never writes to cloud storage.
+
+* Documents are stored under `documents/<target ID>/<document ID>/<remote key>.bin` where the file name is the original remote key including its extension. Match IDs and keys to the restored database. Verify authentication and the PDF digest with the application and its original key in isolation. Keep the original encrypted bytes when restoring to a new private destination.
+* The `repository/` directory is ready for local restic access. Flat service paths are converted to native pack paths without rewriting objects. To rebuild a flat provider repository, map `data/ab/ab…` back to `data/ab…`. B2 already uses native paths. The source identifier uses the same hash as `b2_config.target(job)`. Keep repository passwords separately. Using the recovered repository and its own password, run `restic --no-lock check --read-data`, compare the complete snapshot ID list, then extract `/usage.db` from the reviewed ID. Follow the [offline import procedure](#import-into-an-empty-postgresql-target).
+
 ## Upgrade PostgreSQL 18 to 19
 
 This procedure applies to the dedicated Compose installation. Follow the [PostgreSQL major upgrade guidance](https://www.postgresql.org/docs/19/upgrading.html) for other installations. Keep the existing Compose project name, app data volume and secrets throughout. Stop all writers on the old version, including external clients. Stop the OCR service too if enabled.

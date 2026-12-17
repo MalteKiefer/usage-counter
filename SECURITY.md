@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 5.2.0   | yes       |
+| 5.3.0   | yes       |
+| 5.2.x   | no        |
 | 5.1.x   | no        |
 | 5.0.x   | no        |
 | 4.x     | no        |
@@ -107,6 +108,10 @@ Browser exports default to AES 256 GCM with a fresh salt and IV. The browser der
 [Remote backup jobs](BACKUPS.md) use client side restic encryption. Every repository contains all properties, accounts and access history. Application archives exclude active sessions, pending logins, API tokens, storage credentials and job configuration. Saved provider keys and repository passwords are encrypted individually with AES GCM and a private key outside PostgreSQL. Protect this key separately from the database, and retain repository passwords independently. Use independent credentials and passwords, restrict the secret mount, and protect the plaintext staging volume. Require named administrators for interactive cloud operations. Keep an independent copy beyond the reach of the application. Assign a recovery owner, maximum acceptable data age and recovery time. Rehearse restores in isolation and record the results.
 
 B2 uses the native restic S3 backend. Other targets expose a single repository to restic through a temporary loopback listener. A random capability authorizes one operation. Cloud credentials stay in the application. The listener restricts names, object sizes and paths. Only locks created in that operation can be released outside cleanup. Snapshot, pack and index removal requires a confirmed cleanup plan or an explicitly enabled automatic policy. Reserve a separate folder for every repository, including across provider aliases that resolve to the same storage. Disabling a target suspends its scheduled jobs and blocks manual transfers. Monitor overdue backups independently.
+
+The optional [external backup service](BACKUPS.md#external-storage-recovery) executes an operator supplied reader in the running application container. Install only reviewed files in a directory writable exclusively by root. Access to Docker is privileged. Only the outer restic service loads the server B2 credentials. The application opens its own encrypted provider settings and authenticates linked objects in memory. The reader never submits a write to a source repository. Disable a storage target to suspend its transfers. The run index identifies suspended and failed sources.
+
+Keep each server snapshot private. Archive names, object sizes, identifiers and timestamps are sensitive even when the objects themselves are encrypted. Restore to a new private directory on a trusted host. Verify the outer snapshot, the manifest and the inner repository independently. Recovery requires the original application key for document copies and the original repository passwords for snapshots. A checksum alone does not establish authenticity.
 
 ## Operational checks
 

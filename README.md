@@ -219,6 +219,8 @@ with httpx2.Client(
 
 **Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
+The optional [external storage recovery service](BACKUPS.md#external-storage-recovery) also backs up linked provider files and complete repository histories to a separate server B2 repository.
+
 [Backup setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. In **Settings → Storage targets**, connect and test B2, S3, Dropbox, WebDAV or SFTP. In **Backup jobs**, pick the target or a registered private B2 bucket. Reserve a separate folder and password for each job. Existing B2 jobs continue with their original schedules. New targets have no schedule until you create a job and set an interval.
 
 The compatible `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations. Changing storage credentials requires an interactive administrator session.
@@ -328,7 +330,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.2.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.3.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

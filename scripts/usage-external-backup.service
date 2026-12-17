@@ -1,0 +1,19 @@
+[Unit]
+Description=Usage Counter encrypted external documents and complete repository histories
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=48min
+ExecStart=/usr/bin/python3 -I /srv/usage-v5/backup-external/external_service.py
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryMax=192M
+TasksMax=64
