@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.0.0] 2026-12-17
+
 ### Changed
 
 * Documents and encrypted backup jobs now share one list of storage targets for Backblaze B2, S3, Dropbox, WebDAV and SFTP. Backblaze account and bucket setup is available inside the target editor.
