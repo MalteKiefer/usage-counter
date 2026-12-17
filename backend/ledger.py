@@ -56,8 +56,14 @@ class Property(PropertyCreate):
 class MeterEdit(Input):
     name: Name | None = None
     serial: str | None = None
-    tank_size: float | None = Field(None, description="Capacity of an oil or gas tank, up to 100000.")
-    tank_unit: str | None = Field(None, description="Use l for litres or kg for a gas tank in kilograms.")
+    tank_size: float | None = Field(
+        None, description="Storage capacity up to 100000. Optional for oil and wood. For gas, set only for LPG."
+    )
+    tank_unit: str | None = Field(
+        None,
+        description="Stock unit. Fixed kg for pellets and rm (stacked cubic metres) for firewood. "
+        "Otherwise l, or kg for LPG. Omit on creation to use the default for this kind.",
+    )
     tank_density: float | None = Field(None, description="Gas density in kg/l, from 0.3 to 1.")
 
 
@@ -70,7 +76,7 @@ class MeterCreate(MeterEdit):
 class Meter(MeterCreate):
     id: ID
     object_id: ID
-    tank_unit: Literal["l", "kg"]
+    tank_unit: Literal["l", "kg", "rm"]
     gasTariff: GasTariff | None
     utilityTariff: UtilityTariff | None
 
@@ -102,7 +108,7 @@ class ReadingCreate(Input):
     meter_id: ID
     read_at: Timestamp
     meter: Amount = Field(description="Cumulative counter reading in the meter's native unit.")
-    tank_level: Amount | None = None
+    tank_level: Amount | None = Field(None, description="Observed stock in the meter's tank_unit.")
     note: Note = ""
 
 
@@ -123,7 +129,7 @@ class ReadingCorrection(Input):
 
 class LevelCreate(Input):
     read_at: Timestamp
-    level: Amount
+    level: Amount = Field(description="Observed stock in the meter's tank_unit, including same-minute deliveries.")
     note: Note = ""
 
 
@@ -136,12 +142,16 @@ class Delivery(Input):
     filled_at: Timestamp
     meter: Amount | None = None
     liters: float = Field(
-        description="Delivered amount in the tank unit.",
+        description="Delivered amount in tank_unit (l, kg or rm). The field name is kept for compatibility.",
         json_schema_extra={"exclusiveMinimum": 0, "maximum": rules.MAX_VALUE},
     )
     total_eur: Amount | None = Field(None, description="Total paid in the selected currency.")
     currency: Annotated[str, Field(json_schema_extra={"enum": list(rules.CURRENCIES)})] | None = None
-    level_after: Amount | None = None
+    level_after: Amount | None = Field(
+        None,
+        description="Stock after delivery. For wood, omit to add to prior stock. For oil or LPG, "
+        "omitting it indicates a full tank if capacity is known.",
+    )
     note: Note = ""
 
 
@@ -176,11 +186,11 @@ def get_property(db, object_id):
     return dict(row)
 
 
-def get_meter(db, meter_id, *, tank=False):
+def get_meter(db, meter_id, *, stock=False):
     row = db.execute(f"SELECT {METER_COLUMNS} FROM meters WHERE id=%s", (meter_id,)).fetchone()
     if not row:
-        fail(404, "meter.notFound" if tank else "not_found")
-    if tank and not rules.is_tank(row):
+        fail(404, "meter.notFound" if stock else "not_found")
+    if stock and not rules.supports_stock(row):
         raise Problem("meter.noTank")
     return dict(row)
 
@@ -216,7 +226,12 @@ def check_zone(db, zone, current=None):
     object_id = current["id"]
     entries = {name: list_entries(db, object_id, name) for name in ("readings", "refills", "tank_levels")}
     zones = {row["meter_id"]: zone for rows in entries.values() for row in rows}
-    conflict = rules.series_conflict(entries, zones)
+    wood_ids = {
+        r["id"]
+        for r in db.execute("SELECT id,kind FROM meters WHERE object_id=%s", (object_id,))
+        if r["kind"] in rules.WOOD_UNITS
+    }
+    conflict = rules.series_conflict(entries, zones, wood_ids)
     if conflict:
         _, row, _ = conflict
         name = get_meter(db, row["meter_id"])["name"]
@@ -303,7 +318,7 @@ def create_meter(request: Request, id: ID, body: MeterCreate):
                 body.sub_of,
                 (body.serial or "").strip() or None,
                 body.tank_size,
-                body.tank_unit or "l",
+                body.tank_unit or rules.WOOD_UNITS.get(body.kind, "l"),
                 body.tank_density,
             ),
         )
@@ -325,17 +340,18 @@ def edit_meter(request: Request, id: ID, body: MeterEdit):
         size = meter["tank_size"]
         if size is not None and old["gas_tariff"] is not None:
             raise Problem("gasTariff.removeBeforeTank")
+        wood = meter["kind"] in rules.WOOD_UNITS
         entries, highest = db.execute(
             """
             SELECT count(*), max(level) FROM (
-                SELECT level_after AS level FROM refills WHERE meter_id=%s
+                SELECT coalesce(level_after, CASE WHEN %s THEN liters END) AS level FROM refills WHERE meter_id=%s
                 UNION ALL SELECT tank_level FROM readings WHERE meter_id=%s AND tank_level IS NOT NULL
                 UNION ALL SELECT level FROM tank_levels WHERE meter_id=%s
             ) AS measurements
         """,
-            (id, id, id),
+            (wood, id, id, id),
         ).fetchone()
-        if entries and size is None and old["tank_size"] is not None:
+        if entries and size is None and old["tank_size"] is not None and not wood:
             raise Problem("tank.hasEntries")
         if entries and meter["tank_unit"] != old["tank_unit"]:
             raise Problem("tankUnit.locked")
@@ -518,7 +534,7 @@ def add_tank_level(request: Request, id: ID, body: LevelCreate, time_zone: Brows
     db = request.state.db
     with transaction(db):
         require_access(request, "meter", id, "recorder")
-        meter = get_meter(db, id, tank=True)
+        meter = get_meter(db, id, stock=True)
         zone = get_property(db, meter["object_id"])["time_zone"]
         stamp = rules.observation_input(body.read_at, zone)
         rules.validate_level(body.model_dump() | {"read_at": stamp}, meter, rules.reading_wall_now(time_zone))
@@ -553,7 +569,7 @@ def add_refill(request: Request, response: Response, id: ID, body: RefillCreate,
     db = request.state.db
     with transaction(db):
         require_access(request, "meter", id, "recorder")
-        meter = get_meter(db, id, tank=True)
+        meter = get_meter(db, id, stock=True)
         zone = get_property(db, meter["object_id"])["time_zone"]
         stamp = rules.observation_input(body.filled_at, zone)
         fields = body.model_dump(exclude={"operationId"}) | {"meter_id": id, "filled_at": stamp}
@@ -576,7 +592,7 @@ def add_refill(request: Request, response: Response, id: ID, body: RefillCreate,
                 response.status_code = 200
                 return dict(prior)
         if body.meter is not None:
-            rules.check_counter(db, meter, zone, stamp, body.meter)
+            rules.check_counter(db, meter, zone, stamp, body.meter, delivery=True)
         row = db.execute(
             """
             INSERT INTO refills (meter_id,filled_at,meter,liters,total_eur,currency,level_after,note)

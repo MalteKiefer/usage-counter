@@ -41,3 +41,5 @@ pgdata/
 *.sql.zst
 .pgpass
 openapi.json
+
+/public/scenes/

@@ -114,6 +114,41 @@ def test_round_trip_nested_meters_contracts_and_tariffs(client):
     assert after["contract_documents"] == file["data"]["contract_documents"]
 
 
+def test_wood_migrates_unused_units_and_round_trips_deliveries(client):
+    file = client.get("/api/backup").json()
+    file["data"]["meters"].extend(
+        [
+            {"id": 2, "object_id": 1, "name": "Log stack", "kind": "firewood", "tank_unit": "l"},
+            {"id": 3, "object_id": 1, "name": "Silo", "kind": "pellets"},
+        ]
+    )
+    file["data"]["readings"].append({"id": 2, "meter_id": 2, "read_at": "2024-01-01T10:00", "meter": 3})
+    result = replace(client, file, preview(client, file))
+    result.raise_for_status()
+    client.headers["X-Data-Generation"] = result.headers["X-Data-Generation"]
+    assert [row["tank_unit"] for row in client.get("/api/objects/1/meters").json()] == ["l", "rm", "kg"]
+    client.post(
+        "/api/meters/2/refills",
+        json={"filled_at": "2024-01-01T10:00", "liters": 2.5, "level_after": 4, "meter": 3},
+    ).raise_for_status()
+    client.post(
+        "/api/meters/3/tank-levels", json={"read_at": "2025-03-05T12:00", "level": 2400}
+    ).raise_for_status()
+    archive = client.get("/api/backup").json()
+    result = replace(client, archive, preview(client, archive)).raise_for_status()
+    client.headers["X-Data-Generation"] = result.headers["X-Data-Generation"]
+    assert client.get("/api/backup").json()["data"] == archive["data"]
+    for table, index, field, invalid in [
+        ("meters", 1, "tank_unit", "l"),
+        ("meters", 2, "tank_unit", "rm"),
+        ("refills", 0, "level_after", 1),
+        ("refills", 0, "meter", 4),
+    ]:
+        bad = client.get("/api/backup").json()
+        bad["data"][table][index][field] = invalid
+        assert client.post("/api/restore/preview", json=bad).status_code == 422
+
+
 def test_malformed_backups_never_replace_records(client):
     def invalid(change, code, cause=None):
         file = client.get("/api/backup").json()

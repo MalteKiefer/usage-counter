@@ -131,6 +131,27 @@ def test_recheck_roles_expiry_and_ownership(signed):
     assert agent.get("/api/context").status_code == 401
 
 
+def test_inventory_uses_meter_roles_and_token_property_scope(signed):
+    browser, agent, db = signed
+    path = "/api/objects/1/meters"
+    meter = {"kind": "firewood", "name": "Stack"}
+    key = browser.post(path, json=meter).json()["id"]
+    other = browser.post("/api/objects/2/meters", json=meter).json()["id"]
+    browser.cookies.set(browser.app.state.config.auth.cookie_name, "one")
+    issue(browser, agent, "ledger:read", "ledger:write", bound=1)
+    stock = {"read_at": "2025-01-01T10:00", "level": 3}
+    assert agent.post(f"/api/meters/{other}/tank-levels", json=stock).status_code == 404
+    assert agent.post(f"/api/meters/{key}/tank-levels", json=stock).status_code == 201
+    delivery = {"filled_at": "2025-01-02T10:00", "liters": 2}
+    assert agent.post(f"/api/meters/{other}/refills", json=delivery).status_code == 404
+    assert agent.post(f"/api/meters/{key}/refills", json=delivery).status_code == 201
+    assert agent.delete("/api/refills/1").status_code == 404
+    assert agent.delete("/api/tank-levels/1").status_code == 404
+    db.execute("UPDATE object_access SET role='viewer'")
+    assert agent.post(f"/api/meters/{key}/refills", json=delivery).status_code == 404
+    assert agent.get("/api/objects/1/refills").json()[0]["liters"] == 2
+
+
 def test_mandatory_generation_csrf_and_strict_token_input(signed):
     browser, agent, _ = signed
     payload = {"name": "Token", "scopes": ["ledger:read"]}

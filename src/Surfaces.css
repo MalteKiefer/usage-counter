@@ -174,13 +174,13 @@
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   color: var(--forest);
-  background: #ecf1eb;
+  background: var(--mint);
   padding: 0.1rem 0.4rem;
   border-radius: 1rem;
 }
 
 .ledger .tabs button.active {
-  background: var(--forest);
+  background: var(--accent);
   color: white;
 }
 
@@ -203,7 +203,7 @@
 }
 
 .ledger-table th {
-  background: #edf4eb;
+  background: var(--mint);
   color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
@@ -341,7 +341,7 @@
   }
 
   .ledger-card-head {
-    background: #edf4eb;
+    background: var(--mint);
     color: var(--forest);
     border-radius: 0.45rem;
     font-size: 0.82rem;
@@ -379,7 +379,7 @@
 
   .ledger-card[open],
   .ledger-card summary:hover {
-    background: #f7faf6;
+    background: var(--mint);
   }
 
   .ledger-card summary strong {

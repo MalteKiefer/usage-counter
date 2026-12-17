@@ -58,7 +58,7 @@
 
 .trend-display {
   display: inline-flex;
-  background: #f0f3ed;
+  background: var(--mint);
   border-radius: 0.55rem;
   padding: 3px;
 }
@@ -162,9 +162,9 @@
   width: 0.52rem;
   height: 0.52rem;
   margin-inline-end: 0.35rem;
-  border: 1.5px solid #235579;
+  border: 1.5px solid var(--level-line, #235579);
   border-radius: 50%;
-  background: #235579;
+  background: var(--level-line, #235579);
 }
 
 .trend-marker-refill {

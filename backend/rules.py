@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 MAX_VALUE = 100_000
 MAX_ID = 2**53 - 1
 METER_KINDS = ("oil", "gas", "water", "power", "pellets", "firewood")
+WOOD_UNITS = {"pellets": "kg", "firewood": "rm"}
 CURRENCIES = ("EUR", "USD", "GBP", "CHF", "SEK", "PLN")
 DATE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z?")
 ZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+/-]{0,99}")
@@ -37,6 +38,10 @@ def number(value):
 
 def is_tank(meter):
     return meter["kind"] == "oil" or meter["kind"] == "gas" and meter["tank_size"] is not None
+
+
+def supports_stock(meter):
+    return meter["kind"] in WOOD_UNITS or is_tank(meter)
 
 
 def supports_utility(meter):
@@ -198,14 +203,17 @@ def validate_meter(meter):
                 raise Problem("serial.kind")
     size = meter.get("tank_size")
     if size is not None:
-        if kind not in ("oil", "gas"):
+        if kind not in ("oil", "gas") and kind not in WOOD_UNITS:
             raise Problem("tank.kind")
         if not number(size) or not 0 < size <= MAX_VALUE:
             raise Problem("tankSize.range", max=MAX_VALUE)
     unit = meter.get("tank_unit")
-    if unit not in (None, "l", "kg"):
+    if kind in WOOD_UNITS:
+        if unit is not None and unit != WOOD_UNITS[kind]:
+            raise Problem("tankUnit.invalid")
+    elif unit not in (None, "l", "kg"):
         raise Problem("tankUnit.invalid")
-    if unit == "kg" and kind != "gas":
+    elif unit == "kg" and kind != "gas":
         raise Problem("tankUnit.gasOnly")
     density = meter.get("tank_density")
     if density is not None:
@@ -237,7 +245,7 @@ def validate_reading(row, meter, wall_now=None):
         raise Problem("reading.meterInvalid")
     level = row.get("tank_level")
     if level is not None:
-        if not is_tank(meter):
+        if not supports_stock(meter):
             raise Problem("reading.gaugeNeedsTank")
         if not number(level) or level < 0 or meter["tank_size"] is not None and level > meter["tank_size"]:
             raise Problem("reading.gaugeInvalid")
@@ -245,7 +253,7 @@ def validate_reading(row, meter, wall_now=None):
 
 
 def validate_level(row, meter, wall_now=None):
-    if not is_tank(meter):
+    if not supports_stock(meter):
         raise Problem("meter.noTank")
     validate_time(row.get("read_at"), wall_now)
     level = row.get("level")
@@ -255,7 +263,7 @@ def validate_level(row, meter, wall_now=None):
 
 
 def validate_refill(row, meter, wall_now=None):
-    if not is_tank(meter):
+    if not supports_stock(meter):
         raise Problem("meter.noTank")
     validate_time(row.get("filled_at"), wall_now)
     if not number(row.get("liters")) or not 0 < row["liters"] <= MAX_VALUE:
@@ -266,6 +274,11 @@ def validate_refill(row, meter, wall_now=None):
             raise Problem("refill." + code)
     if row.get("currency") is not None and row["currency"] not in CURRENCIES:
         raise Problem("refill.currency")
+    if meter["kind"] in WOOD_UNITS:
+        if meter["tank_size"] is not None and row["liters"] > meter["tank_size"]:
+            raise Problem("refill.amount", max=meter["tank_size"])
+        if row.get("level_after") is not None and row["level_after"] < row["liters"]:
+            raise Problem("refill.belowDelivery")
     if (
         row.get("level_after") is not None
         and meter["tank_size"] is not None
@@ -275,11 +288,22 @@ def validate_refill(row, meter, wall_now=None):
     validate_note(row)
 
 
-def check_counter(db, meter, zone, stamp, value):
+def check_counter(db, meter, zone, stamp, value, *, delivery=False):
     instant = chronology_key(stamp, zone)
     for table, field in (("readings", "read_at"), ("refills", "filled_at")):
-        if table == "refills" and not is_tank(meter):
+        if table == "refills" and not supports_stock(meter):
             return
+        # A delivery can also supply the counter baseline for wood consumption.
+        # Do not let it disagree with a simultaneous reading or another delivery.
+        verify_same_minute = meter["kind"] in WOOD_UNITS and (delivery or table == "refills")
+        if (
+            verify_same_minute
+            and db.execute(
+                f"SELECT 1 FROM {table} WHERE meter_id=%s AND meter<>%s AND chronology_key({field},%s)=%s LIMIT 1",
+                (meter["id"], value, zone, instant),
+            ).fetchone()
+        ):
+            raise Problem("reading.counterConflict")
         bounds = db.execute(
             f"""
             SELECT max(meter) FILTER (WHERE chronology_key({field}, %s) < %s) AS previous,
@@ -294,7 +318,7 @@ def check_counter(db, meter, zone, stamp, value):
             raise Problem("reading.aboveNext", next=bounds["following"])
 
 
-def series_conflict(data, zones):
+def series_conflict(data, zones, wood_ids):
     """First conflict across all readings, refill counters and gauge observations."""
     counters = defaultdict(list)
     for table in ("readings", "tank_levels", "refills"):
@@ -310,12 +334,16 @@ def series_conflict(data, zones):
             if table == "readings" or table == "refills" and row.get("meter") is not None:
                 counters[meter_id].append((instant, table, row))
     # Refills within the same minute are unordered, so compare only adjacent groups.
-    for series in counters.values():
+    for meter_id, series in counters.items():
         series.sort(key=lambda entry: entry[0])
         previous = None
         for _, group in groupby(series, key=lambda entry: entry[0]):
             maximum = 0
+            same_minute = None
             for _, table, row in group:
+                if meter_id in wood_ids and same_minute is not None and row["meter"] != same_minute:
+                    return table, row, Problem("reading.counterConflict")
+                same_minute = row["meter"]
                 if previous is not None and row["meter"] < previous:
                     return table, row, Problem("reading.belowPrevious", previous=previous)
                 maximum = max(maximum, row["meter"])

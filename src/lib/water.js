@@ -32,7 +32,7 @@ export function pairWater(mainIntervals, gardenReadings, timeZone) {
     for (const readings of gardenAt) {
       const from = readings.get(chronologyKey(iv.from, timeZone));
       const to = readings.get(chronologyKey(iv.to, timeZone));
-      if (from == null || to == null) return { ...iv, garden: null, house: null };
+      if (from == null || to == null || to < from) return { ...iv, garden: null, house: null };
       garden += to - from;
     }
     // Allow roundoff from decimal meter readings, but do not report negative household use.

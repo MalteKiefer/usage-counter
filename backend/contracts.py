@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from . import ocr_queue as queue
 from .backup import encode, iso_utc
 from .core import fail, generation, require_access, transaction
-from .rules import ID
+from .rules import ID, is_tank
 
 router = APIRouter(prefix="/api/meters/{id}/contract-document", tags=["Contract documents"])
 MAX_PDF = 2 * 1024**2
@@ -51,7 +51,7 @@ def target(request, id, *, metadata_only=False):
 
 def job_path(request, row):
     root = request.app.state.config.ocr_spool
-    if not root or row["kind"] == "oil" or row["tank_size"] is not None or not row["pdf"]:
+    if not root or is_tank(row) or not row["pdf"]:
         return None
     data = [generation(request.state.db), row["id"], row["kind"], row["uploaded_at"]]
     digest = hashlib.sha256(encode(data) + row["pdf"]).hexdigest()
@@ -143,7 +143,7 @@ def delete_contract(request: Request, id: ID):
 
 def proposal(request, id, start=False):
     row = target(request, id)
-    if not request.app.state.config.ocr_spool or row["kind"] == "oil" or row["tank_size"] is not None:
+    if not request.app.state.config.ocr_spool or is_tank(row):
         return {"state": "disabled"}
     job = job_path(request, row)
     if not job:

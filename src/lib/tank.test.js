@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { forecast, levelHistory, projectTankLevel, tankState, usageSinceRefill } from './tank.js';
+import { forecast, levelHistory, projectTankLevel, tankState, usageSinceRefill, woodLevels, woodUsage } from './tank.js';
 import { wallMs } from './derive.js';
 
 const readings = [
@@ -8,6 +8,87 @@ const readings = [
   { id: 2, read_at: '2020-01-10T08:00', meter: 1300 },
 ];
 const refill = { id: 1, filled_at: '2020-01-05T08:00', meter: 1050, liters: 2500, level_after: null };
+
+test('pellets add deliveries and subtract actual counter differences only once, then project from the latest point', () => {
+  const usage = woodUsage([{ ...readings[0], tank_level: 500 }, readings[1]], [refill], []);
+  assert.equal(usage.derived, false);
+  assert.equal(usage.intervals.length, 2);
+  const levels = woodLevels(usage, 10);
+  assert.deepEqual(levels.map((point) => point.level), [500, 2950, 2700]);
+  assert.equal(levels[1].delivered, 2500);
+  const state = { asOf: levels.at(-1).t, level: levels.at(-1).level };
+  assert.equal(projectTankLevel(state, 10, wallMs('2020-01-11T08:00')).level, 2690);
+  assert.equal(forecast(state, 10, wallMs('2020-01-11T08:00')).daysLeft, 269);
+});
+
+test('a later unmetered pellet delivery advances only the period without counter readings', () => {
+  const usage = woodUsage([{ ...readings[0], tank_level: 500 }, readings[1]],
+    [{ filled_at: '2020-01-12T08:00', liters: 400 }], []);
+  assert.deepEqual(woodLevels(usage, 10).map((point) => point.level), [500, 200, 580]);
+});
+
+test('a late delivery cannot make interpolated use disappear when the counter is eventually read', () => {
+  const usage = woodUsage([{ ...readings[0], tank_level: 100 }, readings[1]],
+    [{ filled_at: '2020-01-08T08:00', liters: 250 }], []);
+  assert.deepEqual(woodLevels(usage).map((point) => point.level), [100, 250, 50]);
+});
+
+test('firewood estimates without counters include deliveries and preserve fractional stacked cubic metres', () => {
+  const usage = woodUsage([], [{ filled_at: '2020-01-05T08:00', liters: 2.125 }], [
+    { read_at: '2020-01-01T08:00', level: 4.5 },
+    { read_at: '2020-01-11T08:00', level: 6.125 },
+  ]);
+  assert.equal(usage.derived, true);
+  assert.equal(usage.intervals[0].liters, 0.5);
+  assert.equal(usage.intervals[0].perDay, 0.05);
+  assert.deepEqual(woodLevels(usage, 0.05).map((point) => point.level), [4.5, 6.425, 6.125]);
+});
+
+test('wood stocktakes include deliveries at the same instant, even with mixed timestamp formats', () => {
+  const usage = woodUsage([], [
+    { filled_at: '2020-01-02T07:00Z', liters: 2 },
+    { filled_at: '2020-01-02T08:00', liters: 1 },
+  ], [{ read_at: '2020-01-01T08:00', level: 5 }, { read_at: '2020-01-02T08:00', level: 7.5 }], 'Europe/Berlin');
+  assert.equal(usage.intervals[0].liters, 0.5);
+  assert.deepEqual(woodLevels(usage).at(-1), {
+    t: '2020-01-02T07:00Z', level: 7.5, source: 'measured', delivered: 3,
+  });
+});
+
+test('first delivery without a starting balance assumes an empty store and never assumes a full tank', () => {
+  const usage = woodUsage([], [{ filled_at: '2020-01-01T08:00', liters: 500 }],
+    [{ read_at: '2020-01-11T08:00', level: 400 }]);
+  assert.equal(usage.intervals[0].perDay, 10);
+  assert.equal(woodLevels(usage)[0].source, 'estimated');
+  assert.equal(woodLevels(usage)[0].level, 500);
+});
+
+test('a stocktake between counter readings supersedes earlier estimates and later deliveries remain additive', () => {
+  const usage = woodUsage(readings, [{ filled_at: '2020-01-08T08:00', liters: 100 }],
+    [{ read_at: '2020-01-07T08:00', level: 700 }]);
+  assert.equal(woodLevels(usage).at(-1).level, 700);
+});
+
+test('new stock measurements replace inventory exactly even on multiple same-minute deliveries', () => {
+  const usage = woodUsage([], [
+    { ...refill, level_after: 3000 }, { ...refill, liters: 200 },
+    { filled_at: '2020-01-09T08:00', liters: 500, level_after: 3600 },
+  ], []);
+  assert.deepEqual(woodLevels(usage).map((point) => point.level), [3200, 3600]);
+  assert.equal(usage.intervals[0].liters, 100);
+});
+
+test('stock-only usage is unavailable on an unexplained increase, and counters alone cannot imply opening stock', () => {
+  const usage = woodUsage([], [], [
+    { read_at: '2020-01-01T08:00', level: 200 },
+    { read_at: '2020-01-02T08:00', level: 300 },
+  ]);
+  assert.deepEqual(usage.intervals, []);
+  assert.equal(woodLevels(usage).at(-1).level, 300);
+  assert.deepEqual(woodLevels(woodUsage(readings, [], [])), []);
+  const depleted = woodUsage([{ ...readings[0], tank_level: 200 }, readings[1]], [], []);
+  assert.equal(woodLevels(depleted).at(-1).level, 0);
+});
 
 test('level is tank size minus meter use since the refill', () => {
   assert.deepEqual(tankState(readings, [refill], 3000), { level: 2750, asOf: '2020-01-10T08:00', source: 'estimated' });
@@ -89,7 +170,7 @@ test('gas counters do not reduce the observed LPG tank level', () => {
   const gauge = { read_at: '2020-01-08T08:00', level: 2200 };
   assert.deepEqual(tankState(readings, [refill], 3000, [gauge], false), { level: 2200, asOf: gauge.read_at, source: 'measured' });
   assert.deepEqual(levelHistory(readings, [refill], 3000, [gauge], false), [
-    { t: refill.filled_at, level: 3000, source: 'refill' },
+    { t: refill.filled_at, level: 3000, source: 'refill', delivered: 2500 },
     { t: gauge.read_at, level: 2200, source: 'measured' },
   ]);
 });

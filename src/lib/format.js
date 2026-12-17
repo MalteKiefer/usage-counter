@@ -17,11 +17,11 @@ function cached(key, make) {
   return formatters.get(key);
 }
 
-export const fmt = (value, digits = 1) =>
+export const fmt = (value, digits = 1, minimum = 0) =>
   value == null || Number.isNaN(value)
     ? 'n/a'
-    : cached(`n:${prefs.locale}:${digits}`, () =>
-        new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: digits }),
+    : cached(`n:${prefs.locale}:${digits}:${minimum}`, () =>
+        new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: digits, minimumFractionDigits: minimum }),
       ).format(value);
 
 export const fmtMoney = (value, currency = prefs.currency) =>

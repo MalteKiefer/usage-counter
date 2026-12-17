@@ -4,7 +4,7 @@ import { useT } from '../i18n.js';
 import { fmt, formatDecimalInput, nowLocalInput, parseDecimalInput, parseQuantity } from '../lib/format.js';
 import QuantityField from './QuantityField.jsx';
 import { tankUnitLabel } from '../lib/units.js';
-import { DEFAULT_LPG_DENSITY, METER_KINDS, SERIAL_KINDS, TANK_KINDS } from '../lib/meters.js';
+import { DEFAULT_LPG_DENSITY, isWoodFuel, METER_KINDS, SERIAL_KINDS, storageUnit, TANK_KINDS } from '../lib/meters.js';
 import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
 import { BackupFileError, encryptBackup, minBackupPasswordLength, readBackup } from '../lib/backupFile.js';
 import { confirm } from './ConfirmDialog.jsx';
@@ -99,6 +99,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
   const [busy, setBusy] = useState(false);
   const waterMeters = meters.filter((m) => m.kind === 'water' && m.sub_of == null);
   const nameOf = (id) => meters.find((m) => m.id === id)?.name ?? '';
+  const capacityUnit = tankUnitLabel(storageUnit(kind, tankUnit));
 
   async function submit(e) {
     e.preventDefault();
@@ -114,7 +115,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
         name,
         serial: SERIAL_KINDS.includes(kind) ? serial : null,
         tank_size: size,
-        tank_unit: kind === 'gas' ? tankUnit : 'l',
+        tank_unit: storageUnit(kind, tankUnit),
         tank_density: lpgDensity,
         sub_of: kind === 'water' && subOf !== '' ? Number(subOf) : null,
       });
@@ -139,7 +140,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
       name: meter.name,
       serial: meter.serial ?? '',
       tank: meter.tank_size == null ? '' : formatDecimalInput(meter.tank_size),
-      unit: meter.tank_unit ?? 'l',
+      unit: storageUnit(meter.kind, meter.tank_unit),
       density: meter.tank_density == null ? '' : formatDecimalInput(meter.tank_density),
     });
   }
@@ -150,10 +151,11 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
     setBusy(true);
     setError(null);
     try {
-      const body = { name: editing.name, serial: editing.serial };
+      const body = { name: editing.name };
+      if (SERIAL_KINDS.includes(editing.kind)) body.serial = editing.serial;
       if (TANK_KINDS.includes(editing.kind)) {
         body.tank_size = tankValue(editing.tank);
-        body.tank_unit = editing.kind === 'gas' ? editing.unit : 'l';
+        body.tank_unit = storageUnit(editing.kind, editing.unit);
       }
       if (editing.kind === 'gas') body.tank_density = densityValue(editing.density);
       if ([body.tank_size, body.tank_density].some((value) => value !== undefined && Number.isNaN(value))) {
@@ -217,8 +219,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                     </label>
                   )}
                   {TANK_KINDS.includes(m.kind) && (
-                    <QuantityField label={`${t('object.tankSize')} (${tankUnitLabel(editing.unit)})`}
-                      unit={tankUnitLabel(editing.unit)} placeholder={t('meter.tankHint')} value={editing.tank}
+                    <QuantityField label={`${t(isWoodFuel(m.kind) ? 'stock.optionalSize' : 'object.tankSize')} (${tankUnitLabel(editing.unit)})`}
+                      unit={tankUnitLabel(editing.unit)} placeholder={t(isWoodFuel(m.kind) ? 'stock.sizeHint' : 'meter.tankHint')} value={editing.tank}
                       onChange={(tank) => setEditing({ ...editing, tank })} />
                   )}
                   {m.kind === 'gas' && (
@@ -272,7 +274,12 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
         <div className="grid-2">
           <label>
             {t('meter.kind')}
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select value={kind} onChange={(e) => {
+              setKind(e.target.value);
+              setTankSize('');
+              setDensity('');
+              setTankUnit('l');
+            }}>
               {METER_KINDS.map((kindOption) => (
                 <option key={kindOption} value={kindOption}>{t(`kind.${kindOption}`)}</option>
               ))}
@@ -291,8 +298,8 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
           </label>
         )}
         {TANK_KINDS.includes(kind) && (
-          <QuantityField label={`${t('object.tankSize')} (${tankUnitLabel(kind === 'gas' ? tankUnit : 'l')})`}
-            unit={tankUnitLabel(kind === 'gas' ? tankUnit : 'l')} placeholder={t('meter.tankHint')}
+          <QuantityField label={`${t(isWoodFuel(kind) ? 'stock.optionalSize' : 'object.tankSize')} (${capacityUnit})`}
+            unit={capacityUnit} placeholder={t(isWoodFuel(kind) ? 'stock.sizeHint' : 'meter.tankHint')}
             value={tankSize} onChange={setTankSize} />
         )}
         {kind === 'gas' && (

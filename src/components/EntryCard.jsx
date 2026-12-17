@@ -1,11 +1,9 @@
-import { useState } from 'react';
 import { useT } from '../i18n.js';
 
 // Tabs only when there is more than one entry form.
-export default function EntryCard({ tabs, meterName }) {
+export default function EntryCard({ tabs, meterName, initialTab, onSelectEntry }) {
   const t = useT();
-  const [active, setActive] = useState(tabs[0].id);
-  const current = tabs.find((t) => t.id === active) ?? tabs[0];
+  const current = tabs.find((t) => t.id === initialTab) ?? tabs[0];
   return (
     <section className="card entry">
       <header className="entry-heading">
@@ -20,7 +18,7 @@ export default function EntryCard({ tabs, meterName }) {
               type="button"
               aria-pressed={current.id === tab.id}
               className={current.id === tab.id ? 'active' : ''}
-              onClick={() => setActive(tab.id)}
+              onClick={() => onSelectEntry(tab.id)}
             >
               {tab.label}
             </button>

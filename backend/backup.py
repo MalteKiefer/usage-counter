@@ -290,10 +290,18 @@ def parse_backup(body):
 
     meters = {row["id"]: row for row in data["meters"]}
     zones = {}
+    legacy_wood = set()
     for meter in meters.values():
         with validate_row("meters", meter):
             obj = lookup(objects, meter.get("object_id"), "object")
             zones[meter["id"]] = obj.get("time_zone")
+            # Old exports have a placeholder litre unit on wood counters. Only migrate
+            # those without stock data, never reinterpret an actual quantity as kg or rm.
+            if meter.get("kind") in ("pellets", "firewood") and meter.get("tank_unit") == "l":
+                if meter.get("tank_size") is not None:
+                    raise Problem("tankUnit.invalid")
+                legacy_wood.add(meter["id"])
+                meter["tank_unit"] = rules.WOOD_UNITS[meter["kind"]]
             rules.validate_meter(meter)
             meter.setdefault("tank_size", None)
             meter.setdefault("sub_of", None)
@@ -331,8 +339,11 @@ def parse_backup(body):
         for row in data[table]:
             with validate_row(table, row):
                 meter = lookup(meters, row.get("meter_id"), "meter")
+                if meter["id"] in legacy_wood and (table != "readings" or row.get("tank_level") is not None):
+                    raise Problem("tankUnit.invalid")
                 validate(row, meter)
-    conflict = rules.series_conflict(data, zones)
+    wood_ids = {key for key, meter in meters.items() if meter["kind"] in rules.WOOD_UNITS}
+    conflict = rules.series_conflict(data, zones, wood_ids)
     if conflict:
         table, row, error = conflict
         if error.code == "backup.duplicate":
@@ -396,7 +407,7 @@ def replace_rows(db, cursor, data):
                 meter["sub_of"],
                 (meter.get("serial") or "").strip() or None,
                 meter["tank_size"],
-                meter.get("tank_unit") or "l",
+                meter.get("tank_unit") or rules.WOOD_UNITS.get(meter["kind"], "l"),
                 meter.get("tank_density"),
                 *tariffs,
             ),

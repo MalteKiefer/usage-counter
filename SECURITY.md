@@ -17,6 +17,10 @@ Do not open a public issue for security problems.
 Include the affected version or commit, the steps to reproduce, and the impact as you see it.
 Reports are reviewed on a best-effort basis. You will receive an answer on the advisory.
 
+## Inventory data
+
+Wood stocktakes and deliveries use the same property permissions and API scopes as tank levels and refills. Import validation rejects incompatible stock units and conflicting counter baselines. Legacy wood counters with a placeholder litre unit are migrated only when they have no ambiguous inventory data. The browser loads the plan and room illustrations from this installation. It sends no meter values to an external renderer.
+
 ## Deployment and access
 
 - Keep the default loopback binding when sign-in is disabled. Put externally reachable deployments behind HTTPS and configure an identity provider or an authenticating reverse proxy.

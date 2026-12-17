@@ -100,6 +100,15 @@ def test_bounded_private_attachment_and_backup_roundtrip(client):
     assert client.get("/api/backup").json()["data"]["contract_documents"] == []
 
 
+@pytest.mark.parametrize("kind", ["pellets", "firewood"])
+def test_wood_storage_capacity_does_not_disable_contract_ocr(client, kind):
+    key = client.post("/api/objects/1/meters", json={"name": "Storage", "kind": kind, "tank_size": 10}).json()[
+        "id"
+    ]
+    upload(client, key=key).raise_for_status()
+    assert client.post(f"/api/meters/{key}/contract-document/ocr").status_code == 202
+
+
 def test_capacity_accounts_for_replacements(pg_env):
     with TestClient(create_app(pg_env | {"BACKUP_LIMIT_MB": "1"}), base_url="http://localhost") as client:
         client.headers["X-Data-Generation"] = client.get("/api/objects").headers["X-Data-Generation"]

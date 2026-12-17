@@ -1,9 +1,10 @@
 from uuid import uuid4
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.db import connect
+from backend.db import connect, initialize
 from backend.main import create_app
 
 
@@ -152,6 +153,71 @@ def test_tank_capacity_currency_and_idempotent_delivery(client):
     assert client.delete("/api/refills/1").status_code == 204
     assert client.delete("/api/tank-levels/1").status_code == 204
     assert client.put("/api/meters/1", json={"tank_size": 85}).json()["tank_size"] == 85
+
+
+@pytest.mark.parametrize(("kind", "unit", "quantity"), [("pellets", "kg", 1120.25), ("firewood", "rm", 2.125)])
+def test_wood_stock_capacity_counter_and_delivery(client, kind, unit, quantity):
+    meter(client, kind, tank_size=quantity * 2)
+    path = "/api/meters/1"
+    assert client.get("/api/objects/1/meters").json()[0]["tank_unit"] == unit
+    for fields in ({"tank_unit": "l"}, {"tank_density": 0.5}, {"tank_size": 0}):
+        assert client.put(path, json=fields).status_code == 422
+    tariff = {"validFrom": "2025-01-01", "annualBasePrice": 0, "pricePerUnit": 0.35}
+    client.put(path + "/utility-tariff", json={"tariff": tariff}).raise_for_status()
+    initial = reading(10, tank_level=quantity / 4)
+    client.post("/api/readings", json=initial).raise_for_status()
+    day = "2025-01-02T10:00"
+    delivery = {"liters": quantity, "filled_at": day, "meter": 11, "operationId": str(uuid4())}
+    for fields, code in (
+        ({"meter": 9}, "reading.belowPrevious"),
+        ({"liters": quantity * 3}, "refill.amount"),
+        ({"level_after": quantity * 3}, "refill.levelAboveTank"),
+        ({"level_after": quantity / 2}, "refill.belowDelivery"),
+    ):
+        assert client.post(path + "/refills", json=delivery | fields).json()["error"] == code
+    created = client.post(path + "/refills", json=delivery).raise_for_status().json()
+    assert created["liters"] == quantity and created["level_after"] is None
+    assert client.post(path + "/refills", json=delivery).json() == created
+    assert client.put(path, json={"tank_size": quantity / 2}).json()["error"] == "tankSize.belowLevel"
+    assert client.post("/api/readings", json=reading(12, day)).json()["error"] == "reading.counterConflict"
+    client.post("/api/readings", json=reading(11, day)).raise_for_status()
+    assert client.put("/api/readings/2", json={"meter": 12}).json()["error"] == "reading.counterConflict"
+    assert client.post("/api/readings", json=reading(10, "2025-01-03T10:00")).status_code == 422
+    gauge = {"level": quantity * 1.5, "read_at": "2025-01-04T10:00"}
+    assert client.post(path + "/tank-levels", json=gauge | {"level": quantity * 3}).status_code == 422
+    client.post(path + "/tank-levels", json=gauge).raise_for_status()
+    assert client.put(path, json={"tank_size": quantity}).json()["error"] == "tankSize.belowLevel"
+    assert client.put(path, json={"tank_size": None}).json()["utilityTariff"]["pricePerUnit"] == 0.35
+    assert client.get("/api/objects/1/tank-levels").json()[0]["level"] == gauge["level"]
+    assert client.delete("/api/refills/1").status_code == 204
+    assert client.delete("/api/tank-levels/1").status_code == 204
+    assert client.get("/api/objects/1/refills").json() == client.get("/api/objects/1/tank-levels").json() == []
+
+
+def test_wood_upgrade_preserves_cumulative_readings(pg_env):
+    with connect(pg_env["DATABASE_URL"]) as db:
+        initialize(db)
+        db.execute("""
+            ALTER TABLE meters DROP CONSTRAINT meters_stock_unit, DROP CONSTRAINT meters_stock_capacity,
+                ADD CONSTRAINT meters_tank_unit_check CHECK (tank_unit IN ('l','kg')),
+                ADD CONSTRAINT meters_check3 CHECK (tank_size IS NULL OR kind IN ('oil','gas'));
+            INSERT INTO objects (name) VALUES ('House');
+            INSERT INTO meters (object_id,kind,name) VALUES (1,'pellets','Store'),(1,'firewood','Stack');
+            INSERT INTO readings (meter_id,meter,read_at) VALUES
+                (1,123.5,'2025-03-04T12:00'),(2,2.25,'2025-03-04T12:00');
+            INSERT INTO tank_levels (meter_id,read_at,level) VALUES (2,'2025-03-04T12:00',100);
+        """)
+        # A manual legacy import with unknown stock units must not be reinterpreted.
+        with pytest.raises(psycopg.errors.CheckViolation):
+            initialize(db)
+        assert db.execute("SELECT tank_unit FROM meters").fetchall() == [("l",), ("l",)]
+        db.execute("DELETE FROM tank_levels")
+        initialize(db)
+        db.execute("UPDATE meters SET tank_size=10 WHERE kind='firewood'")
+        initialize(db)
+        assert db.execute(
+            "SELECT tank_unit,meter,tank_size FROM meters m JOIN readings r ON r.meter_id=m.id ORDER BY m.id"
+        ).fetchall() == [("kg", 123.5, None), ("rm", 2.25, 10)]
 
 
 def test_meter_and_tariff_rules(client):

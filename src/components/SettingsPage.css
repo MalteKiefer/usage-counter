@@ -2,7 +2,8 @@
   --settings-label-width: minmax(9rem, 0.9fr);
   --settings-control-width: minmax(11rem, 1.15fr);
   display: grid;
-  grid-template-columns: 13.5rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: auto;
   align-content: start;
   align-items: start;
   gap: 1.5rem;
@@ -14,7 +15,9 @@
 }
 
 .settings-nav {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
   gap: 0.3rem;
   min-width: 0;
 }
@@ -27,7 +30,7 @@
   padding: 0.7rem 0.85rem;
   min-height: 44px;
   border: 0;
-  border-radius: 0.55rem;
+  border-bottom: 3px solid transparent;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -36,13 +39,12 @@
 }
 
 .settings-nav button:hover {
-  background: #e9eee4;
+  background: var(--mint);
 }
 
 .settings-nav button[aria-current='page'] {
-  color: var(--forest);
-  background: var(--mint);
-  font-weight: 720;
+  color: var(--accent);
+  border-color: currentColor;
 }
 
 .settings-content {
@@ -93,7 +95,7 @@
   width: 100%;
   min-height: 2.65rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #aebfb4;
+  border: 1px solid #b6c0cd;
   border-radius: 0.45rem;
   background: var(--surface);
   color: var(--text);
@@ -104,7 +106,7 @@
 .settings-preview {
   border-radius: 0.65rem;
   color: var(--forest);
-  background: #edf4eb;
+  background: var(--accent-soft);
   padding: 1rem 1.1rem;
 }
 
@@ -261,7 +263,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 1239px) {
+@media (max-width: 990px) {
   .settings-page {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
@@ -275,6 +277,8 @@
   .settings-content {
     grid-column: 1 / -1;
   }
+
+  .settings-nav { border: none; display: block; }
 
   .settings-nav button {
     display: none;

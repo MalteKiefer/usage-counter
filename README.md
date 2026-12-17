@@ -27,12 +27,12 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
 | ⚡ | **Power** | Any number of power meters with the same analysis |
 | | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
-| | **Wood fuels** | Cumulative usage for pellets in kilograms and split firewood in stacked cubic metres |
+| | **Wood fuels** | Deliveries, stocktakes and optional cumulative consumption for pellets in kilograms and split firewood in stacked cubic metres |
 | | **Costs and contracts** | Oil delivery estimates, tariffs for metered utilities and wood fuels, and private PDF attachments |
 | 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
-| 🗓️ | **Periods** | 30, 90, 120 days, one year or all data |
+| 🗓️ | **Periods** | Calendar months, 30, 90 or 120 days, one year or all data |
 | 💾 | **Backup** | Encrypted ledger exports and optional [Backblaze B2 jobs](BACKUPS.md) with separate accounts, retention and recovery |
 | | **API** | Scoped personal tokens, Swagger UI and OpenAPI JSON for browser and automation clients |
 | 🌍 | **Languages** | German and English, number and date formats per browser |
@@ -45,7 +45,13 @@ clock reading. Set the property's time zone to enable UTC entry for future obser
 Period totals use complete intervals between readings and show their actual dates. For properties
 with a time zone, daily rates use elapsed duration.
 
-Use **Overview** to compare measured use with the daily average, open the last reading in **History** or switch from a line chart to a table. **Meters** shows each register and its last observation. Choose a meter to record a new value. The mobile history shows compact rows with details, sorting and filters.
+Choose a property and a utility in the top navigation. Select a meter on the plan or use the meter selector. Open its detail view to inspect a point on the timeline. A dashed line indicates a projection. The illustrations are schematic. The numbers and level markers follow the selected observation. **History** supports sorting and column filters, including on small screens.
+
+For **water**, link each garden meter to the main meter in settings. The plan shows up to three branches individually. Open the garden group for four or more. Record the main meter and all branches at matching times. Household use is the difference between the main meter and all linked branches. If any reading is missing or the total is inconsistent, the split is unavailable. The same restriction applies to household wastewater estimates.
+
+For **pellets** (kg) and **firewood** (rm), record an opening stocktake and enter subsequent deliveries. Leave the stock after delivery blank to add the delivery to the balance. A first delivery with no previous stock assumes an empty store. A stocktake in the same minute already includes the delivery. Capacity is optional. Set it to see a percentage. Two stocktakes can establish consumption by accounting for deliveries between them. Two or more cumulative counter readings take precedence. Projections use the recent consumption rate with a 90 day window and fall back to all available intervals.
+
+Calendar months include complete intervals and can end with a closing reading on the first day of the following month up to the opening time. The measurement dates show the actual coverage. A closed month never extends its timeline with today's projected balance.
 
 In **Settings**, use **Language and formats** to preview display preferences, **Properties and meters** to manage properties and **Backups** to export or restore data. The JSON
 backup excludes accounts, sessions and display preferences. When a physical meter is replaced,

@@ -1,20 +1,20 @@
 import { fmt, fmtDateTime } from '../lib/format.js';
 import { useT } from '../i18n.js';
 
-export default function TankLevelSummary({ state, projection, measured, rate, tankSize, unit, timeZone, reach, reachDate }) {
+export default function TankLevelSummary({ wood, digits = 1, state, projection, measured, rate, tankSize, unit, timeZone, reach, reachDate }) {
   const t = useT();
   const current = projection ?? state;
   const lastMeasured = measured && t('tank.lastMeasured', {
-    amount: `${fmt(measured.level)} ${unit}`,
+    amount: `${fmt(measured.level, digits)} ${unit}`,
     date: fmtDateTime(measured.t, timeZone),
   });
   if (!current) return (
     <div className="tank-level">
-      <p className="muted small tank-level-caption">{t('tank.needs')}</p>
+      <p className="muted small tank-level-caption">{t(wood ? 'stock.needs' : 'tank.needs')}</p>
       {lastMeasured && <p className="muted small tank-level-caption">{lastMeasured}</p>}
     </div>
   );
-  const source = t(`tank.source.${state.source}`);
+  const source = t(`${wood ? 'stock' : 'tank'}.source.${state.source}`);
   const date = fmtDateTime(state.asOf, timeZone);
   const pct = tankSize ? (current.level / tankSize) * 100 : null;
   const showMeasured = measured && (state.source !== 'measured' || state.asOf !== measured.t);
@@ -33,19 +33,20 @@ export default function TankLevelSummary({ state, projection, measured, rate, ta
           <span>{fmt(pct)} %</span>
         </span>}
         <div>
-          <strong className="tank-level-value">{fmt(current.level)}&nbsp;{unit}</strong>
-          {tankSize != null && <p className="muted small">{t('tank.capacity', { size: fmt(tankSize), unit })}</p>}
+          <strong className="tank-level-value">{fmt(current.level, digits)}&nbsp;{unit}</strong>
+          {tankSize != null && <p className="muted small">{t('tank.capacity', { size: fmt(tankSize, digits), unit })}</p>}
         </div>
       </div>
+      {wood && pct > 100 && <p className="field-error" role="status">{t('stock.excess')}</p>}
       <p className="muted small tank-level-caption">{projection ? t('tank.estimateNow', {
         date: fmtDateTime(projection.asOf, timeZone).replace(' ', '\u00a0'),
       }) : t('tank.sourceAt', { source, date })}</p>
       {reach && <div className="reach">
-        <strong>{t(reach.daysLeft > 0 ? 'tank.until' : 'tank.recheck', { date: reachDate })}</strong>
+        <strong>{t(reach.daysLeft > 0 ? 'tank.until' : wood ? 'stock.recheck' : 'tank.recheck', { date: reachDate })}</strong>
         <span>{t(duration, { days: fmt(reach.daysLeft, 0), rate })}</span>
       </div>}
       {projection ? <details className="dashboard-disclosure">
-        <summary>{t('energy.tankDetails')}</summary>
+        <summary>{t(wood ? 'stock.details' : 'energy.tankDetails')}</summary>
         <p className="muted small tank-level-caption">{t('tank.projectedFrom', { source, date, rate })}</p>
         {showMeasured && <p className="muted small tank-level-caption">{lastMeasured}</p>}
       </details> : showMeasured && <p className="muted small tank-level-caption">{lastMeasured}</p>}
