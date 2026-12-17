@@ -6,10 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.1.0] 2026-12-17
+
+### Added
+
+* Search the settings available to your account with `⌘ K` or `Ctrl K`. Preview dates, readings and costs before saving and choose row spacing for this browser.
+
 ### Changed
 
-* Open searchable settings over the current view. Separate properties, meters, tariffs, backups, Backblaze B2, access and API tokens into permission aware sections.
-* Use compact navigation, inputs and history controls. Preview formats before saving and choose row spacing per browser. The house illustrations and charts are unchanged.
+* Open settings over the current view and return to an unfinished reading when you close them. On phones, the gear opens the section list first.
+* Manage properties and meters separately. Garden meters appear under their main meter. Administrators can open Backblaze B2 directly from settings.
+* Use more compact navigation, forms and history controls. The house illustrations and charts are unchanged.
 
 ## [5.0.0] 2026-12-17
 
