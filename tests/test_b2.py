@@ -19,6 +19,15 @@ ACCOUNT = {"name": "Office", "keyId": "test-key-id", "applicationKey": "syntheti
 PASSWORD = "synthetic-repository-password"
 
 
+def test_bucket_names_reject_four_numeric_labels():
+    for name in ("192.0.2.1", "001.002.003.004", "999.1.1.1", "0" * 57 + ".0.0.0"):
+        assert not b2_config.valid_bucket(name)
+    for name in ("archive.1.2.3", "12.34.56", "1.2.3.4.5", "0" * 63):
+        assert b2_config.valid_bucket(name)
+    assert not b2_config.valid_bucket("0" * 64)
+    assert not b2_config.valid_bucket("archive..data")
+
+
 def signed_env(env):
     return {
         **env,

@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+* Check numeric labels in B2 bucket names directly, avoiding regular expression backtracking while preserving the previous naming restrictions.
 * Restrict delegation to listed operations. Backup and access scopes require a named administrator. Let named administrators revoke an account's keys separately from its sessions.
 * Check access before buffering large uploads and again on use. Bind CSV, restore and manual prune previews to the same credential.
 * Run PostgreSQL as an unprivileged user without gosu in a read only container. Scan its runtime in CI and document a separate volume for major upgrades.

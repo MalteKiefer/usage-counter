@@ -22,6 +22,8 @@ Reports are reviewed on a best-effort basis. You will receive an answer on the a
 
 The required `analyze` check succeeds only when both the JavaScript and Python CodeQL scans pass.
 
+B2 bucket names are limited to 63 characters. The API rejects names with four numeric labels, including values with leading zeroes, by checking the labels directly.
+
 ## Inventory data
 
 Wood stocktakes and deliveries use the same property permissions and API scopes as tank levels and refills. Import validation rejects incompatible stock units and conflicting counter baselines. Legacy wood counters with a placeholder litre unit are migrated only when they have no ambiguous inventory data. The browser loads the plan and room illustrations from this installation. It sends no meter values to an external renderer.

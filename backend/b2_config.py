@@ -71,7 +71,7 @@ def valid_bucket(name):
         isinstance(name, str)
         and re.fullmatch(r"[a-z0-9][a-z0-9.-]{4,61}[a-z0-9]", name)
         and ".." not in name
-        and not re.fullmatch(r"\d+(\.\d+){3}", name)
+        and not (name.count(".") == 3 and all(part.isdecimal() for part in name.split(".")))
         and not name.startswith(("b2-", "xn--", "sthree-", "amzn-s3-demo-"))
         and not name.endswith(("-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"))
     )
