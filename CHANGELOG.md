@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+* Added optional server backups for encrypted external document copies and full restic repository histories. Each enabled source is archived independently, with an encrypted run index, read only verification and an offline recovery tool.
+
 ## [5.2.0] 2026-12-17
 
 ### Added

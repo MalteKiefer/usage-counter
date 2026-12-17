@@ -44,3 +44,9 @@ openapi.json
 
 /public/scenes/
 /public/icons/settings-symbols.svg
+
+# External backup exports and private restore rehearsals
+usage-external.json
+usage-external-restore/
+job-*.tar
+docs-*.tar

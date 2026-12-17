@@ -219,6 +219,8 @@ with httpx2.Client(
 
 **Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
+The optional [external storage recovery service](BACKUPS.md#external-storage-recovery) also backs up linked provider files and complete repository histories to a separate server B2 repository.
+
 [Backup setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. In **Settings → Storage targets**, connect and test B2, S3, Dropbox, WebDAV or SFTP. In **Backup jobs**, pick the target or a registered private B2 bucket. Reserve a separate folder and password for each job. Existing B2 jobs continue with their original schedules. New targets have no schedule until you create a job and set an interval.
 
 The compatible `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations. Changing storage credentials requires an interactive administrator session.
