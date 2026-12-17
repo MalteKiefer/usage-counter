@@ -3,6 +3,7 @@ import { fetchEnergyPrices } from '../api.js';
 import { useT } from '../i18n.js';
 import { estimateGasCost, estimateOilCost, estimateUtilityCost, priceDate } from '../lib/energyCosts.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatDecimalInput, parseDecimalInput, quantityChoices } from '../lib/format.js';
+import { meterFlow } from '../lib/meters.js';
 import { QuantityHint } from './QuantityField.jsx';
 
 const euros = (amount) => fmtMoney(amount, 'EUR');
@@ -104,19 +105,25 @@ function UtilityCosts({ meter, intervals, timeZone, unit, hasGarden, canManage, 
   const t = useT();
   const headingId = useId();
   const tariff = meter.utilityTariff;
-  const estimate = tariff && estimateUtilityCost(intervals, tariff, timeZone, hasGarden);
+  const estimate = tariff && estimateUtilityCost(intervals, tariff, timeZone, hasGarden, meter.kind);
+  const flow = meterFlow(meter.kind);
+  const credit = flow === 'export' || flow === 'yield';
+  const title = meter.kind === 'pv' ? 'energy.pvTitle' : credit ? `energy.${flow}Title` : 'energy.utilityTitle';
   const validFrom = tariff && priceDate(tariff.validFrom);
   const water = meter.kind === 'water';
+  const unavailable = credit ? 'energy.noValueTariff' : 'energy.noUtilityTariff';
+  const empty = credit ? 'energy.noOutput' : 'energy.noConsumption';
+  const quantityLine = water ? 'energy.drinkingLine' : credit ? `energy.${flow}Line` : 'energy.consumptionLine';
   const lines = estimate && [
-    [t(water ? 'energy.drinkingLine' : 'energy.consumptionLine', { volume: fmt(estimate.volume, 3), unit }), estimate.supply],
-    [t('energy.baseLine'), estimate.baseCost],
+    [t(quantityLine, { volume: fmt(estimate.volume, 3), unit }), estimate.supply],
+    ...(credit && !estimate.baseCost ? [] : [[t('energy.baseLine'), estimate.baseCost]]),
     ...(water && tariff.wastewaterPricePerM3 && !estimate.wastewaterIncomplete
       ? [[t('energy.wastewaterLine', { volume: fmt(estimate.wastewaterVolume, 3) }), estimate.wastewater]] : []),
     ...(estimate.wastewaterBase ? [[t('energy.wastewaterBaseLine'), estimate.wastewaterBase]] : []),
   ];
   return (
     <section className="dashboard-energy" aria-labelledby={headingId}>
-      <h2 id={headingId}>{t('energy.utilityTitle')}</h2>
+      <h2 id={headingId}>{t(title)}</h2>
       {estimate ? <>
         <p className="dashboard-detail-value">{t(estimate.wastewaterIncomplete ? 'energy.partialAmount' : 'energy.approximate', {
           cost: euros(estimate.cost),
@@ -129,8 +136,7 @@ function UtilityCosts({ meter, intervals, timeZone, unit, hasGarden, canManage, 
         </dl>
         {estimate.wastewaterIncomplete && <p className="dashboard-note">{t('energy.wastewaterIncomplete')}</p>}
         {estimate.partial && <p className="dashboard-note">{t('energy.partialCoverage')}</p>}
-      </> : <p className="dashboard-note">{t(!tariff ? 'energy.noUtilityTariff' :
-        intervals.length ? 'energy.noTariffInterval' : 'energy.noConsumption')}</p>}
+      </> : <p className="dashboard-note">{t(!tariff ? unavailable : intervals.length ? 'energy.noTariffInterval' : empty)}</p>}
       {tariff && <p className="dashboard-note">{t('energy.ownUtilitySource', {
         price: fmt(tariff.pricePerUnit, 5), unit, from: validFrom == null ? tariff.validFrom : fmtWallDate(validFrom),
       })}</p>}

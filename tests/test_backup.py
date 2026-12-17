@@ -114,6 +114,34 @@ def test_round_trip_nested_meters_contracts_and_tariffs(client):
     assert after["contract_documents"] == file["data"]["contract_documents"]
 
 
+def test_energy_registers_round_trip_as_distinct_cumulative_meters(client):
+    kinds = ("heatpump", "heat_output", "pv", "feedin", "solarthermal")
+    tariff = {"validFrom": "2024-01-01", "pricePerUnit": 0.08, "annualBasePrice": 0}
+    opened = []
+    meters = "/api/objects/1/meters"
+    for index, kind in enumerate(kinds):
+        fields = {"name": kind, "kind": kind, "serial": f"SN {index}"}
+        assert client.post(meters, json=fields | {"tank_size": 30}).status_code == 422
+        key = client.post(meters, json=fields).raise_for_status().json()["id"]
+        url = f"/api/meters/{key}/utility-tariff"
+        assert client.put(url, json={"tariff": tariff | {"wastewaterPricePerM3": 3}}).status_code == 422
+        client.put(url, json={"tariff": tariff}).raise_for_status()
+        opened.append({"meter_id": key, "read_at": "2025-11-01T00:00", "meter": 10})
+    observations = client.post("/api/readings", json=opened).raise_for_status().json()
+    assert [row["kind"] for row in observations] == list(kinds)
+    closed = [
+        row | {"read_at": "2025-12-01T00:00", "meter": 10 + kwh}
+        for row, kwh in zip(opened, (360, 1260, 312, 74, 140), strict=True)
+    ]
+    assert client.post("/api/readings", json=closed[0] | {"tank_level": 30}).status_code == 422
+    client.post("/api/readings", json=closed).raise_for_status()
+    file = client.get("/api/backup").json()
+    review = preview(client, file)
+    assert review["incoming"]["tariffs"] == len(kinds)
+    replace(client, file, review).raise_for_status()
+    assert client.get("/api/backup").json()["data"] == file["data"]
+
+
 def test_wood_migrates_unused_units_and_round_trips_deliveries(client):
     file = client.get("/api/backup").json()
     file["data"]["meters"].extend(

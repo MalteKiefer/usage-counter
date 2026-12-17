@@ -27,6 +27,10 @@ test('settings search matches several localized terms, including unaccented name
   assert.deepEqual(filterSettings(admin, 'Gartenzaehler', de), ['meters']);
   assert.deepEqual(filterSettings(admin, 'Verwaltung SAML', de), ['access']);
   assert.deepEqual(filterSettings(admin, 'buckets', translator('en')), ['storage', 'b2']);
+  for (const term of ['Waermepumpe', 'Solarthermie', 'Photovoltaik']) {
+    assert.deepEqual(filterSettings(admin, term, de), ['meters', 'energy']);
+  }
+  assert.deepEqual(filterSettings(settingsGroups({ signedIn: true }), 'solar thermal', translator('en')), ['meters']);
   for (const section of Object.keys(SETTINGS)) {
     for (const lang of ['de', 'en']) {
       const t = translator(lang);

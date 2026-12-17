@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { CartesianGrid, Dot, Line, LineChart, Rectangle, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { flowLabel, KWH_KINDS } from '../lib/meters.js';
 import { tankTrend, trendTicks, usageTrend } from '../lib/charts.js';
 import { fmt, fmtDateTime, fmtShortDate } from '../lib/format.js';
 import { formatObservation } from '../lib/time.js';
@@ -27,7 +28,7 @@ function TankDot({ cx, cy, payload }) {
   return <Dot cx={cx} cy={cy} r={3.3} stroke={color} strokeWidth={1.5} fill={payload.source === 'estimated' ? 'var(--surface)' : color} />;
 }
 
-export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarden, tank, wood, timeZone, average }) {
+export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarden, tank, wood, timeZone, average, kind }) {
   const t = useT();
   const headingId = useId();
   const descriptionId = useId();
@@ -36,8 +37,10 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
   const [view, setView] = useState('line');
   const usage = useMemo(() => usageTrend(intervals), [intervals]);
   const tankLevels = useMemo(() => tankTrend(levels, timeZone), [levels, timeZone]);
+  const flow = KWH_KINDS.includes(kind) ? t('flow.perDay', { name: t(flowLabel(kind)) }) : null;
   const choices = [
-    { id: 'usage', label: 'trend.total', data: usage, keys: ['total'], unit: units.dayUnit, digits: units.digits, hint: 'trend.usageHelp' },
+    { id: 'usage', label: 'trend.total', data: usage, keys: ['total'], unit: units.dayUnit, digits: units.digits, hint: flow ? 'flow.intervalHelp' : 'trend.usageHelp',
+      labels: flow ? { total: flow } : null },
   ];
   if (hasGarden) choices.push({
     id: 'split', label: 'trend.split', data: usage, keys: ['house', 'garden'], unit: units.dayUnit, digits: units.digits, hint: 'trend.splitHelp',
@@ -52,7 +55,7 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
   return (
     <section className="trend" aria-labelledby={headingId}>
       <header className="trend-heading">
-        <h2 id={headingId}>{t(selected.id === 'tank' ? wood ? 'stock.history' : 'trend.tankTitle' : 'trend.title')}</h2>
+        <h2 id={headingId}>{flow ?? t(selected.id === 'tank' ? wood ? 'stock.history' : 'trend.tankTitle' : 'trend.title')}</h2>
         <div className="trend-display" role="group" aria-label={t('trend.display')}>
           <button type="button" aria-pressed={view === 'line'} onClick={() => setView('line')}>{t('trend.line')}</button>
           <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('trend.table')}</button>
@@ -137,7 +140,7 @@ function TrendPlot({ chart, mean, describedBy, timeZone, t }) {
       <LineChart
         data={data}
         margin={{ top: 8, right: 12, bottom: 4, left: 0 }}
-        title={t(chart.label)}
+        title={chart.labels?.total ?? t(chart.label)}
         aria-describedby={describedBy}
       >
         <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
@@ -175,7 +178,7 @@ function TrendPlot({ chart, mean, describedBy, timeZone, t }) {
           <Line
             key={key}
             dataKey={key}
-            name={t(chart.wood ? 'stock.title' : seriesLabels[key])}
+            name={chart.labels?.[key] ?? t(chart.wood ? 'stock.title' : seriesLabels[key])}
             stroke={seriesColors[key]}
             strokeWidth={2.5}
             strokeDasharray={key === 'garden' ? '6 4' : undefined}
@@ -191,7 +194,7 @@ function TrendPlot({ chart, mean, describedBy, timeZone, t }) {
   );
 }
 
-function TrendDetails({ chart, meterUnit, timeZone, t }) {
+export function TrendDetails({ chart, meterUnit, timeZone, t }) {
   const [page, setPage] = useState(0);
   const tank = chart.id === 'tank';
   const columns = [{
@@ -209,6 +212,8 @@ function TrendDetails({ chart, meterUnit, timeZone, t }) {
       text: (row) => row.rateSuppressed
         ? t('water.durationMinutes', { n: fmt(row.days * 24 * 60, 0) }) : fmt(row.days, 3),
     },
+  );
+  if (!tank && chart.id !== 'energy') columns.push(
     {
       key: 'amount',
       label: `${t('trend.measuredTotal')} (${meterUnit})`,
@@ -219,7 +224,7 @@ function TrendDetails({ chart, meterUnit, timeZone, t }) {
   );
   for (const key of chart.keys) columns.push({
     key,
-    label: `${t(chart.wood ? 'stock.title' : seriesLabels[key])} (${chart.unit})`,
+    label: `${chart.labels?.[key] ?? t(chart.wood ? 'stock.title' : seriesLabels[key])} (${chart.unit})`,
     num: true,
     value: (row) => row[key],
     text: (row) => row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits),

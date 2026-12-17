@@ -105,3 +105,17 @@ test('price metered supply only for complete intervals from the effective date',
   assert.equal(estimate.volume, 100);
   assert.equal(estimate.partial, true);
 });
+
+test('fees reduce generation value and export income but increase import and heat pump costs', () => {
+  const rows = readings([['2024-01-01T00:00', 0], ['2025-01-01T00:00', 1000]]);
+  const rates = { pricePerUnit: 0.08, annualBasePrice: 12, validFrom: '2024-01-01' };
+  for (const kind of ['feedin', 'pv', 'heat_output', 'solarthermal']) {
+    const quote = estimateUtilityCost(rows, rates, timeZone, false, kind);
+    assert.equal(quote.baseCost, -12);
+    assert.equal(quote.cost, 68);
+    assert.equal(estimateUtilityCost(rows, { ...rates, pricePerUnit: 0 }, timeZone, false, kind).cost, -12);
+  }
+  for (const kind of ['power', 'heatpump']) {
+    assert.equal(estimateUtilityCost(rows, rates, timeZone, false, kind).cost, 92);
+  }
+});

@@ -25,6 +25,39 @@ def fields(text, kind):
     return {key: item["value"] for key, item in suggestions(text, kind).items()}
 
 
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("heatpump", "Wärmepumpenstrom"),
+        ("heat_output", "Wärmeertrag Wärmepumpe"),
+        ("solarthermal", "Wärmeertrag Solarthermie"),
+        ("pv", "PV-Erzeugung"),
+        ("feedin", "Netzeinspeisung"),
+    ],
+)
+def test_energy_ocr_matches_register_and_uses_kwh(kind, label):
+    assert fields(f"{label} 1,25 MWh", kind) == {"quantity": 1250, "unit": "kWh"}
+    assert not fields(f"{label} 125 kg", kind)
+    name = "a" * 64 + "-" + kind
+    assert ocr_queue.NAME.fullmatch(name)
+    assert ocr_queue.NAME.fullmatch(name + "-doc")["document"] == kind
+
+
+def test_export_credit_does_not_use_grid_supply_rate_or_base_price():
+    invoice = """Netzbezug 382 kWh
+    Grundpreis 12 €/Monat
+    Arbeitspreis 32 ct/kWh
+    Einspeisung 74 kWh
+    Einspeisevergütung 8 ct/kWh"""
+    assert fields(invoice, "feedin") == {"quantity": 74, "unit": "kWh", "pricePerUnit": 0.08}
+    assert fields(invoice, "power") == {
+        "quantity": 382,
+        "unit": "kWh",
+        "pricePerUnit": 0.32,
+        "annualBasePrice": 144,
+    }
+
+
 def test_supply_prices_and_payments_stay_separate():
     text = """Stadtwerke Nord GmbH
     Rechnung vom 1.2.2025

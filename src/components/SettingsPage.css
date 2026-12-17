@@ -240,10 +240,10 @@ body:has(.settings-page[open]) {
   color: #556174;
   background: #f1f3f6;
 }
-.settings-tile[data-kind="water"] { color: #145dde; background: #edf4ff; }
-.settings-tile[data-kind="power"] { color: #976305; background: #fff5da; }
-.settings-tile:is([data-kind="oil"],[data-kind="gas"],[data-kind="lpg"]) { color: #b5490b; background: #fff0e6; }
-.settings-tile[data-kind="garden"] { color: #287b62; background: #eaf7f0; }
+.settings-tile:is([data-kind="water"],[data-kind="heatpump"]) { color: #145dde; background: #edf4ff; }
+.settings-tile:is([data-kind="power"],[data-kind="pv"]) { color: #976305; background: #fff5da; }
+.settings-tile:is([data-kind="oil"],[data-kind="gas"],[data-kind="lpg"],[data-kind="heat_output"],[data-kind="solarthermal"]) { color: #b5490b; background: #fff0e6; }
+.settings-tile:is([data-kind="garden"],[data-kind="feedin"]) { color: #287b62; background: #eaf7f0; }
 .settings-tile:is([data-kind="pellets"],[data-kind="firewood"]) { color: #8d521e; background: #ffefd9; }
 
 .appearance { min-height: 100%; display: flex; flex-direction: column; padding-top: 2px; }

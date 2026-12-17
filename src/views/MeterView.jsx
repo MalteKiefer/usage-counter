@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import FlowOverview from '../components/FlowOverview.jsx';
 import PlanHeader from '../components/PlanHeader.jsx';
 import EntryCard from '../components/EntryCard.jsx';
 import EnergyCosts from '../components/EnergyCosts.jsx';
@@ -15,7 +16,7 @@ import { fmt, fmtDateTime, fmtMoney, fmtWallDate } from '../lib/format.js';
 import { monthIntervals } from '../lib/house.js';
 import { forecast, gaugePoints, levelHistory, projectTankLevel, tankState, usageSinceRefill, woodLevels, woodUsage } from '../lib/tank.js';
 import { tankUnitLabel, unitsFor } from '../lib/units.js';
-import { convertTank, DEFAULT_LPG_DENSITY, isTankMeter, isWoodFuel, storageUnit, supportsUtilityTariff } from '../lib/meters.js';
+import { flowLabel, convertTank, DEFAULT_LPG_DENSITY, isTankMeter, isWoodFuel, storageUnit, supportsUtilityTariff } from '../lib/meters.js';
 import { buildWaterIntervals, pairWater, possibleWaterScale } from '../lib/water.js';
 import { chronologyKey, formatObservation } from '../lib/time.js';
 import { useT } from '../i18n.js';
@@ -29,13 +30,13 @@ const withIntervals = (rows, intervals) => {
   return rows.map((r) => ({ ...r, iv: byId.get(r.id) ?? null }));
 };
 
-function readingColumns(units, timeZone, extra = []) {
+function readingColumns(units, timeZone, extra = [], kind) {
   const { unit, digits } = units;
   return [
     { key: 'date', label: 'col.date', value: (r) => chronologyKey(r.read_at, timeZone), render: (r) => fmtDateTime(r.read_at, timeZone) },
     { key: 'meter', label: 'col.meter', num: true, value: (r) => r.meter, render: (r) => `${fmt(r.meter, 3)} ${unit}` },
     ...extra,
-    { key: 'usage', label: 'col.usage', num: true, value: (r) => r.iv?.liters, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : '—') },
+    { key: 'usage', label: flowLabel(kind), num: true, value: (r) => r.iv?.liters, render: (r) => (r.iv ? `${fmt(r.iv.liters, digits)} ${unit}` : '—') },
     { key: 'days', label: 'col.days', num: true, value: (r) => r.iv?.days, render: (r, t) => r.iv?.rateSuppressed
       ? t('water.durationMinutes', { n: fmt(r.iv.days * 24 * 60, 0) }) : r.iv ? fmt(r.iv.days) : '—' },
     { key: 'perDay', label: 'col.perDay', num: true, value: (r) => r.iv?.rateSuppressed ? null : r.iv?.perDay,
@@ -90,7 +91,7 @@ const gaugeColumns = (tankUnit, timeZone, wood) => [
 // One meter of the selected object. Its readings, charts and forms; a tank belongs to its meter.
 export default function MeterView({
   meter, meters, readings, refills, tankLevels, range, ranges, onRange, actions,
-  detail, onDetail, onAddEntry, entryTab, onSelectEntry,
+  detail, onDetail, onAddEntry, flowView, onFlow, entryTab, onSelectEntry,
   page = 'overview', objectName, onPage, meterSelector, onSelectMeter, timeZone, currency, canRecord = true, canManage = true,
 }) {
   const t = useT();
@@ -193,10 +194,19 @@ export default function MeterView({
     });
   }, [levels, range, nowWall, timeZone]);
 
+  if (page === 'overview' && flowView) {
+    return <div className="dashboard flow-dashboard">
+      <FlowOverview key={[meter.object_id, flowView, range.month ?? range.label].join(':')}
+        {...{ meter, meters, readingsByMeter, range, ranges, onRange, nowWall, flowView, onFlow,
+          onSelectMeter, onDetail, timeZone, canManage, canRecord }}
+        onTariffs={() => onPage('settings-energy')}
+        onAddReading={(id) => onPage('meters', id)} />
+    </div>;
+  }
   if (page === 'overview') {
     const tankStatus = tank && (
       <section className="dashboard-tank">
-        <h2>{t(wood ? 'stock.title' : 'trend.tank')}</h2>
+        <h2>{t(wood ? 'flow.currentStock' : 'flow.currentTank')}</h2>
         <TankLevelSummary
           wood={wood}
           digits={wood ? units.digits : 1}
@@ -215,6 +225,8 @@ export default function MeterView({
     return (
       <div className="dashboard">
         <MeterOverview
+          key={[meter.id, flowView, range.month ?? range.label, detail].join(':')}
+          onFlow={onFlow}
           meter={meter}
           meters={meters}
           gardenMeters={gardenMeters}
@@ -240,10 +252,10 @@ export default function MeterView({
           onReviewWater={waterNeedsReview ? () => onPage('history') : undefined}
           meterSelector={meterSelector}
           tankStatus={tankStatus}
-          energyCosts={(useTankCounter || naturalGas || supportsUtilityTariff(meter)) && <EnergyCosts
+          renderCosts={(scope) => (useTankCounter || naturalGas || supportsUtilityTariff(meter)) && <EnergyCosts
             key={meter.id}
             meter={meter}
-            intervals={visible}
+            intervals={scope}
             hasGarden={hasGarden}
             unit={unit}
             timeZone={timeZone}
@@ -255,8 +267,8 @@ export default function MeterView({
           canRecord={canRecord}
           timeZone={timeZone}
         >
-          {(visible.length > 0 || visibleLevels.some(({ level }) => level != null)) && <Suspense key={meter.id} fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
-            <ChartTabs intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit}
+          {detail && (visible.length > 0 || visibleLevels.some(({ level }) => level != null)) && <Suspense key={meter.id} fallback={<p className="muted" role="status">{t('app.loading')}</p>}>
+            <ChartTabs kind={meter.kind} intervals={visible} levels={visibleLevels} units={units} tankUnit={tankUnit}
               hasGarden={hasGarden} tank={tank} wood={wood} timeZone={timeZone} average={stats.perDay} />
           </Suspense>}
         </MeterOverview>
@@ -301,7 +313,7 @@ export default function MeterView({
               label: t('ledger.main'),
               endpoint: 'readings',
               rows: withIntervals(mine, intervals),
-              columns: readingColumns(units, timeZone),
+              columns: readingColumns(units, timeZone, [], meter.kind),
             },
             ...gardenMeters.map((gardenMeter) => {
               const rows = readingsByMeter.get(gardenMeter.id) ?? [];
@@ -310,7 +322,7 @@ export default function MeterView({
                 label: gardenMeters.length === 1 ? t('ledger.garden') : gardenMeter.name,
                 endpoint: 'readings',
                 rows: withIntervals(rows, buildWaterIntervals(rows, timeZone)),
-                columns: readingColumns(units, timeZone),
+                columns: readingColumns(units, timeZone, [], meter.kind),
               };
             }),
           ]
@@ -320,7 +332,7 @@ export default function MeterView({
               label: t('ledger.readings'),
               endpoint: 'readings',
               rows: withIntervals(mine, intervals),
-              columns: readingColumns(units, timeZone),
+              columns: readingColumns(units, timeZone, [], meter.kind),
             },
           ];
 
@@ -342,6 +354,7 @@ export default function MeterView({
 
   const meterForm = (
     <MeterForm
+      meters={meters}
       meter={meter}
       gardenMeters={gardenMeters}
       readings={mine}

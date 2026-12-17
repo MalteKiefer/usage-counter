@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { documentReview, documentUnit, draftValues, reviewModes, tariffAmounts, tariffField } from './documents.js';
+import {
+  documentReview, documentUnit, draftValues, reviewModes, tariffAmounts, tariffField, tariffHint, tariffLabels,
+} from './documents.js';
+import { translator } from '../i18n.js';
 import { setFormatPrefs } from './format.js';
 
 const gas = { kind: 'gas', tank_size: null };
@@ -78,6 +81,31 @@ test('invalid, zero or locale ambiguous quantities do not reach the API', () => 
       const result = documentReview(wood, 'invoice', 'metadata', { quantity, provider: 'Utility' });
       assert.equal(result.error, 'form.invalidNumber');
       assert.equal(result.review, undefined);
+    }
+  }
+});
+
+test('power and heat documents use the right kWh price in the editor and OCR review', () => {
+  const rates = {
+    heatpump: 'pricePerUnit', pv: 'referencePrice', feedin: 'exportPrice',
+    heat_output: 'referencePrice', solarthermal: 'referencePrice',
+  };
+  const draft = { pricePerUnit: '0,08', annualBasePrice: '0', currency: 'EUR', validFrom: '2026-01-01', quantity: '149' };
+  for (const [kind, rate] of Object.entries(rates)) {
+    const meter = { kind };
+    assert.deepEqual(reviewModes(meter, 'invoice'), ['metadata', 'tariff']);
+    assert.equal(tariffField(meter), 'utilityTariff');
+    assert.deepEqual(tariffAmounts(meter), ['pricePerUnit', 'annualBasePrice']);
+    assert.equal(documentReview(meter, 'invoice', 'refill', draft, stamp).error, 'err.document.invalid');
+    const { review } = documentReview(meter, 'invoice', 'tariff', draft);
+    assert.equal(review.unit, 'kWh');
+    assert.deepEqual(review.tariff, { pricePerUnit: 0.08, annualBasePrice: 0, validFrom: '2026-01-01' });
+    for (const language of ['de', 'en']) {
+      const t = translator(language);
+      const fields = tariffLabels(meter, t);
+      assert.equal(fields[0].label, t('energy.' + rate, { unit: 'kWh' }));
+      assert.ok(fields[0].label.includes('€/kWh'));
+      assert.notEqual(t(tariffHint(meter)), tariffHint(meter));
     }
   }
 });

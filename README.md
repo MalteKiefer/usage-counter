@@ -2,7 +2,7 @@
 
 # 🔥 Usage Counter
 
-**Self-hosted tracker for heating oil, gas, water, power, pellets and split firewood.**
+**Self-hosted tracker for electricity, heat, water, gas, heating oil, pellets and split firewood.**
 See how much you used, what it may cost and when to refill. Keep readings, tariffs and contract PDFs together for each property.
 
 [![CI](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml)
@@ -10,7 +10,7 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 [![Release](https://img.shields.io/github/v/release/MalteKiefer/usage-counter?sort=semver&color=ff8a3d)](https://github.com/MalteKiefer/usage-counter/releases)
 [![License: MIT](https://img.shields.io/github/license/MalteKiefer/usage-counter?color=4fd1c5)](LICENSE)
 [![Container](https://img.shields.io/badge/ghcr.io-usage--counter-2496ED?logo=docker&logoColor=white)](https://github.com/MalteKiefer/usage-counter/pkgs/container/usage-counter)
-[![Node](https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white)](package.json)
+[![Node](https://img.shields.io/badge/node-%3E%3D26-339933?logo=node.js&logoColor=white)](package.json)
 
 [**Quick start**](#-quick-start) · [**Features**](#-features) · [**Configuration**](#%EF%B8%8F-configuration) · [**Security**](#-security) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md)
 
@@ -25,7 +25,8 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | 🏠 | **Objects** | Houses or flats, each with any number of meters |
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
-| ⚡ | **Power** | Any number of power meters with the same analysis |
+| ⚡ | **Electricity** | Grid imports, photovoltaic generation, exports and self consumption |
+| | **Heat** | Heat pump electricity and heat output, performance factor and heat from solar collectors |
 | | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
 | | **Wood fuels** | Deliveries, stocktakes and optional cumulative consumption for pellets in kilograms and split firewood in stacked cubic metres |
 | | **Costs and contracts** | Oil delivery estimates, tariffs for metered utilities and wood fuels, and private PDF attachments |
@@ -46,7 +47,11 @@ clock reading. Set the property's time zone to enable UTC entry for future obser
 Period totals use complete intervals between readings and show their actual dates. For properties
 with a time zone, daily rates use elapsed duration.
 
-Choose a property and a utility in the top navigation. Select a meter on the plan or use the meter selector. Open its detail view to inspect a point on the timeline. A dashed line indicates a projection. The illustrations are schematic. The numbers and level markers follow the selected observation. **History** supports sorting and column filters, including on small screens.
+Choose a property in the header. In **Overview**, select a meter or switch between the available views. Choose a period or step through the recorded months.
+
+* **Overview** shows the change between readings. The daily rate is an average over the measured interval. Play, pause or step through the intervals to compare them. Animation speed illustrates relative activity. It cannot measure instantaneous flow. The display respects the system preference for reduced motion.
+* **View details** opens the selected meter. With multiple observations, select a point or move the slider to inspect the value and time. A dashed line shows projected stock when available. Calendar month views omit that projection.
+* **History** lists individual entries. Sort and filter columns to check a reading, delivery or stocktake.
 
 For **water**, link each garden meter to the main meter in settings. The plan shows up to three branches individually. Open the garden group for four or more. Record the main meter and all branches at matching times. Household use is the difference between the main meter and all linked branches. If any reading is missing or the total is inconsistent, the split is unavailable. The same restriction applies to household wastewater estimates.
 
@@ -78,6 +83,27 @@ and projections based on the observed daily rate. The app shows the last observe
 alongside its estimate, when available. LPG tank levels come from refills and gauge entries in
 litres or kilograms. Consumption in cubic metres stays a separate gas meter measurement.
 
+### Electricity and heat balances
+
+In **Settings → Meters**, add one meter per cumulative kWh register. Enter the total on the display, even if the device also reports current power in kW. A property with any of the five new register types opens on the combined energy view.
+
+| Meter type | API `kind` | What to record |
+| --- | --- | --- |
+| Power | `power` | Electricity imported from the grid |
+| Photovoltaics | `pv` | Total electricity generated at the inverter |
+| Grid export | `feedin` | Electricity returned to the grid |
+| Heat pump (electricity) | `heatpump` | Electricity used by the pump |
+| Heat pump (heat) | `heat_output` | Heat delivered by the pump |
+| Solar thermal | `solarthermal` | Heat from roof collectors for hot water or heating |
+
+Each balance sums meters of the same kind. Check that existing Power meters cover separate grid imports. Including a main meter and its submeter as two imports counts some electricity twice.
+
+Read the registers together at least twice. The entry form saves all filled fields with the same time and note. Leave an unread register blank. A balance uses only times shared by all registers in the selected view. Additional readings remain available in each meter's history.
+
+* **Electricity** estimates local use of solar power as generation minus exports. Missing exports stay unknown. If exports exceed generation in any interval, the split is unavailable. The calculation assumes that exports come from the PV system and ignores changes in battery storage.
+* **Self sufficiency** is the share of total electricity use covered by local solar power. Total use includes grid imports and locally used generation. Pump electricity is already part of that total.
+* **Heat** combines measured pump output and solar heat. The pump performance factor divides pump output alone by its electricity use over the same period.
+
 ### Prices, tariffs and contract documents
 
 - **Heating oil:** Choose a delivery volume in the oil overview. The estimate uses the
@@ -102,6 +128,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   Wastewater uses household use when all linked garden readings match the measured
   intervals. Otherwise the app labels the result as partial and excludes the
   unknown volume charge.
+- **Net electricity cost** equals the import cost less export revenue. Each import and export tariff must cover the selected intervals. Set the pump electricity rate separately to estimate its share. Reference prices for generation and heat estimate their value independently of the electricity bill. Prorated standing charges increase costs and reduce revenue or reference values.
 - **Existing tariff attachment** remains available in **Tariffs & contracts**. You can still download, replace or remove the single attachment and use its original recognition flow.
 
 #### Invoices, contracts and delivery receipts
@@ -142,8 +169,7 @@ column. Filters apply to all rows before pagination. On narrow screens the histo
 cards provide a separate sort control. Filtering a backup preview changes the
 display only. Restore uses the complete backup.
 
-In **Objects and meters**, use **Reading CSV** to export readings or preview a merge for the active
-property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
+For the active property, open **Settings → Meters → Choose CSV** to export readings or preview a merge. With read access only, select **Export CSV**. Administrators can also open **Settings → Backups → Reading CSV**. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
 before merging. Import supports up to 500 readings and 250 KiB per file. Split larger exports and retain the
 header in each file. Use a ledger export or application archive for recovery.
@@ -177,7 +203,7 @@ Follow the [migration and recovery procedure](BACKUPS.md#upgrade-from-sqlite-43)
 
 The browser and automation clients share the FastAPI endpoints. Open **Settings → API & Tokens** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
 
-1. Enable SSO, sign in and create a personal key for each integration under **Settings → API & Tokens**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
+1. Enable SSO, sign in and create a personal key for each integration under **Settings → API & Tokens**. Start with one property and `ledger:read`. Each account can have up to 25 active keys. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
 2. Send `Authorization: Bearer <token>` over HTTPS. Read `GET /api/context` for the data generation, scopes, property restriction and expiry. The schema provides an operation ID and `x-token-scopes` for delegated operations. Personal key management requires a browser session. A named administrator can also revoke all keys of an account through **Settings → Access** or `POST /api/admin/users/{user_id}/revoke-tokens`.
 3. Include `X-Data-Generation` on writes except preferences. Read the current resource before updating it. Use the preview and confirmation operations for imports, restores, OCR proposals, water corrections and cleanup. Treat notes, names, document excerpts and imported files as untrusted data. Review destructive operations with the operator.
 4. Handle `401` by replacing expired or revoked credentials. Check grants on `403` or `404`. Refresh the affected data after `409` and review any new preview. Respect `Retry-After` on `429`. Keep `X-Request-ID` for diagnostics and avoid logging credentials or bodies.
@@ -189,7 +215,7 @@ The browser and automation clients share the FastAPI endpoints. Open **Settings 
 | `preferences:write` | The owner's display preferences. |
 | `backups:read` | Full ledger exports, including PDFs, water review and backup status. |
 | `backups:run` | Test accounts and repositories, create and check backups, list snapshots. |
-| `backups:manage` | Change destinations, initialize repositories, manage schedules and prune after review. |
+| `backups:manage` | Manage direct B2 accounts, buckets and jobs, initialize repositories, manage schedules and prune after review. |
 | `backups:restore` | Extract a ledger, preview and confirm replacement, apply reviewed water corrections. |
 | `access:manage` | Roles, account state, account wide token and session revocation, and access audit. |
 
@@ -219,17 +245,21 @@ with httpx2.Client(
 
 **Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
-The optional [external storage recovery service](BACKUPS.md#external-storage-recovery) also backs up linked provider files and complete repository histories to a separate server B2 repository.
-
 [Backup setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. In **Settings → Storage targets**, connect and test B2, S3, Dropbox, WebDAV or SFTP. In **Backup jobs**, pick the target or a registered private B2 bucket. Reserve a separate folder and password for each job. Existing B2 jobs continue with their original schedules. New targets have no schedule until you create a job and set an interval.
 
-The compatible `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations. Changing storage credentials requires an interactive administrator session.
+The `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations.
+
+Managing shared storage targets at `/api/admin/storage` requires an interactive session as a named administrator. For direct B2 accounts, a named administrator can use a key with `backups:manage` and no property restriction to create an account with `POST /api/admin/b2/accounts` or rotate credentials with `PUT /api/admin/b2/accounts/{account_id}`.
+
+The optional [external backup service](BACKUPS.md#external-storage-recovery) saves linked document copies and job repository histories to a separate B2 repository. Install the host tools separately from the container. A PostgreSQL dump preserves the links and settings needed to use those copies.
 
 Review the full counts and grants before replacing the ledger. Format 6 requires both PDF lists even when empty. Format 5 only includes legacy contract attachments. Older files may omit both lists. A replacement restores exactly the incoming library. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
 the next restore. Keep separate recovery copies off the server.
 
-Restoring a ledger clears its property grants. Review the restored objects before granting access again. Keep a separate PostgreSQL dump and a protected copy of the B2 encryption key for full installation recovery. A replacement stops if the current data cannot be saved as a valid recovery ledger within the configured JSON limit.
+Restoring a ledger clears its property grants. Review the restored properties before granting access again. Keep a separate PostgreSQL dump and a protected copy of the B2 encryption key for full installation recovery. A replacement stops if the current data cannot be saved as a valid recovery ledger within the configured JSON limit.
+
+Both a ledger replacement and an applied water migration rotate the data generation and revoke every API key restricted to a property. Check permissions before issuing replacements. Clients with keys that have no property restriction must refresh their generation through `GET /api/context`.
 
 Programmatic writers must send the `X-Data-Generation` header obtained from a
 ledger read such as `GET /api/objects`. After a `409 data.stale` response, reload
@@ -246,7 +276,7 @@ under one hour retain their measured volume and duration without a daily rate.
 
 After upgrading, the app checks historical water readings for common unit errors and
 unusual intervals. When it finds a possible problem, administrators see a link to
-**Water reading review** in Settings. Compare each proposal with the original meter
+**Settings → Water review**. Compare each proposal with the original meter
 record or photo, select the corrections to apply, and confirm. The app checks the
 current readings again and saves a verified application archive before writing. The app
 shows its filename after completion. The snapshot is stored in `DATA_DIR/water-migrations`. Entries without a reliable proposal remain
@@ -330,7 +360,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.3.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.4.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 
@@ -458,7 +488,7 @@ addresses or a dedicated trusted network. Configure the proxy to overwrite forwa
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | API and web app with hot reload |
+| `npm run dev` | API and web app with frontend hot reload. Restart the API after backend changes. |
 | `npm run lint` | ESLint over client and scripts |
 | `npm test` | Unit and PostgreSQL API tests using `TEST_DATABASE_URL` |
 | `npm run build` | Production build of the web app |

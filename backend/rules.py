@@ -7,21 +7,23 @@ from collections import defaultdict
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from itertools import groupby
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 MAX_VALUE = 100_000
 MAX_ID = 2**53 - 1
-METER_KINDS = ("oil", "gas", "water", "power", "pellets", "firewood")
+KwhKind = Literal["power", "heatpump", "heat_output", "pv", "feedin", "solarthermal"]
+KWH_KINDS = get_args(KwhKind)
+Kind = Literal["oil", "gas", "water", KwhKind, "pellets", "firewood"]
+METER_KINDS = get_args(Kind)
 WOOD_UNITS = {"pellets": "kg", "firewood": "rm"}
 CURRENCIES = ("EUR", "USD", "GBP", "CHF", "SEK", "PLN")
 DATE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z?")
 ZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+/-]{0,99}")
 EPOCH = datetime(1970, 1, 1)
 ID = Annotated[int, Field(gt=0, le=MAX_ID)]
-Kind = Literal["oil", "gas", "water", "power", "pellets", "firewood"]
 Price = Annotated[float, Field(ge=0, le=MAX_VALUE)]
 Minute = Annotated[str, Field(pattern="^" + DATE_TIME.pattern + "$")]
 
@@ -45,7 +47,7 @@ def supports_stock(meter):
 
 
 def supports_utility(meter):
-    return meter["kind"] in ("power", "water", "pellets", "firewood") and meter["sub_of"] is None
+    return meter["kind"] in (*KWH_KINDS, "water", *WOOD_UNITS) and meter["sub_of"] is None
 
 
 def valid_zone(zone):
@@ -199,7 +201,7 @@ def validate_meter(meter):
         if serial.strip():
             if not re.fullmatch(r"[A-Za-z0-9 ./-]+", serial.strip()):
                 raise Problem("serial.chars")
-            if kind not in ("water", "power", "gas"):
+            if kind not in (*KWH_KINDS, "water", "gas"):
                 raise Problem("serial.kind")
     size = meter.get("tank_size")
     if size is not None:

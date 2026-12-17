@@ -3,7 +3,7 @@ import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmt, fmtWallDate, formatDecimalInput, parseDecimalInput } from '../lib/format.js';
 import { priceDate } from '../lib/energyCosts.js';
-import { draftValues, tariffAmounts, tariffField, WASTEWATER_AMOUNTS } from '../lib/documents.js';
+import { draftValues, tariffAmounts, tariffField, tariffHint, tariffLabels, WASTEWATER_AMOUNTS } from '../lib/documents.js';
 import { unitsFor } from '../lib/units.js';
 import ContractDocument from './ContractDocument.jsx';
 import { confirm } from './ConfirmDialog.jsx';
@@ -39,7 +39,6 @@ function TariffForm({ meter, field, onSave, stale }) {
   const t = useT();
   const helpId = useId();
   const gas = field === 'gasTariff';
-  const unit = unitsFor(meter.kind, t).unit;
   const fields = tariffAmounts(meter);
   const existing = meter[field];
   const [manualDraft, setManualDraft] = useState(() => draftValues(existing, fields));
@@ -54,9 +53,7 @@ function TariffForm({ meter, field, onSave, stale }) {
   const changed = fields.some((name, index) => existing?.[name] !== values[index]) ||
     existing?.validFrom !== draft.validFrom;
   const dirty = existing ? changed : Object.values(draft).some((value) => value !== '');
-  const ocrFields = [...fields, 'validFrom'].map((name) => ({
-    name, label: t(meter.kind === 'water' && name === 'pricePerUnit' ? 'energy.drinkingPrice' : `energy.${name}`, { unit }),
-  }));
+  const ocrFields = tariffLabels(meter, t);
 
   function clearSuggestions() {
     setImported(null);
@@ -140,7 +137,7 @@ function TariffForm({ meter, field, onSave, stale }) {
             </label>
           ))}
         </fieldset>
-        <p id={helpId} className="muted">{t(gas ? 'energy.tariffHint' : meter.kind === 'water' ? 'energy.waterHint' : 'energy.utilityHint')}</p>
+        <p id={helpId} className="muted">{t(tariffHint(meter))}</p>
         {result && <p className="settings-success" role="status">{t(result)}</p>}
         {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
         {(dirty || imported) && <>

@@ -6,10 +6,10 @@ from datetime import date
 from decimal import Decimal
 
 from . import tariff
-from .rules import MAX_VALUE
+from .rules import KWH_KINDS, MAX_VALUE
 
 DOCUMENT_UNITS = {
-    "power": "kWh",
+    **dict.fromkeys(KWH_KINDS, "kWh"),
     "gas": "kWh",
     "water": "m³",
     "pellets": "kg",
@@ -62,7 +62,12 @@ TOTAL = re.compile(
 )
 UNIT = "(" + "|".join(re.escape(u) for u in UNITS) + r")\b"
 FUELS = {
-    "power": "stromverbrauch",
+    "power": "stromverbrauch|netzbezug",
+    "heatpump": "wärmepumpenstrom|stromverbrauch(?: wärmepumpe)?",
+    "heat_output": "wärmemenge|wärmeertrag(?: wärmepumpe)?",
+    "pv": "pv[ -]?erzeugung|photovoltaikertrag|stromerzeugung",
+    "feedin": "(?:netz)?einspeisung|eingespeiste (?:energie|strommenge)",
+    "solarthermal": "solar(?:wärme|ertrag)|wärmeertrag(?: solarthermie)?",
     "water": "wasserverbrauch",
     "gas": "gasverbrauch",
     "oil": "heizöl(?: el)?(?: schwefelarm)?",
@@ -71,10 +76,15 @@ FUELS = {
     "pellets": "(?:holz)?pellets",
     "firewood": "scheitholz|brennholz",
 }
+# On combined bills, a consumption line is not an export or generation measurement.
+CONSUMPTION = (
+    r"(?:liefer|verbrauchs|abrechnungs|gesamt)?menge|gelieferte menge|(?:gesamt)?verbrauch|"
+    r"lieferung|consumption|quantity|delivered quantity|"
+)
 QTY = {
     kind: re.compile(
-        r"^(?:(?:liefer|verbrauchs|abrechnungs|gesamt)?menge|gelieferte menge|(?:gesamt)?verbrauch|"
-        r"lieferung|consumption|quantity|delivered quantity|"
+        r"^(?:"
+        + ("" if kind in {"feedin", "pv", "heat_output", "solarthermal"} else CONSUMPTION)
         + label
         + r")\s*:?\s*"
         + tariff.AMOUNT

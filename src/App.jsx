@@ -30,6 +30,8 @@ import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
 import { forgetWaterMigrationReceipt, loadWaterMigrationReceipt } from './components/WaterMigration.jsx';
 import { I18nContext, translator } from './i18n.js';
+import { KWH_KINDS } from './lib/meters.js';
+import { balanceMeters } from './lib/energyFlow.js';
 import { initials } from './lib/settings.js';
 import { loadDensity, saveDensity, loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
@@ -46,6 +48,20 @@ const RANGES = [
   { label: 'range.365', days: 365 },
   { label: 'range.all', days: null },
 ];
+
+function rangeFromLocation() {
+  const params = new URLSearchParams(location.search);
+  const month = params.get('month');
+  if (/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) return { month, days: null };
+  return RANGES.find((range) => range.days === Number(params.get('days'))) ?? RANGES.at(-1);
+}
+
+function setPeriod(url, range) {
+  url.searchParams.delete('month');
+  url.searchParams.delete('days');
+  if (range.month) url.searchParams.set('month', range.month);
+  else if (range.days) url.searchParams.set('days', range.days);
+}
 
 const DELETE_ENDPOINTS = {
   readings: deleteReading,
@@ -171,7 +187,8 @@ function Main({ user, auth }) {
   const [meterId, setMeterId] = useState(() => Number(new URLSearchParams(location.search).get('meter')) || null);
   const [detail, setDetail] = useState(() => new URLSearchParams(location.search).has('room'));
   const [entryTab, setEntryTab] = useState('reading');
-  const [range, setRange] = useState(RANGES.at(-1));
+  const [flowView, setFlowView] = useState(() => new URLSearchParams(location.search).get('view'));
+  const [range, setRange] = useState(rangeFromLocation);
   const [page, setPage] = useState(backgroundPage);
   const [settingsSection, setSettingsSection] = useState(() => sectionFor(pageFromLocation()));
   const [settingsMeter, setSettingsMeter] = useState(null);
@@ -201,6 +218,8 @@ function Main({ user, auth }) {
       const query = new URLSearchParams(location.search);
       setMeterId(Number(query.get('meter')) || null);
       setDetail(query.has('room'));
+      setFlowView(query.get('view'));
+      setRange(rangeFromLocation());
       setEntryTab('reading');
     };
     window.addEventListener('popstate', readLocation);
@@ -215,10 +234,13 @@ function Main({ user, auth }) {
     }
   }, [page, detail, meterId]);
 
-  function navigate(nextPage, nextMeter = meter?.id, room = false, tab = 'reading') {
+  function navigate(nextPage, nextMeter = meter?.id, room = false, tab = 'reading', view = null) {
     const url = new URL(PATHS[nextPage], location.origin);
     if (nextMeter) url.searchParams.set('meter', nextMeter);
     const section = sectionFor(nextPage);
+    const scope = section ? flowView : view;
+    if (scope) url.searchParams.set('view', scope);
+    setPeriod(url, range);
     if (section ? detail : room) url.searchParams.set('room', '1');
     if (section) {
       // Only opening settings adds a history entry. Sections replace that entry.
@@ -228,10 +250,14 @@ function Main({ user, auth }) {
       setSettingsMeter(section === 'documents' || (!settingsSection && section === 'energy') ? nextMeter : null);
       return;
     }
-    if (url.href !== location.href) window.history[settingsSection ? 'replaceState' : 'pushState'](null, '', url);
+    if (url.href !== location.href) {
+      const state = room && energyScope ? { returnToBalance: true } : null;
+      window.history[settingsSection ? 'replaceState' : 'pushState'](state, '', url);
+    }
     setSettingsSection(undefined);
     setMeterId(nextMeter ?? null);
     setDetail(room);
+    setFlowView(view);
     setEntryTab(tab);
     focusPage.current = true;
     setPage(nextPage);
@@ -245,7 +271,8 @@ function Main({ user, auth }) {
   function followLink(event, nextPage) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    navigate(nextPage);
+    if (nextPage === 'overview' && hasEnergy) navigate(nextPage, null);
+    else navigate(nextPage);
   }
 
   useEffect(() => {
@@ -463,8 +490,13 @@ function Main({ user, auth }) {
   }
 
   const roomOpen = page === 'overview' && detail && meter?.id === meterId;
+  const darkRoom = roomOpen && (meter.kind === 'power' || !KWH_KINDS.includes(meter.kind));
   const mains = data?.meters.filter((item) => item.sub_of == null) ?? [];
-  const media = [...new Set(mains.map((item) => item.kind))];
+  const hasEnergy = mains.some(({ kind }) => kind !== 'power' && KWH_KINDS.includes(kind));
+  const energyScope = hasEnergy && !roomOpen && page === 'overview'
+    ? ['electricity', 'heat'].includes(flowView) && balanceMeters(mains, flowView).length
+      ? flowView : meterId == null || ['energy', 'electricity', 'heat'].includes(flowView) ? 'energy' : null
+    : null;
   const selectMeter = (id) => navigate(page, id, roomOpen);
   const meterSelector = data?.meters.length > 1 && (
     <label className="shell-meter-select">
@@ -479,8 +511,8 @@ function Main({ user, auth }) {
     <I18nContext.Provider value={t}>
       <ConfirmProvider t={t}>
         <a className="skip-link" href="#main-content">{t('nav.skip')}</a>
-        <div className={roomOpen ? 'app-shell in-room' : 'app-shell'} lang={prefs.lang}
-          data-density={density} data-medium={meter?.kind}>
+        <div className={darkRoom ? 'app-shell in-room' : 'app-shell'} lang={prefs.lang}
+          data-density={density} data-medium={energyScope || meter?.kind}>
           <header className="masthead">
             <div className="masthead-inner">
               <a className="brand" href="/" onClick={(event) => followLink(event, 'overview')}>
@@ -489,6 +521,7 @@ function Main({ user, auth }) {
               </a>
               {objects?.length > 0 && (
                 <label className="object-picker">
+                  <Icon name="House" size={17} />
                   <span className="visually-hidden">{t('object.label')}</span>
                   <select value={objectId ?? ''} onChange={(event) => {
                     setObjectId(Number(event.target.value));
@@ -499,21 +532,8 @@ function Main({ user, auth }) {
                   <Icon name="ChevronDown" size={14} />
                 </label>
               )}
-              {media.length > 0 && <nav className="media-nav" aria-label={t('nav.meter')}>
-                {media.map((kind) => {
-                  const active = kind === meter.kind;
-                  const id = active ? meter.sub_of ?? meter.id : mains.find((item) => item.kind === kind).id;
-                  return <a key={kind} href={`/?meter=${id}`}
-                    aria-current={active && page === 'overview' && !roomOpen ? 'page' : undefined}
-                    onClick={(event) => {
-                      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      navigate('overview', id);
-                    }}>{t(`kind.${kind}`)}</a>;
-                })}
-              </nav>}
               <nav className="app-nav" aria-label={t('nav.title')}>
-                {NAVIGATION.filter(({ page: target }) => (target !== 'overview' || !media.length) &&
+                {NAVIGATION.filter(({ page: target }) =>
                   (target !== 'settings-documents' || (canManage && mains.length))).map((item) => (
                   <a key={item.page} href={PATHS[item.page]} title={t(item.label)}
                     aria-current={activePage === item.page ? 'page' : undefined}
@@ -552,8 +572,13 @@ function Main({ user, auth }) {
                 meter={meter}
                 meters={data.meters}
                 onSelectMeter={selectMeter}
+                flowView={energyScope}
+                onFlow={(view, id) => navigate('overview', id, false, 'reading', view)}
                 detail={roomOpen}
-                onDetail={(id) => navigate('overview', id || meter.id, Boolean(id))}
+                onDetail={(id) => {
+                  if (!id && history.state?.returnToBalance) history.back();
+                  else navigate('overview', id || meter.id, Boolean(id));
+                }}
                 onAddEntry={(tab) => navigate('meters', meter.id, false, tab)}
                 entryTab={entryTab}
                 onSelectEntry={setEntryTab}
@@ -562,7 +587,12 @@ function Main({ user, auth }) {
                 tankLevels={data.levels}
                 range={range}
                 ranges={RANGES}
-                onRange={setRange}
+                onRange={(next) => {
+                  setRange(next);
+                  const url = new URL(location.href);
+                  setPeriod(url, next);
+                  history.replaceState(history.state, '', url);
+                }}
                 actions={actions}
                 page={page}
                 onPage={navigate}

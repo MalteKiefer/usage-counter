@@ -69,7 +69,11 @@ class MeterEdit(Input):
 
 class MeterCreate(MeterEdit):
     name: Name
-    kind: Kind
+    kind: Kind = Field(
+        description="Use separate cumulative kWh registers for grid import (power), heat pump electricity "
+        "(heatpump), heat delivered by the pump (heat_output), photovoltaic generation (pv), "
+        "grid export (feedin) and solar heat (solarthermal). Record related meters at the same instant."
+    )
     sub_of: ID | None = Field(None, description="ID of a main water meter on the same property.")
 
 
@@ -400,7 +404,11 @@ def change_gas_tariff(request: Request, id: ID, body: GasTariffChange):
 
 @router.put("/meters/{id}/utility-tariff", response_model=Meter)
 def change_utility_tariff(request: Request, id: ID, body: UtilityTariffChange):
-    """Set a primary utility tariff. Only water meters accept nonzero wastewater charges."""
+    """Set a utility tariff or pass null to clear it. Only water meters accept wastewater charges.
+
+    Use a nonnegative price for export credits (feedin) or reference values for generated electricity
+    and heat. Count heat pump electricity only once when calculating grid costs.
+    """
     return change_tariff(request, id, body, "utilityTariff")
 
 

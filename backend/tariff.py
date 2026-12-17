@@ -5,9 +5,10 @@ import unicodedata
 from datetime import date
 from itertools import pairwise
 
+from .rules import KWH_KINDS
+
 UNITS = {
-    "power": {"kwh"},
-    "gas": {"kwh"},
+    **{kind: {"kwh"} for kind in (*KWH_KINDS, "gas")},
     "water": {"m3", "m^3"},
     "pellets": {"kg"},
     "firewood": {"rm", "raummeter"},
@@ -20,6 +21,7 @@ WASTE = re.compile("abwasser|schmutzwasser|kanalgebühr")
 SUPPLY = re.compile(
     "arbeitspreis|verbrauchspreis|mengenpreis|trinkwasser|frischwasser|wasserpreis|kwh-preis|einheitspreis|einzelpreis"
 )
+EXPORT = re.compile(r"einspeise(?:vergütung|tarif|preis)")
 BASE = re.compile("grundpreis|grundgebühr|bereitstellungspreis|zählergebühr")
 OTHER = re.compile(
     r"\b(?:netto(?:preis)?|net|zzgl|abschlag|bonus|rabatt|discount|kumuliert|vorjahr|gutschrift|teilsumme|"
@@ -51,7 +53,8 @@ def number(raw):
 
 def prices(line, kind):
     wastewater = WASTE.search(line)
-    supply = SUPPLY.search(line)
+    # Import and export rates often appear on the same statement.
+    supply = (EXPORT if kind == "feedin" else SUPPLY).search(line)
     if OTHER.search(line) or wastewater and (kind != "water" or supply):
         return
     matches = PRICE.findall(line) or [
@@ -63,7 +66,7 @@ def prices(line, kind):
             continue
         euros = raw / 100 if currency in {"cent", "ct"} else raw
         unit = unit or period
-        if unit in {"monat", "monatlich", "jährlich", "jahr", "a"} and BASE.search(line):
+        if unit in {"monat", "monatlich", "jährlich", "jahr", "a"} and kind != "feedin" and BASE.search(line):
             yield (
                 "wastewaterAnnualBasePrice" if wastewater else "annualBasePrice",
                 euros * (12 if unit.startswith("monat") else 1),
@@ -88,7 +91,7 @@ def suggestions(text, kind):
             re.match(r"\d", following)
             and not re.search(r"\d", excerpt)
             and (
-                any(label.search(lower) for label in (WASTE, SUPPLY, BASE))
+                any(label.search(lower) for label in (WASTE, SUPPLY, BASE, EXPORT))
                 or re.search(r"(?:brennwert|zustandszahl|" + START + r")\s*:?$", lower)
             )
         ):
