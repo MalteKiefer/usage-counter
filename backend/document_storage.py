@@ -17,8 +17,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-from .b2_config import REGION, valid_bucket
 from .core import fail
+from .storage_config import REGION, valid_bucket
 
 _KEY = re.compile(r"[a-f0-9]{32}\.bin")
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")

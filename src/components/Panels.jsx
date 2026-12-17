@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import B2Backups from './B2Backups.jsx';
+import BackupJobs from './BackupJobs.jsx';
 import BackupRow from './BackupRow.jsx';
 import { useSettingsDetail } from './SettingsDetail.jsx';
 import { useT } from '../i18n.js';
@@ -379,11 +379,11 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
           <button type="button" className="ghost" onClick={back} disabled={busy}>{t('common.cancel')}</button>
         </div>
       </section>}
-      {section === 'b2' && <div hidden={Boolean(preview)}>
+      {section === 'jobs' && <div hidden={Boolean(preview)}>
         {canAdminister
-          ? <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote}
+          ? <BackupJobs busy={busy} setBusy={setBusy} onInspect={inspectRemote}
             onStorage={() => onSection('storage')} initialStorageId={initialStorageId} />
-          : <p className="muted small">{t('b2.setup')}</p>}
+          : <p className="muted small">{t('backupJob.setup')}</p>}
       </div>}
       {!preview && action?.restore &&
         <div className="form backup-password">
@@ -408,7 +408,7 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
         </div>}
       {!preview && action && !action.restore &&
         <BackupDownload recovery={action.recovery} busy={busy} setBusy={setBusy} onClose={back} />}
-      {!preview && !action && section !== 'b2' && <>
+      {!preview && !action && section !== 'jobs' && <>
         <h3>{t('backup.local')}</h3>
         {localBackupActions.map((entry) => (
           <BackupRow key={entry.title} icon={entry.icon} title={t(entry.title)} description={t(entry.description)}
@@ -416,10 +416,10 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
         ))}
         {canAdminister && <section className="backup-other">
           <h3>{t('backup.automatic')}</h3>
-          <BackupRow icon="HardDrive" title={t('settingsPage.storage')} description={t('b2.manageTargets')}
+          <BackupRow icon="HardDrive" title={t('settingsPage.storage')} description={t('storage.manageTargets')}
             disabled={busy} onClick={() => onSection('storage')} />
-          <BackupRow icon="Cloud" title={t('settingsPage.b2')} description={t('backup.cloud')}
-            disabled={busy} onClick={() => onSection('b2')} />
+          <BackupRow icon="Cloud" title={t('settingsPage.jobs')} description={t('backup.cloud')}
+            disabled={busy} onClick={() => onSection('jobs')} />
         </section>}
       </>}
     </section>

@@ -150,22 +150,18 @@ export const logout = async () => {
   endSession();
 };
 
-export const fetchB2Jobs = (signal) => request('/api/admin/b2', { signal });
-const b2Route = (resource, id) => '/api/admin/b2/' + resource + (id ? '/' + encodeURIComponent(id) : '');
-export const saveB2Entry = (resource, id, fields) => request(b2Route(resource, id), json(id ? 'PUT' : 'POST', fields));
-export const removeB2Entry = (resource, id) => request(b2Route(resource, id), { method: 'DELETE' });
-export const testB2Entry = (resource, id) => request(b2Route(resource, id) + '/test', json('POST', {}));
-export const fetchB2Buckets = (accountId) => request(b2Route('accounts', accountId) + '/buckets');
-export const runB2Job = (id, action, body = {}) => request(
-  `/api/admin/b2/${encodeURIComponent(id)}/${encodeURIComponent(action)}`,
+const storageRoute = (...path) => ['/api/admin/storage', ...path.filter(Boolean).map(encodeURIComponent)].join('/');
+export const fetchStorage = (signal) => request(storageRoute(), { signal });
+export const saveStorage = (id, fields, resource) => request(storageRoute(resource, id), json(id ? 'PUT' : 'POST', fields));
+export const removeStorage = (id, resource) => request(storageRoute(resource, id), { method: 'DELETE' });
+export const testStorage = (id, resource) => request(storageRoute(resource, id, 'test'), json('POST', {}));
+export const fetchPrivateBuckets = (accountId) => request(storageRoute('accounts', accountId, 'buckets'));
+export const fetchBackupJobs = (signal) => request(storageRoute('jobs'), { signal });
+export const runBackupJob = (id, action, body = {}) => request(
+  storageRoute('jobs', id, action),
   json('POST', body),
   action === 'restore' ? (res) => res.text() : undefined,
 );
-
-const storageRoute = (id) => '/api/admin/storage' + (id ? '/' + encodeURIComponent(id) : '');
-export const fetchStorage = (signal) => request(storageRoute(), { signal });
-export const saveStorage = (id, fields) => request(storageRoute(id), json(id ? 'PUT' : 'POST', fields));
-export const testStorage = (id) => request(storageRoute(id) + '/test', json('POST', {}));
 
 const documentList = (id) => `/api/meters/${id}/documents`;
 const documentRoute = (id, path) => `/api/documents/${encodeURIComponent(id)}/${path}`;

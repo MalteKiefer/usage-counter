@@ -150,7 +150,7 @@ export default function AccessSettings() {
           {access.audit.map((entry) => <li key={entry.id}>
             <time dateTime={new Date(entry.at).toISOString()}>
               {fmtDateTime(new Date(entry.at).toISOString().slice(0, 16) + 'Z', zone)}
-            </time>{' · '}{t(`access.audit.${entry.action}`)}{' · '}
+            </time>{' · '}{t(`access.audit.${entry.action.replace(/^b2\./, 'storage.')}`)}{' · '}
             {access.users.find(({ id }) => id === entry.actor_id)?.email ?? `#${entry.actor_id}`}
             {entry.object_id && ` · ${t('object.label')} #${entry.object_id}`}
             {entry.subject_id && ` · #${entry.subject_id}`}

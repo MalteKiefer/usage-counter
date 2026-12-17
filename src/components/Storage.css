@@ -58,30 +58,30 @@
 }
 
 .backup-other,
-.b2-group,
-.b2-scope {
+.storage-group,
+.storage-scope {
   margin-top: 22px;
 }
 
 .backup-password,
 .backup-csv,
-.b2-actions,
-.b2-job {
+.storage-actions,
+.storage-job {
   padding: 4px 0 16px;
 }
 
-.b2-heading,
-.b2-status {
+.storage-heading,
+.storage-status {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.b2-heading {
+.storage-heading {
   justify-content: space-between;
 }
 
-.b2-heading .icon {
+.storage-heading .icon {
   display: grid;
   place-items: center;
   min-width: 30px;
@@ -89,41 +89,41 @@
   border-radius: 7px;
 }
 
-.b2-backups :is(h3, p, dl, dd, ul) {
+.storage-entries :is(h3, p, dl, dd, ul) {
   margin: 0;
 }
 
-.b2-status {
+.storage-status {
   font-size: 12px;
   max-width: 35%;
 }
 
-.backup-row:has(.b2-ok) .settings-tile,
-.b2-ok {
+.backup-row:has(.storage-ok) .settings-tile,
+.storage-ok {
   background: #edf7f0;
   color: #166441;
 }
 
-.b2-ok {
+.storage-ok {
   padding: 3px 8px;
   border-radius: 15px;
 }
 
-.b2-group .settings-heading + p,
-.b2-scope p {
+.storage-group .settings-heading + p,
+.storage-scope p {
   margin-top: 8px;
 }
 
-.b2-job,
-.b2-prune,
-.b2-editor {
+.storage-job,
+.storage-prune,
+.storage-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
-.b2-facts,
-.b2-editor fieldset {
+.storage-facts,
+.storage-editor fieldset {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: none;
@@ -133,30 +133,30 @@
   gap: 12px;
 }
 
-.b2-editor fieldset {
+.storage-editor fieldset {
   align-items: end;
 }
 
-.b2-editor label,
-.b2-snapshots label {
+.storage-editor label,
+.storage-snapshots label {
   display: grid;
   min-width: 0;
   gap: 5px;
   font-weight: 480;
 }
 
-.b2-editor .b2-wide,
-.b2-snapshots code {
+.storage-editor .storage-wide,
+.storage-snapshots code {
   grid-column: 1 / -1;
 }
 
-.b2-editor .b2-check {
+.storage-editor .storage-check {
   display: flex;
   align-items: start;
   gap: 8px;
 }
 
-.b2-editor .b2-check input {
+.storage-editor .storage-check input {
   flex: none;
   width: 16px;
   height: 16px;
@@ -166,60 +166,60 @@
   accent-color: var(--accent);
 }
 
-.b2-editor .b2-form-actions {
+.storage-editor .storage-form-actions {
   justify-content: end;
 }
 
-.b2-facts {
+.storage-facts {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   font-variant-numeric: tabular-nums;
 }
 
-.b2-facts dt {
+.storage-facts dt {
   color: var(--muted);
   font-size: 12px;
 }
 
-.b2-facts dd {
+.storage-facts dd {
   font-weight: 480;
 }
 
-.b2-snapshots {
+.storage-snapshots {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 10px;
 }
 
-.b2-maintenance {
+.storage-maintenance {
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
 
-.b2-maintenance summary,
-.b2-scope summary {
+.storage-maintenance summary,
+.storage-scope summary {
   color: var(--muted);
   cursor: pointer;
   font-weight: 490;
 }
 
-.b2-maintenance > :not(summary) {
+.storage-maintenance > :not(summary) {
   margin-top: 10px;
 }
 
-.b2-prune ul {
+.storage-prune ul {
   max-height: 10rem;
   overflow: auto;
   padding-left: 1.2rem;
 }
 
 @container settings (max-width: 500px) {
-  .b2-facts {
+  .storage-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .b2-snapshots,
-  .b2-editor fieldset {
+  .storage-snapshots,
+  .storage-editor fieldset {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -227,7 +227,7 @@
     gap: 8px;
   }
 
-  .b2-ok > svg {
+  .storage-ok > svg {
     display: none;
   }
 

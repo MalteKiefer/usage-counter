@@ -19,7 +19,6 @@ from starlette.exceptions import HTTPException
 from . import (
     access,
     auth,
-    b2,
     backup,
     contracts,
     documents,
@@ -28,6 +27,7 @@ from . import (
     ocr_queue,
     reading_import,
     rules,
+    storage_admin,
     storage_targets,
     tokens,
     water,
@@ -99,7 +99,7 @@ async def lifespan(app):
         if not app.state.testing:
             tasks = [
                 asyncio.create_task(_schedule(app, run, delay))
-                for run, delay in ((auth.tick, 3600), (b2.tick, 60))
+                for run, delay in ((auth.tick, 3600), (storage_admin.tick, 60))
             ]
         yield
     finally:
@@ -240,7 +240,7 @@ def create_app(env=None):
             from .archive import migrate_legacy
 
             migrate_legacy(db, config.database_url, source)
-        b2.setup(app, db, env)
+        storage_admin.setup(app, db, env)
     return app
 
 
@@ -331,11 +331,11 @@ before confirming them. Never retry a stale replacement without a new preview.""
         ledger,
         reading_import,
         backup,
-        b2,
         water,
         contracts,
         documents,
         storage_targets,
+        storage_admin,
         energy,
     ):
         app.include_router(group.router)

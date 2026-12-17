@@ -146,8 +146,8 @@ export default function SettingsPage(props) {
     setMenu(false);
     setQuery('');
     setCsv(false);
-    setJobTarget(key === 'b2' ? id : null);
-    onSection(key, key === 'b2' ? undefined : id);
+    setJobTarget(key === 'jobs' ? id : null);
+    onSection(key, key === 'jobs' ? undefined : id);
   }
 
   function back() {
@@ -208,8 +208,8 @@ export default function SettingsPage(props) {
               {active === 'documents' && <DocumentLibrary key={object?.id} object={object} meters={meters}
                 preferredMeterId={props.documentMeterId} stale={dataStale} onApplied={props.onDocumentApplied}
                 defaultCurrency={prefs.currency} onStorage={canAdminister ? () => select('storage') : undefined} />}
-              {active === 'storage' && <StorageSettings stale={dataStale} onCreateJob={(id) => select('b2', id)} />}
-              {(active === 'backup' || active === 'b2') && <BackupPanel key={active} section={active}
+              {active === 'storage' && <StorageSettings stale={dataStale} onCreateJob={(id) => select('jobs', id)} />}
+              {(active === 'backup' || active === 'jobs') && <BackupPanel key={active} section={active}
                 onSection={select} initialStorageId={jobTarget} onRestored={onRestored} canAdminister={canAdminister} />}
               {((active === 'backup' && !detail) || csv) && object && <ReadingCsv key={object.id} initialOpen={csv}
                 object={object} canRecord={canRecord} onImported={onImported} />}

@@ -10,14 +10,12 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .storage_config import StorageError
+
 SNAPSHOT = re.compile(r"[a-f0-9]{64}")
 MAX_OUTPUT = 16 * 1024**2
 TIMEOUT = 1800
 MAX_DATABASE = 1024**3
-
-
-class B2Error(Exception):
-    """Only fixed, non-sensitive codes may cross the command/provider boundary."""
 
 
 def staging_file(directory, *, existing=False):
@@ -29,10 +27,10 @@ def staging_file(directory, *, existing=False):
         or info.st_uid != os.geteuid()
         or stat.S_IMODE(info.st_mode) != 0o700
     ):
-        raise B2Error("B2_SNAPSHOT")
+        raise StorageError("repository.snapshot")
     path = directory / "usage.db"
     if list(directory.iterdir()) != ([path] if existing else []):
-        raise B2Error("B2_SNAPSHOT")
+        raise StorageError("repository.snapshot")
     if existing:
         info = path.lstat()
         if (
@@ -41,7 +39,7 @@ def staging_file(directory, *, existing=False):
             or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o600
         ):
-            raise B2Error("B2_SNAPSHOT")
+            raise StorageError("repository.snapshot")
     return path
 
 
@@ -63,27 +61,31 @@ def _execute(args, env, source=None, destination=None):
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not selector.select(remaining):
-                        raise B2Error("B2_LIMIT")
+                        raise StorageError("repository.limit")
                     chunk = os.read(process.stdout.fileno(), 65536)
                     if not chunk:
                         break
                     count += len(chunk)
                     if count > (MAX_DATABASE if destination else MAX_OUTPUT):
-                        raise B2Error("B2_LIMIT")
+                        raise StorageError("repository.limit")
                     if destination:
                         destination.write(chunk)
                     else:
                         output.extend(chunk)
             status = process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            raise B2Error("B2_LIMIT") from None
+            raise StorageError("repository.limit") from None
         finally:
             if process.poll() is None:
                 process.kill()
         if status:
-            raise B2Error({10: "B2_UNINITIALIZED", 11: "B2_LOCKED", 12: "B2_PASSWORD"}.get(status, "b2.failed"))
+            raise StorageError(
+                {10: "repository.uninitialized", 11: "repository.locked", 12: "repository.password"}.get(
+                    status, "storage.failed"
+                )
+            )
         if destination and not count:
-            raise B2Error("B2_SNAPSHOT")
+            raise StorageError("repository.snapshot")
     return output.strip()
 
 
@@ -145,7 +147,7 @@ class Restic:
             if self._ours(item):
                 timestamp = datetime.fromisoformat(item["time"])
                 if timestamp.tzinfo is None:
-                    raise B2Error("B2_SNAPSHOT")
+                    raise StorageError("repository.snapshot")
                 iso = timestamp.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
                 result.append({"id": item["id"], "time": iso})
         return sorted(result, key=lambda row: row["time"], reverse=True)
@@ -155,7 +157,7 @@ class Restic:
         with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)) as source:
             size = os.fstat(source.fileno()).st_size
             if not 0 < size <= MAX_DATABASE:
-                raise B2Error("B2_LIMIT")
+                raise StorageError("repository.limit")
             output = self._command(
                 ["backup", "--json", *self.labels, "--stdin", "--stdin-filename", "usage.db"],
                 source=source,
@@ -167,7 +169,7 @@ class Restic:
             or summary.get("total_bytes_processed") != size
             or not SNAPSHOT.fullmatch(summary.get("snapshot_id", ""))
         ):
-            raise B2Error("B2_SNAPSHOT")
+            raise StorageError("repository.snapshot")
         return summary["snapshot_id"]
 
     def check(self, full=False):
@@ -175,7 +177,7 @@ class Restic:
 
     def restore(self, snapshot, directory):
         if not SNAPSHOT.fullmatch(snapshot) or not any(item["id"] == snapshot for item in self.list()):
-            raise B2Error("B2_SNAPSHOT")
+            raise StorageError("repository.snapshot")
         path = staging_file(directory)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
@@ -203,12 +205,12 @@ class Restic:
                 or not all(self._ours(row) for row in combined)
                 or len({row["id"] for row in combined}) != len(combined)
             ):
-                raise B2Error("B2_SNAPSHOT")
+                raise StorageError("repository.snapshot")
             ids.extend(row["id"] for row in remove)
         ids.sort()
         if expected is not None:
             if ids != sorted(expected):
-                raise B2Error("b2.previewChanged")
+                raise StorageError("storage.previewChanged")
             if ids:
                 if authorize:
                     authorize()

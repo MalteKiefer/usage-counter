@@ -4,7 +4,7 @@ set -euo pipefail
 export USAGE_COUNTER_IMAGE="${1:?Pass the local image tag or pulled registry digest}"
 # Exercise the exact image's restic binary without a network or cloud credentials.
 docker run --rm --pull=never --network none --interactive "$USAGE_COUNTER_IMAGE" \
-  python - < tests/test_b2_restic.py
+  python - < tests/test_restic.py
 
 # Use unique disposable volumes, a synthetic password and a random loopback port.
 unset PGDATA_VOLUME COMPOSE_ENV_FILES
@@ -76,7 +76,10 @@ for route in ["/", "/settings", "/docs", "/docs/swagger-ui.css", "/docs/swagger-
         assert response.status == 200 and response.headers["RateLimit"]
         content = response.read()
         if route == "/openapi.json":
-            assert "/api/admin/b2" in json.loads(content)["paths"]
+            paths = json.loads(content)["paths"]
+            assert "post" in paths["/api/admin/storage/jobs"]
+            assert "post" in paths["/api/admin/storage/jobs/{job_id}/backup"]
+            assert not any(path.startswith("/api/admin/b2") for path in paths)
         elif route in {"/", "/settings", "/docs"}:
             assert response.headers.get_content_type() == "text/html"
         else:

@@ -6,7 +6,7 @@ import { tokenScopes } from './tokenScopes.js';
 const ledger = ['ledger:read', 'ledger:write'];
 const property = [...ledger, 'documents:read', 'documents:write'];
 const personal = [...property, 'preferences:write'];
-const admin = [...personal, 'backups:read', 'backups:run', 'backups:manage', 'backups:restore', 'access:manage'];
+const admin = [...personal, 'storage:read', 'storage:manage', 'backups:read', 'backups:run', 'backups:manage', 'backups:restore', 'access:manage'];
 
 test('a property selection removes account and administrator scopes, including after a role change', () => {
   assert.deepEqual(tokenScopes(admin, { id: 1 }).allowed, property);

@@ -7,7 +7,7 @@ export const SETTINGS = {
   water: 'Droplets',
   backup: 'DatabaseBackup',
   storage: 'HardDrive',
-  b2: 'Cloud',
+  jobs: 'Cloud',
   access: 'ShieldCheck',
   api: 'CodeXml',
   account: 'UserRound',
@@ -20,7 +20,7 @@ export function settingsGroups({ canManage, canBackup, canAdminister, signedIn }
       'objects', 'meters', ...(canManage ? ['energy', 'documents'] : []), ...(canBackup ? ['water'] : []),
     ] },
     { title: 'management', sections: [
-      ...(canBackup ? ['backup'] : []), ...(canAdminister ? ['storage', 'b2', 'access'] : []), 'api',
+      ...(canBackup ? ['backup'] : []), ...(canAdminister ? ['storage', 'jobs', 'access'] : []), 'api',
     ] },
     { sections: signedIn ? ['account'] : [] },
   ];

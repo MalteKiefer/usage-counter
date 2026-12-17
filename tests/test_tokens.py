@@ -15,7 +15,7 @@ from backend.openapi import export
 
 ORIGIN = "https://localhost"
 TOKEN_PATH = "/api/me/tokens"
-B2 = "/api/admin/b2"
+JOBS = "/api/admin/storage/jobs"
 
 
 @pytest.fixture
@@ -79,7 +79,7 @@ def test_token_disclosed_once_never_logged_or_exported(signed, caplog):
     assert row[0] == hashlib.sha256(secret.encode()).digest() and row[1] > 0
     assert agent.get("/api/objects").status_code == 200
     assert agent.post("/api/objects", json={"name": "Blocked"}).status_code == 403
-    for route in (TOKEN_PATH, "/api/backup", "/api/admin/access", B2, "/api/meters/1/contract-document/status"):
+    for route in (TOKEN_PATH, "/api/backup", "/api/admin/access", JOBS, "/api/meters/1/contract-document/status"):
         assert agent.get(route).status_code == 403
     assert agent.post(TOKEN_PATH, json={"name": "Child", "scopes": ["ledger:read"]}).status_code == 403
     for path in (TOKEN_PATH, "/api/backup", "/api/admin/access"):
@@ -169,8 +169,10 @@ def test_mandatory_generation_csrf_and_strict_token_input(signed):
     )
     assert browser.post(TOKEN_PATH, json=payload, headers={"X-Data-Generation": "stale"}).status_code == 409
     issue(browser, agent, "backups:read", "ledger:write")
-    assert agent.get(B2).status_code == 200 and agent.get("/api/backup").status_code == 200
-    assert agent.post(B2 + "/job/prune").status_code == 403
+    assert agent.get(JOBS).status_code == 200 and agent.get("/api/backup").status_code == 200
+    assert agent.post(JOBS + "/job/prune").status_code == 403
+    assert agent.get(TARGETS).status_code == 403
+    assert agent.delete(TARGETS + "/" + "a" * 32).status_code == 403
     del agent.headers["X-Data-Generation"]
     assert agent.post("/api/objects", json={"name": "test"}).status_code == 428
 
@@ -193,7 +195,7 @@ def test_docs_and_public_boundary(pg_env):
                 if not path.startswith("/api/"):
                     continue
                 required = tokens.action_scope(path, method.upper())
-                assert bool(required) == (not path.startswith((TOKEN_PATH, "/api/admin/storage")))
+                assert bool(required) == (not path.startswith(TOKEN_PATH))
                 if required:
                     assert {"ApiToken": []} in op["security"]
                     expected = [] if required == "identity" else [required]
@@ -242,7 +244,7 @@ def test_delegation_catalog_matches_schema_and_rejects_unlisted_operations():
             assert scope in (*tokens.USER_SCOPES, *tokens.ADMIN_SCOPES, "identity")
     assert tokens.action_scope("/api/meters/1/contract-document/ocr", "POST") == "documents:write"
     assert tokens.action_scope("/api/meters/1/contract-document/new", "GET") is None
-    assert tokens.action_scope("/api/admin/b2/demo/check", "PUT") is None
+    assert tokens.action_scope(JOBS + "/demo/check", "PUT") is None
     assert tokens.action_scope("/api/admin/access/new", "GET") is None
     assert tokens.action_scope("/api/objects", "DELETE") is None
 
@@ -391,6 +393,7 @@ def test_storage_vault_verified_copy_and_portable_restore(signed, monkeypatch, c
     saved = browser.post(url + "/store", json={"storageId": key})
     assert saved.status_code == 200 and saved.json()["storageName"] == "Office"
     assert browser.get(url + "/file?source=remote").content == DOC_PDF
+    assert browser.delete(path).status_code == 409
     assert browser.post(url + "/store", json={"storageId": key}).status_code == 409
     assert send_pdf(browser, storageId=key).status_code == 409
     assert browser.put(path, json=redacted | {"config": item["config"] | {"prefix": "renamed"}}).status_code == 409
@@ -432,3 +435,86 @@ def test_external_readback_failure_never_commits_a_false_link(signed, monkeypatc
 
     monkeypatch.setattr(document_storage, "_dropbox", dropbox)
     assert send_pdf(browser, storageId=key).raise_for_status().json()["storageId"] == key
+
+
+def test_storage_api_has_one_provider_neutral_contract():
+    spec = export()
+    paths = spec["paths"]
+    assert not any(path.startswith("/api/admin/b2") for path in paths)
+    operations = [op for path, methods in paths.items() if path.startswith(TARGETS) for op in methods.values()]
+    assert operations and all(op["tags"] == ["Storage"] for op in operations)
+    assert all("b2" not in op["operationId"].lower() for op in operations)
+    schemas = spec["components"]["schemas"]
+    for schema in ("Job", "JobCreate"):
+        assert "storageId" in schemas[schema]["required"]
+        assert "bucketId" not in schemas[schema]["properties"]
+    assert schemas["JobCreate"]["additionalProperties"] is False
+    assert set(schemas["Job"]["properties"]["provider"]["enum"]) == {"b2", "s3", "sftp", "dropbox", "webdav"}
+    assert paths[JOBS]["get"]["x-token-scopes"] == ["backups:read"]
+    assert paths[JOBS]["post"]["x-token-scopes"] == ["backups:manage"]
+    for action, scope in (
+        ("init", "manage"),
+        ("prune-preview", "manage"),
+        ("prune", "manage"),
+        ("restore", "restore"),
+        ("backup", "run"),
+        ("test", "run"),
+        ("list", "run"),
+        ("check", "run"),
+    ):
+        assert paths[JOBS + "/{job_id}/" + action]["post"]["x-token-scopes"] == ["backups:" + scope]
+
+
+def test_backup_management_key_cannot_read_or_reconfigure_storage(signed):
+    browser, agent, _ = signed
+    issue(browser, agent, "backups:read", "backups:manage", "backups:run")
+    key = "a" * 32
+    for verb, path in (
+        ("GET", TARGETS),
+        ("POST", TARGETS),
+        ("PUT", TARGETS + "/" + key),
+        ("DELETE", TARGETS + "/" + key),
+        ("POST", TARGETS + "/" + key + "/test"),
+    ):
+        assert agent.request(verb, path).status_code == 403
+    for resource in ("accounts", "buckets"):
+        base = TARGETS + "/" + resource
+        assert agent.post(base, json={}).status_code == 403
+        assert agent.delete(base + "/" + key).status_code == 403
+        assert agent.post(base + "/" + key + "/test").status_code == 403
+    assert agent.get(JOBS).status_code == 200
+    assert agent.get("/api/admin/b2").status_code == 403
+    assert browser.get("/api/admin/b2").status_code == 404
+
+
+def test_storage_permissions_are_explicit_global_and_independent_of_jobs(signed, monkeypatch):
+    from backend import document_storage
+
+    browser, agent, _ = signed
+    body = {"name": "Fixture", "provider": "dropbox", "config": {"accessToken": "only-for-synthetic-test"}}
+    for scope in ("storage:read", "storage:manage"):
+        restricted = {"name": "Bound", "scopes": [scope], "objectId": 1}
+        denied = browser.post(TOKEN_PATH, json=restricted)
+        assert denied.status_code == 422 and denied.json()["error"] == "token.bound"
+    issue(browser, agent, "storage:manage")
+    assert agent.get(TARGETS).status_code == 403
+    assert agent.get(JOBS).status_code == 403
+    assert agent.post(JOBS, json={}).status_code == 403
+    assert agent.post(JOBS + "/example/backup").status_code == 403
+    result = agent.post(TARGETS, json=body)
+    assert result.status_code == 201 and body["config"]["accessToken"] not in result.text
+    target = TARGETS + "/" + result.json()["id"]
+    assert agent.put(target, json=body | {"name": "Renamed", "config": result.json()["config"]}).status_code == 200
+    monkeypatch.setattr(document_storage, "test_storage", lambda _: None)
+    assert agent.post(target + "/test").status_code == 200
+    issue(browser, agent, "storage:read")
+    read = agent.get(TARGETS)
+    assert read.json()["targets"][0]["name"] == "Renamed" and body["config"]["accessToken"] not in read.text
+    assert agent.get(JOBS).status_code == 403
+    assert agent.post(TARGETS, json=body).status_code == 403
+    assert agent.post(target + "/test").status_code == 403
+    assert agent.delete(target).status_code == 403
+    issue(browser, agent, "storage:manage")
+    assert agent.delete(target).status_code == 200
+    browser.app.state.config.auth.admin_emails.clear()
+    assert agent.post(TARGETS, json=body).status_code == 403

@@ -15,6 +15,7 @@ design-qa.md
 
 # Private backup jobs and disposable database copies
 .b2-stage-*/
+.backup-stage-*/
 b2-jobs.json
 *.ucbackup
 usage-counter-backup-*.json

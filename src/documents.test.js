@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  applyDocument, fetchDocument, fetchDocumentOcr, fetchDocuments, fetchObjects, fetchStorage,
-  runB2Job, saveB2Entry, saveStorage, startDocumentOcr, storeDocument, testStorage, uploadDocument,
+  applyDocument, fetchBackupJobs, fetchDocument, fetchDocumentOcr, fetchDocuments, fetchObjects,
+  fetchPrivateBuckets, fetchStorage, removeStorage, runBackupJob, saveStorage, startDocumentOcr,
+  storeDocument, testStorage, uploadDocument,
 } from './api.js';
 
 function capture(t) {
@@ -65,15 +66,44 @@ test('storage targets use admin endpoints independently of backup jobs', async (
   assert.equal(JSON.parse(calls[2].body).enabled, false);
 });
 
-test('jobs can reference existing storage targets or direct buckets without copying their configuration', async (t) => {
+test('document copies and jobs use the same target identity for every provider', async (t) => {
   const calls = capture(t);
-  const shared = { id: 'nightly', storageId: 'home', prefix: 'usage-backups/nightly' };
-  const direct = { id: 'weekly', bucketId: 'home', prefix: 'usage-backups/weekly' };
-  await saveB2Entry('jobs', null, shared);
-  await saveB2Entry('jobs', null, direct);
-  await runB2Job(shared.id, 'list');
-  assert.deepEqual(calls.map(({ method, url, body }) => [method, url, JSON.parse(body)]), [
-    ['POST', '/api/admin/b2/jobs', shared], ['POST', '/api/admin/b2/jobs', direct],
-    ['POST', '/api/admin/b2/nightly/list', {}],
+  await fetchBackupJobs();
+  assert.equal(calls.shift().url, '/api/admin/storage/jobs');
+  for (const storageId of ['b2', 's3', 'dropbox', 'webdav', 'sftp']) {
+    const job = { id: 'nightly', storageId, prefix: 'usage-backups/nightly' };
+    await storeDocument('doc', storageId);
+    await saveStorage(null, job, 'jobs');
+    await saveStorage(job.id, { intervalHours: 24 }, 'jobs');
+    await runBackupJob(job.id, 'list');
+    const archive = await runBackupJob(job.id, 'restore', { snapshotId: 'snapshot' });
+    assert.equal(archive, '{}');
+    assert.deepEqual(calls.splice(0).map(({ method, url, body }) => [method, url, JSON.parse(body)]), [
+      ['POST', '/api/documents/doc/store', { storageId }],
+      ['POST', '/api/admin/storage/jobs', job],
+      ['PUT', '/api/admin/storage/jobs/nightly', { intervalHours: 24 }],
+      ['POST', '/api/admin/storage/jobs/nightly/list', {}],
+      ['POST', '/api/admin/storage/jobs/nightly/restore', { snapshotId: 'snapshot' }],
+    ]);
+  }
+});
+
+test('account and bucket setup belongs to storage, with no backup job required', async (t) => {
+  const calls = capture(t);
+  await saveStorage(null, { name: 'Home' }, 'accounts');
+  await fetchPrivateBuckets('household');
+  await saveStorage(null, { name: 'private', accountId: 'household' }, 'buckets');
+  await testStorage('bucket', 'buckets');
+  await removeStorage('target');
+  await removeStorage('bucket', 'buckets');
+  await removeStorage('household', 'accounts');
+  assert.deepEqual(calls.map(({ method, url }) => [method ?? 'GET', url]), [
+    ['POST', '/api/admin/storage/accounts'],
+    ['GET', '/api/admin/storage/accounts/household/buckets'],
+    ['POST', '/api/admin/storage/buckets'],
+    ['POST', '/api/admin/storage/buckets/bucket/test'],
+    ['DELETE', '/api/admin/storage/target'],
+    ['DELETE', '/api/admin/storage/buckets/bucket'],
+    ['DELETE', '/api/admin/storage/accounts/household'],
   ]);
 });

@@ -11,8 +11,9 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from backend.b2_restic import B2Error, Restic
+from backend.restic import Restic
 from backend.restic_bridge import serve
+from backend.storage_config import StorageError
 
 DATA = b"synthetic ciphertext"
 NAME = hashlib.sha256(DATA).hexdigest()
@@ -186,7 +187,7 @@ def test_restic_init_check_restore_and_explicit_retention(tmp_path):
         first = upload(repo, "first")
         second = upload(repo, "second")
         assert repo.prune() == [first]
-        with pytest.raises(B2Error, match="b2.previewChanged"):
+        with pytest.raises(StorageError, match="storage.previewChanged"):
             repo.prune([second])
         assert all(b"synthetic ledger" not in blob for blob in objects.items.values())
 

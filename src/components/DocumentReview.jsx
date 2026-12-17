@@ -26,8 +26,8 @@ function DeliveryFields({ meter, zone, draft, change, times }) {
     <label>{t('documents.time', { zone: zone || Intl.DateTimeFormat().resolvedOptions().timeZone })}
       <input type="time" value={draft.time} required onChange={(event) => change('time', event.target.value)} />
     </label>
-    {draft.time && draft.deliveryDate && !times.length && <p className="b2-wide danger-text" role="alert">{t('form.gapTime')}</p>}
-    {times.length > 1 && <label className="b2-wide">{t('form.repeatedTime')}
+    {draft.time && draft.deliveryDate && !times.length && <p className="storage-wide danger-text" role="alert">{t('form.gapTime')}</p>}
+    {times.length > 1 && <label className="storage-wide">{t('form.repeatedTime')}
       <select value={draft.choice} onChange={(event) => change('choice', event.target.value)} required>
         <option value="">{t('form.chooseTime')}</option>
         {times.map((candidate, i) => <option key={candidate} value={candidate}>
@@ -39,7 +39,7 @@ function DeliveryFields({ meter, zone, draft, change, times }) {
       value={draft.meter} onChange={(value) => change('meter', value)} />
     <QuantityField label={t(wood ? 'stock.levelAfter' : 'form.levelAfter', { unit })} unit={unit}
       value={draft.levelAfter} onChange={(value) => change('levelAfter', value)} />
-    <label className="b2-wide">{t('form.note')}
+    <label className="storage-wide">{t('form.note')}
       <input maxLength={200} value={draft.note} onChange={(event) => change('note', event.target.value)} />
     </label>
   </>;
@@ -145,7 +145,7 @@ export default function DocumentReview({ item, meter, zone, stale, onSaved, defa
         clearError();
       }}>{t('documents.reset')}</button>
     </div>}
-    <form className="b2-editor document-form" onSubmit={save} aria-busy={saving}>
+    <form className="storage-editor document-form" onSubmit={save} aria-busy={saving}>
       <fieldset disabled={locked}>
         <label>{t('documents.provider')}
           <input value={draft.provider} maxLength={120} onChange={(event) => change('provider', event.target.value)} />
@@ -170,7 +170,7 @@ export default function DocumentReview({ item, meter, zone, stale, onSaved, defa
         <DeliveryFields meter={meter} zone={zone} draft={draft} change={change} times={times} />
       </fieldset>}
       {mode === 'tariff' && <fieldset disabled={locked}>
-        <p className="muted b2-wide">
+        <p className="muted storage-wide">
           {t('documents.tariffHint')}{' '}
           {['export', 'yield'].includes(meterFlow(meter.kind)) && t(tariffHint(meter))}
         </p>
@@ -181,7 +181,7 @@ export default function DocumentReview({ item, meter, zone, stale, onSaved, defa
       </fieldset>}
       {mode === 'metadata' && <p className="muted">{t('documents.metadataRequired')}</p>}
       {error && <p role="alert" className="banner error">{error}</p>}
-      <div className="inline b2-form-actions">
+      <div className="inline storage-form-actions">
         <button type="submit" className="primary" disabled={locked}>{t(saving ? 'common.saving' : 'documents.action.' + mode)}</button>
       </div>
     </form>

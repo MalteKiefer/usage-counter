@@ -4,6 +4,7 @@ import { useT } from '../i18n.js';
 import { fmt, fmtDateTime } from '../lib/format.js';
 import { isTankMeter } from '../lib/meters.js';
 import { useSubmit } from '../lib/useSubmit.js';
+import StorageOptions from './StorageOptions.jsx';
 import BackupRow from './BackupRow.jsx';
 import DocumentReview, { ReviewedValues } from './DocumentReview.jsx';
 import Icon from './Icon.jsx';
@@ -19,7 +20,7 @@ function Destination({ targets, required }) {
   return <label>{t('documents.copyTo')}
     <select name="storageId" required={required}>
       {!required && <option value="">{t('documents.local')}</option>}
-      {targets.map(({ id, name, provider }) => <option key={id} value={id}>{name} · {t('storage.' + provider)}</option>)}
+      <StorageOptions targets={targets} />
     </select>
   </label>;
 }
@@ -42,7 +43,7 @@ function Upload({ meter, targets, stale, onSaved, onBack }) {
     submit(values);
   }
 
-  return <form className="b2-editor" onSubmit={upload} aria-busy={saving}>
+  return <form className="storage-editor" onSubmit={upload} aria-busy={saving}>
     <h3>{meter.name}</h3>
     <fieldset disabled={stale || saving}>
       <label>{t('documents.kind')}
@@ -53,13 +54,13 @@ function Upload({ meter, targets, stale, onSaved, onBack }) {
         </select>
       </label>
       <Destination targets={targets} />
-      <label className="b2-wide">{t('contracts.upload')}
+      <label className="storage-wide">{t('contracts.upload')}
         <input type="file" name="file" accept=".pdf,application/pdf" required />
       </label>
     </fieldset>
     <p className="muted">{t('documents.hint')}</p>
     {error && <p className="banner error" role="alert">{error}</p>}
-    <div className="inline b2-form-actions">
+    <div className="inline storage-form-actions">
       <button type="button" className="ghost" onClick={onBack} disabled={saving}>{t('common.cancel')}</button>
       <button type="submit" className="primary" disabled={saving || stale}>
         {t(saving ? 'common.saving' : 'documents.upload')}
@@ -97,9 +98,9 @@ function DocumentFile({ item, meter, targets, zone, stale, onSaved }) {
         <Icon name="Cloud" size={14} />{t('documents.remote', { name: item.storageName })}
       </button>}
     </div>
-    {!item.storageId && targets.length > 0 && <details className="b2-maintenance">
+    {!item.storageId && targets.length > 0 && <details className="storage-maintenance">
       <summary>{t('documents.copy')}</summary>
-      <form className="b2-snapshots" onSubmit={(event) => {
+      <form className="storage-snapshots" onSubmit={(event) => {
         event.preventDefault();
         if (!locked) submit({ storageId: new FormData(event.currentTarget).get('storageId') });
       }}>
@@ -155,7 +156,7 @@ function MeterDocuments({ meter, meters, onMeter, object, onApplied, defaultCurr
     .join(' ').toLowerCase().includes(search)).sort((a, b) => b.createdAt - a.createdAt);
   return <>
     {failure && <div role="alert" className="banner error">{errorText(failure, t)}{' '}
-      <button type="button" className="ghost" onClick={refresh}>{t('b2.refresh')}</button>
+      <button type="button" className="ghost" onClick={refresh}>{t('storage.reload')}</button>
     </div>}
     {selected === 'upload' ? <Upload meter={meter} targets={library.targets} stale={locked} onSaved={update} onBack={back} />
       : item ? <>
@@ -181,7 +182,7 @@ function MeterDocuments({ meter, meters, onMeter, object, onApplied, defaultCurr
           {rows.map((entry) => <BackupRow key={entry.id} title={entry.filename} icon="FileText"
             description={[t('documents.' + entry.kind), entry.provider, stamp(entry.createdAt, zone),
               entry.storageName].filter(Boolean).join(' · ')} onClick={() => setSelected(entry.id)}>
-            <small className={entry.appliedAt == null ? '' : 'b2-ok'}>
+            <small className={entry.appliedAt == null ? '' : 'storage-ok'}>
               {t(entry.appliedAt == null ? 'documents.open' : 'documents.reviewed')}
             </small>
           </BackupRow>)}

@@ -1,47 +1,43 @@
-"""Encrypted backup jobs across B2 and shared storage destinations."""
+"""Storage provisioning and encrypted backup jobs for shared destinations."""
 
 import logging
 from contextlib import closing, contextmanager
-from pathlib import Path
 from typing import Literal
 
 import psycopg
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from . import b2_config as config
+from . import storage_config as config
 from .auth import review_principal
-from .b2_config import require, text
-from .b2_jobs import Service
-from .b2_provider import Provider
-from .b2_restic import B2Error
+from .b2_provider import Provider as Backblaze
 from .backup import Archive
+from .backup_jobs import Service
 from .core import ApiError, audit, fail, reauthorize, require_admin, transaction
 from .db import connect
-from .storage_targets import Identifier, TargetInfo
+from .storage_config import StorageError, require, text
+from .storage_targets import Done, Identifier, TargetInfo, storage_operation
 from .storage_targets import Provider as StorageProvider
 
-router = APIRouter(prefix="/api/admin/b2", tags=["Encrypted backups"])
+router = APIRouter(prefix="/api/admin/storage", tags=["Storage"])
 logger = logging.getLogger(__name__)
-OPERATION_ERRORS = (KeyError, IndexError, ValueError, TypeError, OSError, psycopg.Error, B2Error)
+OPERATION_ERRORS = (KeyError, IndexError, ValueError, TypeError, OSError, psycopg.Error, StorageError)
 
 
 def setup(app, db, env):
     settings = app.state.config
-    key = env.get("B2_MASTER_KEY_FILE") or str(Path(settings.data_dir) / "usage.b2.key")
-    if not Path(key).is_absolute():
-        raise ValueError("B2_MASTER_KEY_FILE must be an absolute path")
-    vault = config.Vault(key)
+    vault = config.Vault(config.vault_path(env, settings.data_dir))
     try:
         with transaction(db):
+            config.migrate_jobs(db, vault)
             config.import_legacy(db, vault, env.get("B2_JOBS_FILE"))
     except OPERATION_ERRORS:
-        raise ValueError("Cannot migrate B2_JOBS_FILE. Check the job list, mounted secrets and B2 key.") from None
-    app.state.b2 = Service(settings.database_url, settings.data_dir, settings.backup_limit, vault)
+        raise ValueError("Cannot migrate storage jobs. Check the vault key and any B2_JOBS_FILE import.") from None
+    app.state.storage = Service(settings.database_url, settings.data_dir, settings.backup_limit, vault)
 
 
 def tick(app):
-    service = app.state.b2
+    service = app.state.storage
     if service is None or not app.state.recovery_lock.acquire(blocking=False):
         return
     try:
@@ -69,7 +65,7 @@ class AccountCreate(AccountEdit):
 
 
 class BucketCreate(Input):
-    accountId: str
+    accountId: Identifier
     name: str
     label: str | None = None
     mode: Literal["register", "create"] = "register"
@@ -81,31 +77,24 @@ class BucketEdit(Input):
 
 
 class JobEdit(Input):
-    intervalHours: int = 0
-    keepLast: int = 7
-    keepDaily: int = 7
-    keepWeekly: int = 4
-    keepMonthly: int = 12
+    intervalHours: int = Field(default=0, ge=0, le=8760, description="Zero disables the schedule.")
+    keepLast: int = Field(default=7, ge=1, le=10000)
+    keepDaily: int = Field(default=7, ge=0, le=10000)
+    keepWeekly: int = Field(default=4, ge=0, le=10000)
+    keepMonthly: int = Field(default=12, ge=0, le=10000)
     autoPrune: bool = False
     password: SecretStr | None = None
 
 
 class JobCreate(JobEdit):
-    """Choose one registered B2 bucket or one enabled storage target. The repository path must be dedicated."""
+    """Select an enabled storage target and a dedicated repository folder outside the document folder."""
 
-    model_config = ConfigDict(
-        json_schema_extra={
-            "oneOf": [
-                {"required": [key], "properties": {key: {"type": "string"}, other: {"type": "null"}}}
-                for key, other in (("storageId", "bucketId"), ("bucketId", "storageId"))
-            ]
-        }
+    id: str = Field(pattern=f"^{config.JOB_ID.pattern}$")
+    storageId: Identifier
+    prefix: str = Field(
+        min_length=1, max_length=256, description="Repository folder relative to the storage root."
     )
-    id: str
-    bucketId: Identifier | None = None
-    storageId: Identifier | None = None
-    prefix: str
-    password: SecretStr
+    password: SecretStr = Field(min_length=16, max_length=4096, description="Use a unique repository password.")
 
 
 class RestoreSelection(Input):
@@ -115,10 +104,6 @@ class RestoreSelection(Input):
 class PruneConfirmation(Input):
     previewId: str
     confirm: Literal["prune"]
-
-
-class Done(BaseModel):
-    ok: bool
 
 
 class Created(Done):
@@ -139,30 +124,12 @@ class PrunePlan(BaseModel):
     previewId: str
 
 
-class Account(BaseModel):
-    id: str
-    name: str
-    region: str
-
-
-class Bucket(BucketEdit):
-    id: str
-    accountId: str
-    name: str
-
-
 class Job(BaseModel):
     id: str
-    tenant: str
-    accountId: str | None
-    bucketId: str | None
-    storageId: Identifier | None
-    storageName: str | None
+    storageId: Identifier
+    storageName: str
     provider: StorageProvider
     enabled: bool
-    bucket: str
-    bucketLabel: str
-    region: str
     prefix: str
     intervalHours: int
     keepLast: int
@@ -184,21 +151,11 @@ class BackupTarget(TargetInfo):
     prefix: str
 
 
-class Status(BaseModel):
+class BackupJobs(BaseModel):
     available: bool = True
     busy: bool
-    accounts: list[Account]
-    buckets: list[Bucket]
     jobs: list[Job]
-    targets: list[BackupTarget] = []
-
-
-def _admin(request):
-    require_admin(request, named=True)
-    service = request.app.state.b2
-    if service is None:
-        fail(503, "b2.unavailable")
-    return service
+    targets: list[BackupTarget]
 
 
 def _recheck(request):
@@ -208,42 +165,37 @@ def _recheck(request):
 
 @contextmanager
 def _operation(request):
-    service = _admin(request)
-    lock = request.app.state.recovery_lock
-    if not lock.acquire(blocking=False):
-        fail(429, "b2.busy")
     try:
-        yield request.state.db, service
-        _recheck(request)
+        with storage_operation(request) as service:
+            yield request.state.db, service
+            _recheck(request)
     except ApiError:
         raise
-    except B2Error as exc:
+    except StorageError as exc:
         code = str(exc)
-        if code.startswith("B2_"):
-            fail(502, "b2.failed")
-        if code in ("b2.previewChanged", "b2.overlap", "b2.inUse", "storage.disabled"):
+        if code.startswith("repository."):
+            fail(502, code)
+        if code in ("storage.previewChanged", "storage.overlap", "storage.entryInUse", "storage.disabled"):
             fail(409, code)
-        fail(502 if code in ("b2.failed", "b2.provider", "b2.providerAuth") else 422, code)
+        fail(502 if code in ("storage.failed", "b2.provider", "b2.providerAuth") else 422, code)
     except psycopg.IntegrityError:
-        fail(409, "b2.inUse")
+        fail(409, "storage.entryInUse")
     except OPERATION_ERRORS:
         logger.warning("backup.operation_failed")
-        fail(502, "b2.failed")
-    finally:
-        lock.release()
+        fail(502, "storage.failed")
 
 
 def _changed(request, service, action):
     require_admin(request, named=True)
     service.plans.clear()
-    audit(request, "b2." + action)
+    audit(request, "storage." + action)
     return {"ok": True}
 
 
 def _provider(db, service, account_id):
     values = service.vault.account(db, account_id)
     region = db.execute("SELECT region FROM b2_accounts WHERE id=%s", (account_id,)).fetchone()[0]
-    return Provider(*values, expected_region=region)
+    return Backblaze(*values, expected_region=region)
 
 
 def _job(db, job_id):
@@ -252,23 +204,17 @@ def _job(db, job_id):
     return job
 
 
-@router.get("", response_model=Status)
-def status(request: Request):
-    """List local accounts, destinations and job health without keys or passwords."""
+@router.get("/jobs", response_model=BackupJobs)
+def list_backup_jobs(request: Request):
+    """List encrypted backup jobs and their selectable storage targets without connection details."""
     if request.app.state.config.auth.enabled and not request.app.state.config.auth.admin_emails:
         require_admin(request)
-        return {"available": False, "busy": False, "accounts": [], "buckets": [], "jobs": []}
-    service = _admin(request)
+        return {"available": False, "busy": False, "jobs": [], "targets": []}
+    require_admin(request, named=True)
+    service = request.app.state.storage
     db = request.state.db
     return {
         "busy": request.app.state.recovery_lock.locked(),
-        "accounts": [dict(row) for row in db.execute("SELECT id,name,region FROM b2_accounts ORDER BY name,id")],
-        "buckets": [
-            dict(row)
-            for row in db.execute(
-                'SELECT id,name,label,account_id AS "accountId" FROM b2_buckets ORDER BY label,id'
-            )
-        ],
         "targets": [
             dict(row)
             for row in db.execute(
@@ -285,14 +231,14 @@ def add_account(request: Request, body: AccountCreate):
     with _operation(request) as (db, service):
         name = text(body.name)
         keys = (body.keyId.get_secret_value(), body.applicationKey.get_secret_value())
-        provider = Provider(*keys)
+        provider = Backblaze(*keys)
         with transaction(db):
             account_id = config.add_account(db, service.vault, name, provider.region, keys, provider.account_id)
             return {**_changed(request, service, "account.create"), "id": account_id}
 
 
 @router.put("/accounts/{account_id}", response_model=Done)
-def edit_account(request: Request, account_id: str, body: AccountEdit):
+def edit_account(request: Request, account_id: Identifier, body: AccountEdit):
     """Rename an account or rotate both credentials without switching tenant."""
     with _operation(request) as (db, service):
         previous = service.vault.account(db, account_id)
@@ -301,7 +247,7 @@ def edit_account(request: Request, account_id: str, body: AccountEdit):
             require(body.keyId is not None and body.applicationKey is not None)
             keys = (body.keyId.get_secret_value(), body.applicationKey.get_secret_value())
             region = db.execute("SELECT region FROM b2_accounts WHERE id=%s", (account_id,)).fetchone()[0]
-            provider = Provider(*keys, previous[2], region)
+            provider = Backblaze(*keys, previous[2], region)
             for row in db.execute("SELECT name FROM b2_buckets WHERE account_id=%s", (account_id,)):
                 provider.verify(row[0])
         with transaction(db):
@@ -313,7 +259,7 @@ def edit_account(request: Request, account_id: str, body: AccountEdit):
 
 
 @router.post("/accounts/{account_id}/test", response_model=Done)
-def test_account(request: Request, account_id: str):
+def test_account(request: Request, account_id: Identifier):
     with _operation(request) as (db, service):
         _provider(db, service, account_id)
         return {"ok": True}
@@ -324,15 +270,15 @@ class PrivateBuckets(BaseModel):
 
 
 @router.get("/accounts/{account_id}/buckets", response_model=PrivateBuckets)
-def list_buckets(request: Request, account_id: str):
-    """List private S3 compatible buckets accessible to this application key."""
+def list_buckets(request: Request, account_id: Identifier):
+    """List private buckets accessible to this Backblaze application key."""
     with _operation(request) as (db, service):
         return {"buckets": _provider(db, service, account_id).private_buckets()}
 
 
 @router.post("/buckets", response_model=Created)
 def add_bucket(request: Request, body: BucketCreate):
-    """Register a private bucket, optionally creating it with explicit confirmation."""
+    """Register a private Backblaze bucket for a storage target. Creating a bucket requires confirmation."""
     with _operation(request) as (db, service):
         require(config.valid_bucket(body.name))
         label = text(body.label if body.label is not None else body.name)
@@ -340,7 +286,7 @@ def add_bucket(request: Request, body: BucketCreate):
             not db.execute(
                 "SELECT 1 FROM b2_buckets WHERE account_id=%s AND name=%s", (body.accountId, body.name)
             ).fetchone(),
-            "b2.inUse",
+            "storage.entryInUse",
         )
         require(db.execute("SELECT count(*) FROM b2_buckets").fetchone()[0] < 256)
         provider = _provider(db, service, body.accountId)
@@ -356,7 +302,7 @@ def add_bucket(request: Request, body: BucketCreate):
 
 
 @router.put("/buckets/{bucket_id}", response_model=Done)
-def edit_bucket(request: Request, bucket_id: str, body: BucketEdit):
+def edit_bucket(request: Request, bucket_id: Identifier, body: BucketEdit):
     """Edit a local display label. The provider bucket name is permanent."""
     with _operation(request) as (db, service), transaction(db):
         require(db.execute("UPDATE b2_buckets SET label=%s WHERE id=%s", (text(body.label), bucket_id)).rowcount)
@@ -364,7 +310,7 @@ def edit_bucket(request: Request, bucket_id: str, body: BucketEdit):
 
 
 @router.post("/buckets/{bucket_id}/test", response_model=Done)
-def test_bucket(request: Request, bucket_id: str):
+def test_bucket(request: Request, bucket_id: Identifier):
     with _operation(request) as (db, service):
         row = db.execute("SELECT account_id,name FROM b2_buckets WHERE id=%s", (bucket_id,)).fetchone()
         require(row)
@@ -376,7 +322,7 @@ def _save(request, body, job_id=None):
     with _operation(request) as (db, service), transaction(db):
         values = body.model_dump(exclude_unset=job_id is not None)
         if "password" in values:
-            require(body.password is not None, "b2.password")
+            require(body.password is not None, "storage.jobPassword")
             values["password"] = body.password.get_secret_value()
         current = _job(db, job_id) if job_id is not None else None
         identifier = config.save_job(db, service.vault, values, current)
@@ -385,7 +331,7 @@ def _save(request, body, job_id=None):
 
 @router.post("/jobs", response_model=Created)
 def add_job(request: Request, body: JobCreate):
-    """Register a repository. Use init once for a new, empty prefix."""
+    """Register a backup job for any storage provider. Use init once for a new, empty folder."""
     return _save(request, body)
 
 
@@ -395,15 +341,31 @@ def edit_job(request: Request, job_id: str, body: JobEdit):
     return _save(request, body, job_id)
 
 
-@router.delete("/{resource}/{identifier}", response_model=Done)
-def unregister(request: Request, resource: Literal["accounts", "buckets", "jobs"], identifier: str):
-    """Unregister locally. Never delete a provider bucket or remote repository."""
+def _unregister(request, resource, identifier):
     with _operation(request) as (db, service), transaction(db):
         if resource == "jobs":
             db.execute("DELETE FROM b2_status WHERE target=%s", (config.target(_job(db, identifier)),))
         table = {"accounts": "b2_accounts", "buckets": "b2_buckets", "jobs": "b2_jobs"}[resource]
         require(db.execute(f"DELETE FROM {table} WHERE id=%s", (identifier,)).rowcount)
         return _changed(request, service, resource + ".remove")
+
+
+@router.delete("/accounts/{account_id}", response_model=Done)
+def unregister_account(request: Request, account_id: Identifier):
+    """Remove a local account registration once all its bucket registrations are gone."""
+    return _unregister(request, "accounts", account_id)
+
+
+@router.delete("/buckets/{bucket_id}", response_model=Done)
+def unregister_bucket(request: Request, bucket_id: Identifier):
+    """Remove an unused local registration. The remote bucket stays in place."""
+    return _unregister(request, "buckets", bucket_id)
+
+
+@router.delete("/jobs/{job_id}", response_model=Done)
+def unregister_job(request: Request, job_id: str):
+    """Unregister a job locally. Its target and remote snapshots stay in place."""
+    return _unregister(request, "jobs", job_id)
 
 
 def _operate(request, job_id, action, body=None):
@@ -422,49 +384,49 @@ def _operate(request, job_id, action, body=None):
         return result
 
 
-@router.post("/{job_id}/init", response_model=Done)
+@router.post("/jobs/{job_id}/init", response_model=Done)
 def init_repository(request: Request, job_id: str):
     """Initialize an empty repository once. Existing repositories must use their original password."""
     return _operate(request, job_id, "init")
 
 
-@router.post("/{job_id}/test", response_model=Done)
+@router.post("/jobs/{job_id}/test", response_model=Done)
 def test_repository(request: Request, job_id: str):
     """Check repository access and metadata without a full data download."""
     return _operate(request, job_id, "test")
 
 
-@router.post("/{job_id}/check", response_model=Done)
+@router.post("/jobs/{job_id}/check", response_model=Done)
 def check_repository(request: Request, job_id: str):
     """Read and verify all encrypted data. Provider transfer charges may apply."""
     return _operate(request, job_id, "check")
 
 
-@router.post("/{job_id}/backup", response_model=Done)
+@router.post("/jobs/{job_id}/backup", response_model=Done)
 def run_backup(request: Request, job_id: str):
     """Upload a consistent snapshot, verify it and enforce automatic retention if enabled."""
     return _operate(request, job_id, "backup")
 
 
-@router.post("/{job_id}/list", response_model=SnapshotList)
+@router.post("/jobs/{job_id}/list", response_model=SnapshotList)
 def list_snapshots(request: Request, job_id: str):
     """List only this job's snapshots, most recent first."""
     return _operate(request, job_id, "list")
 
 
-@router.post("/{job_id}/restore", response_model=Archive)
+@router.post("/jobs/{job_id}/restore", response_model=Archive)
 def preview_snapshot(request: Request, job_id: str, body: RestoreSelection):
     """Extract the verified ledger for /api/restore/preview. Does not replace any data."""
     return _operate(request, job_id, "restore", body)
 
 
-@router.post("/{job_id}/prune-preview", response_model=PrunePlan)
+@router.post("/jobs/{job_id}/prune-preview", response_model=PrunePlan)
 def preview_prune(request: Request, job_id: str):
     """Review exact removals. The single-use preview expires after 15 minutes."""
     return _operate(request, job_id, "prune-preview")
 
 
-@router.post("/{job_id}/prune", response_model=Done)
+@router.post("/jobs/{job_id}/prune", response_model=Done)
 def prune_repository(request: Request, job_id: str, body: PruneConfirmation):
     """Permanently remove only the snapshots reviewed by this administrator if the plan is unchanged."""
     return _operate(request, job_id, "prune", body)
