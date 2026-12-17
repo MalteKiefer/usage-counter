@@ -330,7 +330,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.2.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.3.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

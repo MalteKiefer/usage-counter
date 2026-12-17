@@ -1,4 +1,4 @@
-"""Stream verified, encrypted Usage Counter objects. Run inside the 5.2 application image."""
+"""Stream verified, encrypted Usage Counter objects. Run inside the Usage Counter application image."""
 
 import hashlib
 import io

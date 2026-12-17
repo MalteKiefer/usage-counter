@@ -6,9 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.3.0] 2026-12-17
+
 ### Added
 
 * Added optional server backups for encrypted external document copies and full restic repository histories. Each enabled source is archived independently, with an encrypted run index, read only verification and an offline recovery tool.
+* Published the host scripts and systemd templates in a separate signed bundle. Existing app installations require no database changes.
 
 ## [5.2.0] 2026-12-17
 
