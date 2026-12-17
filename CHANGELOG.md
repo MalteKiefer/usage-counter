@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+
+* Clarified meter navigation, measured rates, CSV access and water review. Documented API permissions, key revocation, external backup coverage and the checks used in CI.
+
 ## [5.3.0] 2026-12-17
 
 ### Added

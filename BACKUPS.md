@@ -1,12 +1,13 @@
 # Backups and recovery
 
-Choose the recovery scope before restoring. Every option covers **all properties** in the installation. A job name, account label, bucket prefix or preview filter never limits a backup to one property.
+Ledger exports, application archives and PostgreSQL dumps cover **all properties**. A job name, account label, bucket prefix or preview filter cannot restrict them to a single property. The optional host service archives each external source separately.
 
 | Method | Contents | Recovery target |
 | --- | --- | --- |
 | **Settings → Backups → Export a backup** | Properties, meters, observations, refills, gauges, tariffs, contract PDFs, document originals and reviews | Replace the ledger in the running app after reviewing the preview |
 | **Backup jobs** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from a snapshot in Settings, or import the entire archive offline into an empty PostgreSQL installation |
 | **Native PostgreSQL dump** | Database tables including document destinations, object links, B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
+| **[External storage recovery](#external-storage-recovery)** | One encrypted snapshot per linked document destination or job repository, plus a separate run index | Extract the selected source into a new private directory. Recover the matching database and vault key separately. |
 
 Keep a separate, protected copy of the PostgreSQL password, SSO configuration, provider credentials, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
 
@@ -80,7 +81,7 @@ For a browser export, use **Encrypt and download** over HTTPS or localhost and s
 
 Use **Restore backup** to select a browser file. For a remote backup, select a job, choose **List snapshots**, check the date and ID, then choose **Preview restore**. The app verifies the downloaded archive in private staging and extracts its ledger. Review record counts, tariffs, contract documents and the number of grants that will be removed. Save a separate copy of the current ledger first.
 
-Confirmation replaces the whole ledger, **clears property grants** and keeps existing users, sessions and preferences. Reassign grants afterwards. One previous ledger remains available for download until the next replacement. A changed file, changed records or grants, or a preview older than 15 minutes requires a new review. The default JSON limit is 25 MiB, configurable with `BACKUP_LIMIT_MB`. Use offline recovery for larger ledgers or to recover accounts and grants.
+Confirmation replaces the whole ledger, **clears property grants** and keeps existing users, sessions and preferences. Review the new properties and reassign grants afterwards. Both a confirmed replacement and an applied water migration revoke all property scoped API keys. Reissue those keys only after verifying access. Other clients must reload the data generation before writing. One previous ledger remains available for download until the next replacement. A changed file, changed records or grants, or a preview older than 15 minutes requires a new review. The default JSON limit is 25 MiB, configurable with `BACKUP_LIMIT_MB`. Use offline recovery for larger ledgers or to recover accounts and grants.
 
 ## Export and recover an application archive offline
 
@@ -170,11 +171,17 @@ The [5.3.0 release](https://github.com/MalteKiefer/usage-counter/releases/tag/v5
 2. Install the service unit in `/etc/systemd/system/` and `30-external.conf` in `/etc/systemd/system/usage-postgres-backup.service.d/`. Reload systemd, verify the dependency and start `usage-external-backup.service` once. The existing PostgreSQL and configuration service triggers a separate external run on success. A failure in a provider cannot invalidate the native dump. The external reader needs a healthy web service. After a maintenance window, verify a new run with the web service online.
 3. Monitor both services and the encrypted run index. Check for overdue runs and paused sources. Verify that recovery of documents and provider access is possible with a corresponding database dump and vault key. Back up these files after key rotation.
 
-Each active source is read again on every run. Plan for provider download charges, available bandwidth and the 48 minute service deadline. Restic deduplicates content at the destination. Failed sources are reported independently. A missing repository, an active lock, a changed inventory or a failed integrity check prevents that source from being recorded as complete. Disabled sources are listed and skipped. No source cleanup is requested. The server repository's own retention policy still applies. These separate snapshots do not form an atomic transaction with the database or with each other.
+Each enabled source is read again on every run. A job interval of zero stops automatic creation of new application snapshots. It still allows the host service to copy the existing repository. Disabling a storage target suspends its document and job transfers. Jobs linked directly to a B2 bucket have no target switch.
+
+Allow for provider download charges and available bandwidth. Each restic task has 40 minutes within the overall 48 minute service deadline. The external reader limits each object to 64 MiB, including B2 objects. A B2 repository inventory can contain up to 100,000 objects excluding `config`. Restic deduplicates content at the destination.
+
+Failed sources are reported independently. A missing repository, an active lock or an integrity failure can leave a source without a snapshot. A change to the overall source inventory can mark the run unstable even when it saved snapshots. Disabled sources are listed and skipped. No source cleanup is requested. The server repository's own retention policy still applies. These separate snapshots do not form an atomic transaction with the database or with each other.
 
 ### Rehearse a restore
 
-Use a trusted server restic environment, private storage and a new directory. List snapshots with tag `usage-external-index`. Select the exact index by time. Restore `/usage-external.json` with `restic --no-lock restore "$INDEX" --target "$WORK/index" --verify --overwrite never`. The index maps each opaque source identifier to its exact `usage-external` snapshot. An empty index means no linked copies or jobs were present. Review `failed`, `disabled` and `stable` before selecting a recovery point. For an older source, use the index from the corresponding time.
+Use a trusted server restic environment, private storage and a new directory. List snapshots with tag `usage-external-index`. Select the exact index by time. Restore `/usage-external.json` with `restic --no-lock restore "$INDEX" --target "$WORK/index" --verify --overwrite never`.
+
+The index maps each saved source to an exact `usage-external` snapshot. An empty `sources` map means there were no linked document destinations or jobs. A missing index means coverage is unknown. A successful run requires `stable: true` and an empty `failed` list. Also check `disabled` and match every required source against `snapshots` before choosing a recovery point. For an older source, use the index from the corresponding time.
 
 With `SOURCE` and `SNAPSHOT` from the chosen index, restore only into new directories.
 
@@ -186,8 +193,8 @@ python3 scripts/external_restore.py "$WORK/input/$SOURCE.tar" "$WORK/verified"
 
 A successful extraction writes `manifest.json` last. Disregard incomplete output. Use a fresh path for a retry. The restore tool never writes to cloud storage.
 
-* Documents are stored under `documents/<target ID>/<document ID>/<remote key>.bin` where the file name is the original remote key including its extension. Match IDs and keys to the restored database. Verify authentication and the PDF digest with the application and its original key in isolation. Keep the original encrypted bytes when restoring to a new private destination.
-* The `repository/` directory is ready for local restic access. Flat service paths are converted to native pack paths without rewriting objects. To rebuild a flat provider repository, map `data/ab/ab…` back to `data/ab…`. B2 already uses native paths. The source identifier uses the same hash as `b2_config.target(job)`. Keep repository passwords separately. Using the recovered repository and its own password, run `restic --no-lock check --read-data`, compare the complete snapshot ID list, then extract `/usage.db` from the reviewed ID. Follow the [offline import procedure](#import-into-an-empty-postgresql-target).
+* The source `docs-<target ID>` contains `documents/<target ID>/<document ID>/<remote key>`. The remote key already includes the `.bin` extension. Match IDs and keys to the restored database. Verify authentication and the PDF digest with the application and its original key in isolation. Keep the original encrypted bytes when restoring to a new private destination.
+* The `repository/` directory is ready for local restic access. Flat service paths are converted to native pack paths without rewriting objects. To rebuild a flat provider repository, map `data/ab/ab…` back to `data/ab…`. B2 already uses native paths. The source identifier is `job-` followed by the hash returned by `b2_config.target(job)`. Keep repository passwords separately. Using the recovered repository and its own password, run `restic --no-lock check --read-data`, compare the complete snapshot ID list, then extract `/usage.db` from the reviewed ID. Follow the [offline import procedure](#import-into-an-empty-postgresql-target).
 
 ## Upgrade PostgreSQL 18 to 19
 

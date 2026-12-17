@@ -20,11 +20,11 @@ The API runs on port 3001 and the Vite dev server on port 5173 (or the next free
 
 ## Checks
 
-Run these before opening a pull request. CI also checks workflow syntax, builds and scans the container, and runs CodeQL and dependency review.
+Install native `restic` on `PATH` to run the encrypted repository tests. Without it, those tests are skipped. Run these checks before opening a pull request. CI also checks workflow syntax, builds and scans the container, and runs CodeQL and dependency review.
 
 ```bash
-uv run --frozen ruff check backend tests
-uv run --frozen ruff format --check backend tests
+uv run --frozen ruff check backend scripts tests
+uv run --frozen ruff format --check backend scripts tests
 uv run --frozen python -m backend.openapi > /dev/null
 npm run lint
 npm test
@@ -62,8 +62,8 @@ keep the diagnostic stream free of authentication payloads.
 
 ## Dependencies
 
-Routine Dependabot updates have a seven-day cooldown. Keep dependency versions and the npm
-lockfile in sync, and keep the CodeQL initialization and analysis actions on the same release.
+Routine Dependabot updates have a seven-day cooldown. Keep dependency versions in sync with
+`package-lock.json` and `uv.lock`, and keep the CodeQL initialization and analysis actions on the same release.
 
 ## Pull requests
 
