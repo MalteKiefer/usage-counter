@@ -56,9 +56,11 @@ fi
 address="$("${compose[@]}" port app 8081)"
 [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
 
-"${compose[@]}" exec -T app python - <<'PY'
+# Pass the host list so a missing directory in the final image cannot skip this check.
+"${compose[@]}" exec -T app python - public/scenes/*.webp <<'PY'
 import json
 import os
+import sys
 import urllib.request
 
 from backend.db import connect, database_url
@@ -79,6 +81,12 @@ for route in ["/", "/settings", "/docs", "/docs/swagger-ui.css", "/docs/swagger-
             assert response.headers.get_content_type() == "text/html"
         else:
             assert len(content) > 1024
-print("Verified PostgreSQL role, nondefault port, frontend routes and offline Swagger assets.")
+for asset in sys.argv[1:]:
+    url = "http://127.0.0.1:8081/" + asset.removeprefix("public/")
+    with urllib.request.urlopen(url, timeout=5) as response:
+        header = response.read(12)
+        assert response.status == 200 and response.headers.get_content_type() == "image/webp", asset
+        assert header[:4] == b"RIFF" and header[8:] == b"WEBP", asset
+print(f"Verified PostgreSQL role, nondefault port, frontend routes, {len(sys.argv) - 1} scenes and offline Swagger assets.")
 PY
 OCR_TEST_ORIGIN="http://$address" node scripts/check-contract-ocr.js --check-worker-restart

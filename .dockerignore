@@ -35,5 +35,8 @@ public/fonts/**
 public/icons/**
 !public/fonts/*.woff2
 !public/fonts/LICENSE
+!public/scenes
+public/scenes/**
+!public/scenes/*.webp
 !public/icons/*.svg
 !public/icons/LICENSE

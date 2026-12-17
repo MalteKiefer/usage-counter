@@ -6,7 +6,10 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 4.3.0   | yes       |
+| 5.0.0   | yes       |
+| 4.x     | no        |
+
+Before upgrading from SQLite, follow the [migration and recovery guide](BACKUPS.md#upgrade-from-sqlite-43). Keep the original data volume and the credentials needed for recovery in independent secure storage.
 
 ## Reporting a vulnerability
 
