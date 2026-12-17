@@ -6,8 +6,8 @@ services:
       - ocr-spool:/ocr-spool
 
   ocr:
-    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-4.3.0}}
-    command: ["node", "server/ocr-worker.js"]
+    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-5.0.0}}
+    command: ["python", "-m", "backend.ocr_worker"]
     restart: unless-stopped
     depends_on:
       - app
@@ -31,7 +31,7 @@ services:
     volumes:
       - ocr-spool:/ocr-spool
     healthcheck:
-      test: ["CMD", "node", "server/ocr-worker.js", "--healthcheck"]
+      test: ["CMD", "python", "-m", "backend.ocr_worker", "--healthcheck"]
       interval: 30s
       timeout: 5s
       start_period: 15s

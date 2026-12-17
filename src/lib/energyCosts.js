@@ -16,6 +16,17 @@ export function estimateOilCost(litres, pricePerLitre) {
   return Number.isFinite(cost) ? cost : null;
 }
 
+// Refills arrive in chronological order. Keep the currency of the actual delivery.
+export function lastOilPrice(refills) {
+  const paid = refills.findLast(({ total_eur, liters }) =>
+    Number.isFinite(total_eur) && total_eur > 0 && Number.isFinite(liters) && liters > 0);
+  if (!paid) return null;
+  const price = paid.total_eur / paid.liters;
+  return Number.isFinite(price) && price > 0
+    ? { price, currency: paid.currency ?? 'EUR', date: paid.filled_at }
+    : null;
+}
+
 function shareOfCalendarYears(from, to, timeZone) {
   const start = chronologyKey(from, timeZone);
   const end = chronologyKey(to, timeZone);

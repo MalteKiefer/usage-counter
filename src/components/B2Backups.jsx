@@ -3,12 +3,13 @@ import { errorText, fetchB2Jobs, runB2Job } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmt, fmtDateTime } from '../lib/format.js';
 import { confirm } from './ConfirmDialog.jsx';
+import B2Settings from './B2Settings.jsx';
 import './B2Backups.css';
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const errorCodes = new Set([
   'B2_CONFIG', 'B2_SECRET', 'B2_UNINITIALIZED', 'B2_LOCKED', 'B2_PASSWORD', 'B2_SNAPSHOT', 'B2_LIMIT',
-  'b2.invalid', 'b2.unavailable', 'b2.previewChanged', 'b2.failed', 'b2.busy',
+  'b2.invalid', 'b2.unavailable', 'b2.previewChanged', 'b2.failed', 'b2.busy', 'b2.secret',
 ]);
 
 function localDate(value) {
@@ -34,7 +35,7 @@ export default function B2Backups({ busy, setBusy, onInspect }) {
         if (controller.signal.aborted) return;
         setStatus(next);
         setFailure(null);
-        if (next.jobs.length) timer = setTimeout(load, next.busy ? 5000 : 60000);
+        if (next.available) timer = setTimeout(load, next.busy ? 5000 : 60000);
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error.code === 'auth.adminRequired') setStatus(null);
@@ -55,20 +56,19 @@ export default function B2Backups({ busy, setBusy, onInspect }) {
     </div>
     {failure && <p className="banner error" role="alert">{errorText(failure, t)}</p>}
     {!status && !failure && <p role="status">{t('app.loading')}</p>}
-    {(status?.jobs.length === 0 || failure?.code === 'auth.adminRequired') && <p className="muted">{t('b2.setup')}</p>}
-    {status?.jobs.length > 0 && <>
+    {(status?.available === false || failure?.code === 'auth.adminRequired') && <p className="muted">{t('b2.setup')}</p>}
+    {status?.available && <>
       <p className="muted">{t('b2.scope')}</p>
-      <p className="muted small">{t('b2.restoreHint', { zone })}</p>
-      {status.jobs.map((job) => (
-        <B2Job key={JSON.stringify([job.id, job.bucket, job.prefix, job.region, job.tenant])}
+      <B2Settings status={status} disabled={busy || status.busy || Boolean(failure)}
+        setBusy={setBusy} refresh={refresh} hint={t('b2.restoreHint', { zone })}
+        renderJob={(job, controls) => <B2Job key={JSON.stringify([job.id, job.bucket, job.prefix, job.region, job.tenant])}
           job={job} disabled={busy || status.busy || Boolean(failure)}
-          setBusy={setBusy} refresh={refresh} onInspect={onInspect} />
-      ))}
+          setBusy={setBusy} refresh={refresh} onInspect={onInspect} controls={controls} />} />
     </>}
   </section>;
 }
 
-function B2Job({ job, disabled, setBusy, refresh, onInspect }) {
+function B2Job({ job, disabled, setBusy, refresh, onInspect, controls }) {
   const t = useT();
   const heading = useId();
   const [pending, setPending] = useState(null);
@@ -138,7 +138,7 @@ function B2Job({ job, disabled, setBusy, refresh, onInspect }) {
         ? t('b2.schedule', { hours: fmt(job.intervalHours) }) : t('b2.manual')}</span>
     </div>
     <dl className="b2-facts">
-      <div><dt>{t('b2.bucket')}</dt><dd>{job.bucket}</dd></div>
+      <div><dt>{t('b2.bucket')}</dt><dd>{job.bucketLabel !== job.bucket && <>{job.bucketLabel} · </>}{job.bucket}</dd></div>
       <div><dt>{t('b2.prefix')}</dt><dd>{job.prefix || '/'}</dd></div>
       <div><dt>{t('b2.region')}</dt><dd>{job.region || '—'}</dd></div>
       <div><dt>{t('b2.lastSuccess')}</dt><dd>{localDate(job.lastSuccess)}</dd></div>
@@ -147,13 +147,16 @@ function B2Job({ job, disabled, setBusy, refresh, onInspect }) {
         ? `${t('b2.action.' + job.lastAction)} · ${localDate(job.lastAt)}` : '—'}</dd></div>
     </dl>
     {job.overdue && <p className="banner error" role="alert">{t('b2.overdue')}</p>}
-    {job.lastError && <p className="danger-text">{t('b2.lastFailed')}{' '}
-      {errorCodes.has(job.lastError) && <code>{job.lastError}</code>}
+    {job.lastError && <p className="danger-text">
+      {errorCodes.has(job.lastError)
+        ? t((job.lastError.startsWith('B2_') ? 'b2.' : 'err.') + job.lastError)
+        : t('b2.lastFailed')}
     </p>}
     {job.autoPrune && <p className="muted small">{t('b2.automatic')}</p>}
     <div className="inline">
       {button('backup', 'primary')}
       {button('list')}
+      {controls}
     </div>
     {snapshots && (snapshots.length ? <div className="b2-snapshots">
       <label>{t('b2.snapshot')}

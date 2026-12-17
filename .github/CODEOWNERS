@@ -5,4 +5,4 @@
 /.github/             @MalteKiefer
 /Dockerfile           @MalteKiefer
 /docker-compose.yml   @MalteKiefer
-/server/              @MalteKiefer
+/backend/              @MalteKiefer

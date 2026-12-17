@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIntervals } from './derive.js';
-import { availableOilLitres, estimateGasCost, estimateOilCost, estimateUtilityCost, priceDate } from './energyCosts.js';
+import { availableOilLitres, estimateGasCost, estimateOilCost, estimateUtilityCost, lastOilPrice, priceDate } from './energyCosts.js';
 
 const tariff = { calorificValue: 11, conditionNumber: 0.95, pricePerKwh: 0.1, annualBasePrice: 120, validFrom: '2024-01-01' };
 const timeZone = 'Europe/Berlin';
@@ -24,6 +24,16 @@ test('estimate an oil refill for its desired volume and accept a tank-based sugg
   assert.equal(estimateOilCost(1500, 1.5), 2250);
   assert.equal(estimateOilCost(0, 1.5), null);
   assert.equal(estimateOilCost(1500, null), null);
+});
+
+test('a historical oil price uses one paid delivery, its date and its own currency', () => {
+  const old = { total_eur: 100, liters: 100, filled_at: '2026-01-10T12:00' };
+  const paid = { total_eur: 123.45, currency: 'CHF', liters: 100, filled_at: '2026-02-10T12:00' };
+  const unpriced = { total_eur: null, liters: 200, filled_at: '2026-03-10T12:00' };
+  assert.deepEqual(lastOilPrice([old, paid, unpriced]), { price: 1.2345, currency: 'CHF', date: paid.filled_at });
+  assert.deepEqual(lastOilPrice([old]), { price: 1, currency: 'EUR', date: old.filled_at });
+  assert.equal(lastOilPrice([unpriced, { ...paid, liters: 0 }, { ...old, total_eur: 0 }]), null);
+  assert.equal(lastOilPrice([]), null);
 });
 
 test('apply a full annual gas base charge over every day of a leap year', () => {

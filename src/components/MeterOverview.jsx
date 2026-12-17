@@ -1,143 +1,137 @@
-import { windowStats } from '../lib/derive.js';
-import { MIN_WATER_RATE_DAYS } from '../lib/water.js';
-import { fmt, fmtDateTime } from '../lib/format.js';
+import { lazy, Suspense } from 'react';
 import { useT } from '../i18n.js';
+import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatLocale } from '../lib/format.js';
+import { MIN_WATER_RATE_DAYS } from '../lib/water.js';
+import { estimateGasCost, priceDate } from '../lib/energyCosts.js';
+import { gardenBreakdown, medium } from '../lib/house.js';
+import { isWoodFuel } from '../lib/meters.js';
+import PlanHeader from './PlanHeader.jsx';
 
-const quantity = (value, unit, digits) => `${fmt(value, digits)} ${unit}`;
+const Room = lazy(() => import('./Room.jsx'));
+const quantity = (value, unit, digits) => `${fmt(value, digits)}\u00a0${unit}`;
+
+const monthName = (month) => new Intl.DateTimeFormat(formatLocale(), {
+  month: 'long', year: 'numeric', timeZone: 'UTC',
+}).format(new Date(month + '-01'));
+
+function Period({ range, ranges, months, onRange }) {
+  const t = useT();
+  const options = new Set(months);
+  if (range.month) options.add(range.month);
+  return (
+    <select aria-label={t('app.period')} value={range.month || range.label} onChange={(event) => {
+      const value = event.target.value;
+      onRange(ranges.find((item) => item.label === value) ?? { month: value, days: null });
+    }}>
+      {ranges.map((item) => <option key={item.label} value={item.label}>{t(item.label)}</option>)}
+      {options.size > 0 && <optgroup label={t('house.month')}>
+        {[...options].map((month) => <option key={month} value={month}>{monthName(month)}</option>)}
+      </optgroup>}
+    </select>
+  );
+}
+
+function Measurement({ label, value, note }) {
+  return <div><dt>{label}</dt><dd>{value}</dd>{note && <dd className="dashboard-note">{note}</dd>}</div>;
+}
 
 export default function MeterOverview({
-  meterName, meterKind, objectName, intervals, readingCount, lastReading, units, hasGarden, range, ranges, onRange, onAddReading,
-  meterSelector, tankStatus, energyCosts, timeZone, canRecord, onReviewWater, children,
+  meter, meters, gardenMeters, readingsByMeter, onSelectMeter, detail, onDetail, onAddEntry, estimatedUsage,
+  stock, intervals, stats, readingCount, lastReading, units, hasGarden, range, ranges, months, onRange, onAddReading,
+  meterSelector, tankStatus, energyCosts, timeZone, canRecord, onReviewWater, onHistory, children,
 }) {
   const t = useT();
   const { unit, dayUnit, digits } = units;
-  const latest = intervals.at(-1);
+  const volume = (value) => meter.kind === 'water' ? fmt(value, 3, 3) + '\u00a0' + unit : quantity(value, unit, digits);
+  const last = intervals.at(-1);
   const previous = intervals.at(-2);
-  const stats = windowStats(intervals, null);
-  const shortWindow = meterKind === 'water' && stats.spanDays < MIN_WATER_RATE_DAYS;
-  const difference = latest?.perDay != null && previous?.perDay != null ? latest.perDay - previous.perDay : null;
-  const comparison = difference === null ? null : Math.abs(difference) < 0.5 * 10 ** -digits
-    ? t('overview.sameRate')
-    : t(difference > 0 ? 'overview.higherRate' : 'overview.lowerRate', {
-        value: quantity(Math.abs(difference), dayUnit, digits),
-      });
-  const split = intervals.reduce((totals, iv) => {
-    if (iv.house != null) {
-      totals.count++;
-      totals.house += iv.house;
-      totals.garden += iv.garden;
-    }
-    return totals;
-  }, { count: 0, house: 0, garden: 0 });
-  const showDetails = Boolean(latest);
-  const hasInterval = Boolean(latest);
-  const showingWindow = range.days !== null;
-  const measuredDays = fmt(stats.spanDays, stats.spanDays < 1 ? 3 : 1);
-  const coverage = hasInterval && showingWindow
-    ? t('overview.windowCoverage', { measured: measuredDays, days: fmt(range.days, 0) })
-    : null;
-  const emptyMessage = readingCount === 0 ? 'overview.firstReading'
-    : readingCount === 1 ? 'overview.secondReading' : 'overview.noCompleteInterval';
+  const wood = isWoodFuel(meter.kind);
+  const short = meter.kind === 'water' && stats.spanDays < MIN_WATER_RATE_DAYS;
+  const timestamp = (value) => fmtDateTime(value, timeZone);
+  const branches = hasGarden ? gardenBreakdown(intervals, gardenMeters, readingsByMeter, timeZone) : [];
+  const split = hasGarden && last && intervals.every((iv) => iv.house != null);
+  const garden = split ? intervals.reduce((sum, iv) => sum + iv.garden, 0) : null;
+  const gas = medium(meter) === 'gas' && meter.gasTariff && estimateGasCost(intervals, meter.gasTariff, timeZone);
+  const difference = last?.perDay != null && previous?.perDay != null ? last.perDay - previous.perDay : null;
+  const coverage = last && t('overview.intervalDates', { from: timestamp(intervals[0].from), to: timestamp(last.to) });
+  const closing = range.month && stock?.levels.findLast(({ level }) => level != null);
+  const current = range.month ? closing && { ...closing, asOf: closing.t } : stock?.projection ?? stock?.state;
+  const lastValue = range.month || range.days ? readingsByMeter.get(meter.id)?.findLast((row) => row.read_at === last?.to) : lastReading;
+  const read = canRecord && <button type="button" className="primary" onClick={wood ? () => onAddEntry('gauge') : onAddReading}>
+    {t(wood ? 'house.check' : 'dashboard.addReading')}
+  </button>;
+  const period = <Period {...{ range, ranges, months, onRange }} />;
+  const heading = <header className="plan-title">
+    <h1>{meter.name}</h1>
+    <div className="plan-actions">{meterSelector}{period}
+      {canRecord && stock && <button type="button" className="ghost" onClick={() => onAddEntry('refill')}>{t('house.fuel')}</button>}
+      {read}
+    </div>
+  </header>;
 
   return (
     <>
-      <header className="dashboard-page-header">
-        <p className="dashboard-context">{objectName} <span aria-hidden="true">/</span> {t(`kind.${meterKind}`)}</p>
-        <h1>{meterName}</h1>
-        <div className="dashboard-actions">
-          {canRecord && <button type="button" className="primary" onClick={onAddReading}>
-            {t(readingCount === 0 ? 'overview.addFirst' : readingCount === 1 ? 'overview.addSecond' : 'dashboard.addReading')}
-          </button>}
-          <div className="dashboard-filters">
-            {meterSelector}
-            <label className="dashboard-period">
-              {t('app.period')}
-              <select value={range.label} onChange={(event) => onRange(ranges.find((item) => item.label === event.target.value))}>
-                {ranges.map((item) => <option key={item.label} value={item.label}>{t(item.label)}</option>)}
-              </select>
-            </label>
-          </div>
-        </div>
-      </header>
-
       {onReviewWater && <div className="banner" role="status">
         <p>{t('water.reviewHistory')}</p>
         <button type="button" className="ghost" onClick={onReviewWater}>{t('water.reviewOpen')}</button>
       </div>}
-
-      <dl className="dashboard-metrics">
-        <div>
-          <dt>{t('overview.measuredUse')}</dt>
-          {latest ? (
-            <>
-              <dd className="dashboard-metric-value dashboard-metric-primary">{quantity(stats.liters, unit, digits)}</dd>
-              <dd className="dashboard-note">{t('overview.intervalDates', {
-                from: fmtDateTime(intervals[0].from, timeZone), to: fmtDateTime(latest.to, timeZone),
-              })}</dd>
-              <dd className="dashboard-coverage">
-                {coverage ?? t('overview.measuredDuration', { measured: measuredDays })}
-              </dd>
-            </>
-          ) : (
-            <dd className="dashboard-note">{t(emptyMessage)}</dd>
-          )}
+      {detail ? (
+        <Suspense fallback={<p role="status">{t('app.loading')}</p>}>
+          <Room key={meter.id + '-' + (range.month || range.label)}
+            {...{ meter, stock, units, period, canRecord, onDetail, onAddEntry, timeZone, meterSelector }}
+            range={range} readings={readingsByMeter.get(meter.id) ?? []} intervals={intervals} />
+        </Suspense>
+      ) : (
+        <>
+          {heading}
+          <PlanHeader key={meter.id} {...{ meter, meters, onSelectMeter, onDetail, branches, timeZone }} stock={stock && { current, tankUnit: stock.tankUnit }} />
+        </>
+      )}
+      <section className="results">
+        <div className="result-heading">
+          <h2>{range.month ? t('house.monthly', { month: monthName(range.month) }) : t(detail ? 'house.table' : 'house.flow')}</h2>
+          {coverage && <p>{coverage}</p>}
+          <button type="button" className="metric-action" onClick={onHistory}>{t('ledger.title')}</button>
         </div>
-        {hasInterval && <div>
-          <dt>{t('overview.dailyAverage')}</dt>
-          <dd className="dashboard-metric-value">
-            {shortWindow ? t('water.noDailyRate') : quantity(stats.perDay, dayUnit, digits)}
-          </dd>
+        {estimatedUsage && <p className="dashboard-note">{t('stock.derivedUsage')}</p>}
+        {last ? (
+          <dl className={'measurements' + (hasGarden ? ' subtraction' : '')}>
+            <Measurement label={t(hasGarden ? 'house.main' : 'overview.measuredUse')}
+              value={volume(stats.liters)}
+              note={short ? t('water.noDailyRate') : quantity(stats.perDay, dayUnit, digits)} />
+            {hasGarden ? <>
+              <Measurement label={t('house.gardenTotal')} value={split ? volume(garden) : '—'} />
+              <Measurement label={t('house.house')} value={split ? volume(Math.max(0, stats.liters - garden)) : '—'} />
+            </> : gas && !gas.partial ? <>
+              <Measurement label={t('house.gasUse')} value={quantity(gas.kWh, 'kWh', 1)}
+                note={t('energy.gasCalculation', { consumption: fmt(gas.kWh, 1), base: fmtMoney(gas.baseCost, 'EUR') })} />
+              <Measurement label={t('house.cost')} value={fmtMoney(gas.cost, 'EUR')}
+                note={t('house.source', { date: fmtWallDate(priceDate(meter.gasTariff.validFrom)) })} />
+            </> : <>
+              <Measurement label={t('overview.latestInterval')} value={last.rateSuppressed
+                ? quantity(last.liters, unit, digits) : quantity(last.perDay, dayUnit, digits)}
+                note={difference == null ? null : Math.abs(difference) < 0.5 * 10 ** -digits
+                  ? t('overview.sameRate') : t(difference > 0 ? 'overview.higherRate' : 'overview.lowerRate', {
+                    value: quantity(Math.abs(difference), dayUnit, digits),
+                  })} />
+              {current ? <Measurement label={t(`${wood ? 'stock' : 'tank'}.source.${!range.month && stock.projection ? 'estimated' : current.source}`)}
+                value={quantity(current.level, stock.tankUnit, digits)} note={timestamp(current.asOf)} />
+                : lastValue && <Measurement label={t('overview.lastReading')} value={quantity(lastValue.meter, unit, 3)}
+                  note={timestamp(lastValue.read_at)} />}
+            </>}
+          </dl>
+        ) : <div className="empty">
+          {t(!canRecord ? 'overview.noMeasurements' : wood && !current ? 'stock.needs' : readingCount === 0 && !current
+            ? 'overview.firstReading' : readingCount === 1 && !current ? 'overview.secondReading' : 'overview.noCompleteInterval')}
+          {(range.month || range.days) && <button className="metric-action" type="button"
+            onClick={() => onRange(ranges.at(-1))}>{t('overview.showAll')}</button>}
         </div>}
-        {lastReading && <div>
-          <dt>{t('overview.lastReading')}</dt>
-          <dd className="dashboard-metric-value">
-            {quantity(lastReading.meter, unit, digits)}
-          </dd>
-          <dd className="dashboard-note"><time dateTime={lastReading.read_at}>{fmtDateTime(lastReading.read_at, timeZone)}</time></dd>
-        </div>}
-      </dl>
-
-      {(tankStatus || energyCosts) && <div className="dashboard-planning">
-        {tankStatus}
-        {energyCosts}
+        {hasGarden && last && !split && <p className="banner">{t('house.incomplete')}</p>}
+      </section>
+      {children && <div className="dashboard-analysis">{children}</div>}
+      {(tankStatus || energyCosts) && <div className="dashboard-planning" id="costs">
+        {tankStatus}{energyCosts}
       </div>}
-
-      <div className="dashboard-analysis">
-        {children}
-        {showDetails && (
-          <aside className="dashboard-details" aria-label={t('dashboard.details')}>
-            {latest && (
-              <section>
-                <h2>{t('overview.latestInterval')}</h2>
-                <p className="dashboard-detail-value">{latest.rateSuppressed
-                  ? quantity(latest.liters, unit, digits)
-                  : quantity(latest.perDay, dayUnit, digits)}</p>
-                <p className="dashboard-note">{t('overview.intervalDates', {
-                  from: fmtDateTime(latest.from, timeZone), to: fmtDateTime(latest.to, timeZone),
-                })}</p>
-                <p className="dashboard-note">{latest.rateSuppressed
-                  ? t('water.shortInterval', { n: fmt(latest.days * 24 * 60, 0) })
-                  : comparison ?? t('overview.noComparison')}</p>
-              </section>
-            )}
-
-            {hasGarden && latest && (
-              <section>
-                <h2>{t('overview.waterSplit')}</h2>
-                {split.count > 0 && (
-                  <dl className="dashboard-water-values">
-                    <div><dt>{t('stat.house')}</dt><dd>{quantity(split.house, unit, digits)}</dd></div>
-                    <div><dt>{t('stat.garden')}</dt><dd>{quantity(split.garden, unit, digits)}</dd></div>
-                  </dl>
-                )}
-                <p className="dashboard-note">{split.count
-                  ? t('overview.splitCoverage', { count: fmt(split.count, 0), total: fmt(intervals.length, 0) })
-                  : t('overview.noSplit')}</p>
-              </section>
-            )}
-          </aside>
-        )}
-      </div>
     </>
   );
 }

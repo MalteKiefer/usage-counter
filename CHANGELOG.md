@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.0.0] 2026-12-17
+
+### Changed
+
+* **Breaking storage change.** PostgreSQL 16 or newer replaces SQLite. Compose runs PostgreSQL 19 with a private network, restricted application role and a separate persistent volume. Create the password file and follow the [upgrade procedure](BACKUPS.md#upgrade-from-sqlite-43) before switching. The optional importer validates a standalone SQLite snapshot and records a successful migration once. Sign in again after migration.
+* FastAPI on Python 3.15 now serves the React client, browser API, access controls, sign in, tariffs, price data, CSV, water review, OCR and recovery. Keep existing API paths and JSON ledger formats. Node.js is needed only for development, frontend builds and checks.
+* Replace application SQLite snapshots with portable archives. Preserve the Restic object name for existing repositories. Keep deployment credentials and a native PostgreSQL backup separately.
+* Use Node.js 26 for frontend builds, HTTPX2 for outbound requests and a seven day npm release window. Refresh Vite, transitive packages, CI runners and CodeQL.
+* Put measured consumption, tank range and cost estimates together. Group meters by utility, offer compact history on small screens and preview the property date in settings. Use the last paid oil price as a dated fallback when no market price is available.
+
+### Security
+
+* Check numeric labels in B2 bucket names directly, avoiding regular expression backtracking while preserving the previous naming restrictions.
+* Restrict delegation to listed operations. Backup and access scopes require a named administrator. Let named administrators revoke an account's keys separately from its sessions.
+* Check access before buffering large uploads and again on use. Bind CSV, restore and manual prune previews to the same credential.
+* Run PostgreSQL as an unprivileged user without gosu in a read only container. Scan its runtime in CI and document a separate volume for major upgrades.
+
+### Fixed
+
+* Include the local house plans and room illustrations in the production image. Verify every scene through the running web server before publishing an image.
+* Read ISO date strings as well as Excel day numbers in the European Commission oil bulletin. Reject ambiguous, invalid and future dates.
+
+### Added
+
+* Navigate from a property plan to a detailed timeline. Inspect calendar months, individual garden meters and the household water balance. Group four or more branches in a list.
+* Record wood deliveries and stocktakes in kilograms for pellets or stacked cubic metres for firewood. Derive consumption from stocktakes where a cumulative counter is unavailable. Keep earlier counter values and include inventories in backup validation.
+* Manage multiple Backblaze B2 accounts, private buckets and encrypted jobs from Settings. Check connections, configure retention, review pruning and preview restores. Migrate existing job files once if needed.
+* Issue expiring personal API keys in Settings with individual permissions and optional property restrictions. Display each secret once and allow immediate revocation. Include local Swagger UI, OpenAPI JSON and an automation context endpoint.
+* Test PostgreSQL migration, recovery, authorization, encrypted backups and document processing. Include Python in CI, dependency checks and CodeQL. Require both language scans for the existing branch protection check.
+
 ## [4.3.0] 2026-12-16
 
 ### Added

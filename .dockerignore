@@ -5,10 +5,12 @@
 !index.html
 !vite.config.js
 
-!server
-server/**
-!server/*.js
-server/*.test.js
+!pyproject.toml
+!uv.lock
+!backend
+backend/**
+!backend/*.py
+!backend/schema.sql
 
 !src
 src/**
@@ -33,5 +35,8 @@ public/fonts/**
 public/icons/**
 !public/fonts/*.woff2
 !public/fonts/LICENSE
+!public/scenes
+public/scenes/**
+!public/scenes/*.webp
 !public/icons/*.svg
 !public/icons/LICENSE

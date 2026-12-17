@@ -1,5 +1,5 @@
 import { DEFAULT_PREFS } from './locale.js';
-import { formatObservation, observationChoices } from './time.js';
+import { formatObservation, observationChoices, wallNow } from './time.js';
 import { localWallMs } from './derive.js';
 
 // Number, date and currency formats follow the user's preferences; the app shell sets them once per render.
@@ -17,11 +17,11 @@ function cached(key, make) {
   return formatters.get(key);
 }
 
-export const fmt = (value, digits = 1) =>
+export const fmt = (value, digits = 1, minimum = 0) =>
   value == null || Number.isNaN(value)
     ? 'n/a'
-    : cached(`n:${prefs.locale}:${digits}`, () =>
-        new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: digits }),
+    : cached(`n:${prefs.locale}:${digits}:${minimum}`, () =>
+        new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: digits, minimumFractionDigits: minimum }),
       ).format(value);
 
 export const fmtMoney = (value, currency = prefs.currency) =>
@@ -63,6 +63,12 @@ const SEPARATOR = { dmy: '.', ymd: '-', mdy: '/' };
 // Joins the named parts in the chosen date order, for example 'dmy' gives 01.11.2026.
 function joinDate(order, parts, keys = order.split('')) {
   return keys.map((key) => parts[key]).join(SEPARATOR[order]);
+}
+
+// Preview the date at the property even when the browser is in a different time zone.
+export function previewDate(order, timeZone, now) {
+  const [y, m, d] = wallNow(timeZone || undefined, now).slice(0, 10).split('-');
+  return joinDate(order, { d, m, y });
 }
 
 // Legacy rows keep the recorded clock value. UTC readings display in their property zone.

@@ -10,8 +10,7 @@ const METER_UNIT = {
   firewood: { unit: 'stacked-cubic-meter', digits: 3 },
 };
 
-// Stored tank units ('l', 'kg') as units for the formatter.
-const TANK_UNIT = { l: 'liter', kg: 'kilogram' };
+const TANK_UNIT = { l: 'liter', kg: 'kilogram', rm: 'stacked-cubic-meter' };
 
 export function unitsFor(kind, t) {
   const { unit, digits } = METER_UNIT[kind];

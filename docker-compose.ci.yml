@@ -1,5 +1,18 @@
 # Give disposable checks a free local port, including on hosts with a running instance.
 services:
   app:
+    environment:
+      PORT: "8081"
+      OIDC_ENABLED: "false"
+      SAML_ENABLED: "false"
+      AUTH_ACCESS_MODE: shared
+      AUTH_ADMIN_EMAILS: ""
+      ALLOWED_HOSTS: ""
+      TRUSTED_PROXY_CIDRS: ""
+    healthcheck:
+      interval: 2s
     ports: !override
-      - "127.0.0.1::3001"
+      - "127.0.0.1::8081"
+  ocr:
+    healthcheck:
+      interval: 2s

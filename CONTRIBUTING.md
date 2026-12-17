@@ -4,9 +4,14 @@ Thanks for your interest. Bug reports and pull requests are welcome.
 
 ## Development setup
 
-Requirements: Node.js 24 or newer.
+Use Node.js 26 or later, uv, Python 3.15 and PostgreSQL 16 or later. Give the local application role permission to create tables and functions. Use a separate test database whose role can create temporary schemas. The example uses local socket authentication.
 
 ```bash
+createdb usage_dev
+createdb usage_test
+export DATABASE_URL=postgresql:///usage_dev
+export TEST_DATABASE_URL=postgresql:///usage_test
+uv sync --locked --python 3.15
 npm ci --ignore-scripts
 npm run dev
 ```
@@ -18,20 +23,25 @@ The API runs on port 3001 and the Vite dev server on port 5173 (or the next free
 Run these before opening a pull request. CI also checks workflow syntax, builds and scans the container, and runs CodeQL and dependency review.
 
 ```bash
+uv run --frozen ruff check backend tests
+uv run --frozen ruff format --check backend tests
+uv run --frozen python -m backend.openapi > /dev/null
 npm run lint
 npm test
 npm run build
 npm audit --omit=dev --audit-level=high
 ```
 
-Behaviour changes need tests. Server changes are covered in `server/*.test.js`,
+Keep the seven day release window for direct and transitive dependencies, including major versions. Use `npm update` with the project `.npmrc`, and `uv lock --upgrade` with the cutoff in `pyproject.toml`. Review pinned runtime image indexes and workflow commit hashes separately. Do not copy a personal npm configuration into Docker builds.
+
+Behaviour changes need tests. Server changes are covered in `tests/test_*.py`,
 calculation changes in `src/lib/*.test.js`. For navigation or form changes, also verify the
 affected flow in a browser. Use sample data and mock identity providers for local authentication
-tests.
+tests. Check every new delegated operation in Swagger and add tests for its scope, owner permissions, property boundary and input errors. Keep the token scope policy in `backend/tokens.py` aligned with the documented operations. Database tests create a unique schema per case and drop only that schema on exit.
 
 For image or storage changes, run `docker build -t usage-counter:ci .` and
 `bash scripts/check-image.sh usage-counter:ci`. The script starts a disposable
-Compose project on a free loopback port and checks OCR and encrypted recovery.
+Compose project on a free loopback port and checks OCR and encrypted recovery. It also builds the database from `postgres/Dockerfile`, tests startup as the postgres user, and verifies that PostgreSQL refuses an old data directory.
 Use synthetic databases and isolated repositories. Keep live storage credentials
 out of tests. Check that a restore preview expires after intervening writes and
 that retention cannot cross job boundaries.
@@ -63,7 +73,7 @@ lockfile in sync, and keep the CodeQL initialization and analysis actions on the
   for the required checks to pass before merging.
 - Refresh the code graph with `graphify update .`. Keep generated graph files and local handover
   notes out of commits.
-- Do not commit local data or configuration: `usage.db`, `.env` and `.claude/` are ignored.
+- Do not commit local data or configuration. Keep `data/`, `secrets/`, `.env`, dumps and recovery archives private.
 
 ## Commit messages
 

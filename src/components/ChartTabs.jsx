@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { CartesianGrid, Dot, Line, LineChart, Rectangle, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, Dot, Line, LineChart, Rectangle, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { tankTrend, trendTicks, usageTrend } from '../lib/charts.js';
 import { fmt, fmtDateTime, fmtShortDate } from '../lib/format.js';
 import { formatObservation } from '../lib/time.js';
@@ -9,7 +9,7 @@ import './ChartTabs.css';
 
 const axis = { stroke: 'var(--muted)', fontSize: 12, tickLine: false, axisLine: false };
 const seriesLabels = { total: 'trend.total', house: 'trend.house', garden: 'trend.garden', level: 'trend.tank' };
-const seriesColors = { total: 'var(--accent)', house: 'var(--accent)', garden: '#8b5500', level: '#235579' };
+const seriesColors = { total: 'var(--accent)', house: 'var(--accent)', garden: 'var(--flame)', level: 'var(--level-line, #235579)' };
 const HALF_DAY_MS = 43_200_000;
 const ROWS_PER_PAGE = 10;
 
@@ -27,11 +27,12 @@ function TankDot({ cx, cy, payload }) {
   return <Dot cx={cx} cy={cy} r={3.3} stroke={color} strokeWidth={1.5} fill={payload.source === 'estimated' ? 'var(--surface)' : color} />;
 }
 
-export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarden, tank, timeZone }) {
+export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarden, tank, wood, timeZone, average }) {
   const t = useT();
   const headingId = useId();
   const descriptionId = useId();
-  const [active, setActive] = useState('usage');
+  const [active, setActive] = useState(() => tank && !intervals.length && levels.some(({ level }) => level != null)
+    ? 'tank' : 'usage');
   const [view, setView] = useState('line');
   const usage = useMemo(() => usageTrend(intervals), [intervals]);
   const tankLevels = useMemo(() => tankTrend(levels, timeZone), [levels, timeZone]);
@@ -42,33 +43,27 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
     id: 'split', label: 'trend.split', data: usage, keys: ['house', 'garden'], unit: units.dayUnit, digits: units.digits, hint: 'trend.splitHelp',
   });
   if (tank) choices.push({
-    id: 'tank', label: 'trend.tank', data: tankLevels, keys: ['level'], unit: tankUnit, digits: 1, hint: 'trend.tankHelp',
+    id: 'tank', label: wood ? 'stock.title' : 'trend.tank', wood, data: tankLevels, keys: ['level'], unit: tankUnit, digits: wood ? units.digits : 1, hint: wood ? 'stock.chartHelp' : 'trend.tankHelp',
   });
   const selected = choices.find(({ id }) => id === active) ?? choices[0];
   const hasData = selected.data.some((row) => selected.keys.some((key) => row[key] != null));
+  const mean = active === 'usage' && usage.length > 1 && !usage.some((row) => row.rateSuppressed) ? average : null;
 
   return (
     <section className="trend" aria-labelledby={headingId}>
       <header className="trend-heading">
-        <h2 id={headingId}>{t(selected.id === 'tank' ? 'trend.tankTitle' : 'trend.title')}</h2>
+        <h2 id={headingId}>{t(selected.id === 'tank' ? wood ? 'stock.history' : 'trend.tankTitle' : 'trend.title')}</h2>
         <div className="trend-display" role="group" aria-label={t('trend.display')}>
           <button type="button" aria-pressed={view === 'line'} onClick={() => setView('line')}>{t('trend.line')}</button>
           <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('trend.table')}</button>
         </div>
       </header>
-      <div className="trend-description">
-        {choices.length > 1 && (
-          <label className="trend-series-control">
-            {t('trend.choice')}
-            <select value={selected.id} onChange={(event) => setActive(event.target.value)}>
-              {choices.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
-            </select>
-          </label>
-        )}
-        <p className="muted small" id={descriptionId}>{t(view === 'line' ? selected.hint
-          : selected.id === 'tank' ? 'trend.tankTableHelp' : 'trend.usageTableHelp')}</p>
-        {selected.data.some((row) => row.rateSuppressed) && <p className="muted small">{t('water.rateExplanation')}</p>}
-      </div>
+      {choices.length > 1 && (
+        <div className="trend-series-control" role="group" aria-label={t('trend.choice')}>
+          {choices.map(({ id, label }) => <button key={id} type="button" aria-pressed={selected.id === id}
+            onClick={() => setActive(id)}>{t(label)}</button>)}
+        </div>
+      )}
 
       {view === 'line' && (
         hasData ? (
@@ -87,17 +82,27 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
                 {tankSources.filter((source) => selected.data.some((row) => row.source === source && row.level != null)).map((source) => (
                   <li key={source}>
                     <span className={`trend-marker trend-marker-${source}`} aria-hidden="true" />
-                    {t(`tank.source.${source}`)}
+                    {t(`${wood ? "stock" : "tank"}.source.${source}`)}
                   </li>
                 ))}
               </ul>
-            ) : <p className="trend-unit">{selected.unit}</p>}
+            ) : <div className="trend-unit">
+              <span>{selected.unit}</span>
+              {mean != null && <span><span className="trend-swatch trend-swatch-mean" aria-hidden="true" />
+                {t('overview.dailyAverage')} · {fmt(mean, units.digits)} {selected.unit}
+              </span>}
+            </div>}
             <div className="trend-plot">
-              <TrendPlot chart={selected} describedBy={descriptionId} timeZone={timeZone} t={t} />
+              <TrendPlot chart={selected} mean={mean} describedBy={descriptionId} timeZone={timeZone} t={t} />
             </div>
           </>
         ) : <p className="empty">{t('trend.empty')}</p>
       )}
+      <div className="trend-description">
+        <p className="muted small" id={descriptionId}>{t(view === 'line' ? selected.hint
+          : selected.id === 'tank' ? wood ? 'stock.tableHelp' : 'trend.tankTableHelp' : 'trend.usageTableHelp')}</p>
+        {selected.data.some((row) => row.rateSuppressed) && <p className="muted small">{t('water.rateExplanation')}</p>}
+      </div>
       {view === 'table' && (
         selected.data.length > 0
           ? <TrendDetails key={selected.id} chart={selected} meterUnit={units.unit} timeZone={timeZone} t={t} />
@@ -107,7 +112,7 @@ export default function ChartTabs({ intervals, levels, units, tankUnit, hasGarde
   );
 }
 
-function TrendPlot({ chart, describedBy, timeZone, t }) {
+function TrendPlot({ chart, mean, describedBy, timeZone, t }) {
   const { data } = chart;
   const first = data[0];
   const last = data.at(-1);
@@ -135,7 +140,7 @@ function TrendPlot({ chart, describedBy, timeZone, t }) {
         title={t(chart.label)}
         aria-describedby={describedBy}
       >
-        <CartesianGrid stroke="var(--border)" vertical={false} />
+        <CartesianGrid stroke="var(--border)" strokeDasharray="2 4" vertical={false} />
         <XAxis
           {...axis}
           dataKey="time"
@@ -153,14 +158,16 @@ function TrendPlot({ chart, describedBy, timeZone, t }) {
           domain={[(min) => Math.min(0, min), 'auto']}
           tickFormatter={(value) => fmt(value, chart.digits)}
         />
+        {mean != null && <ReferenceLine y={mean} stroke="var(--flame)" strokeDasharray="6 4" strokeWidth={1.5} />}
         <Tooltip
-          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8 }}
+          contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8,
+            maxWidth: 'min(16rem, 60vw)', whiteSpace: 'normal', fontSize: '0.85rem' }}
           labelStyle={{ color: 'var(--text)', whiteSpace: 'normal' }}
           labelFormatter={(value) => {
             const point = pointByTime.get(Number(value));
             if (!point) return '';
             const label = formatPoint(point, timeZone, t);
-            return point.source ? `${label} · ${t(`tank.source.${point.source}`)}` : label;
+            return point.source ? `${label} · ${t(`${chart.wood ? 'stock' : 'tank'}.source.${point.source}`)}` : label;
           }}
           formatter={(value, name) => [`${fmt(value, chart.digits)} ${chart.unit}`, name]}
         />
@@ -168,12 +175,12 @@ function TrendPlot({ chart, describedBy, timeZone, t }) {
           <Line
             key={key}
             dataKey={key}
-            name={t(seriesLabels[key])}
+            name={t(chart.wood ? 'stock.title' : seriesLabels[key])}
             stroke={seriesColors[key]}
-            strokeWidth={2}
+            strokeWidth={2.5}
             strokeDasharray={key === 'garden' ? '6 4' : undefined}
             type="linear"
-            dot={key === 'level' ? <TankDot /> : { r: 2.5, strokeWidth: 0, fill: seriesColors[key] }}
+            dot={key === 'level' ? <TankDot /> : { r: 3.6, strokeWidth: 1.6, stroke: 'var(--surface)', fill: seriesColors[key] }}
             activeDot={{ r: 4, fill: seriesColors[key] }}
             connectNulls={false}
             isAnimationActive={false}
@@ -212,13 +219,13 @@ function TrendDetails({ chart, meterUnit, timeZone, t }) {
   );
   for (const key of chart.keys) columns.push({
     key,
-    label: `${t(seriesLabels[key])} (${chart.unit})`,
+    label: `${t(chart.wood ? 'stock.title' : seriesLabels[key])} (${chart.unit})`,
     num: true,
     value: (row) => row[key],
     text: (row) => row[key] == null ? t('trend.missing') : fmt(row[key], chart.digits),
   });
   if (tank) {
-    const source = (row) => row.level == null ? null : t(`tank.source.${row.source}`);
+    const source = (row) => row.level == null ? null : t(`${chart.wood ? 'stock' : 'tank'}.source.${row.source}`);
     columns.push({ key: 'source', label: t('trend.source'), value: source, text: (row) => source(row) ?? '—' });
   }
 

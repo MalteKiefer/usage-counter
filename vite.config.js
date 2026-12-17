@@ -10,6 +10,7 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(version),
   },
   server: {
-    proxy: { '/api': 'http://127.0.0.1:3001', '/auth': 'http://127.0.0.1:3001' },
+    proxy: Object.fromEntries(['/api', '/auth', '/docs', '/swagger', '/openapi.json']
+      .map(path => [path, 'http://127.0.0.1:3001'])),
   },
 });

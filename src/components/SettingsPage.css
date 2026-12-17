@@ -2,23 +2,35 @@
   --settings-label-width: minmax(9rem, 0.9fr);
   --settings-control-width: minmax(11rem, 1.15fr);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: auto;
   align-content: start;
+  align-items: start;
   gap: 1.5rem;
-  max-width: 62rem;
+  max-width: 78rem;
+}
+
+.settings-page h1 {
+  grid-column: 1 / -1;
 }
 
 .settings-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 1.25rem;
   border-bottom: 1px solid var(--border);
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.settings-nav label {
+  display: none;
 }
 
 .settings-nav button {
-  margin-bottom: -1px;
-  padding: 0.85rem 0.65rem;
+  padding: 0.7rem 0.85rem;
+  min-height: 44px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-bottom: 3px solid transparent;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -26,13 +38,25 @@
   text-align: left;
 }
 
-.settings-nav button:hover,
-.settings-nav button[aria-current='page'] {
-  color: var(--accent);
+.settings-nav button:hover {
+  background: var(--mint);
 }
 
 .settings-nav button[aria-current='page'] {
-  border-bottom-color: var(--accent);
+  color: var(--accent);
+  border-color: currentColor;
+}
+
+.settings-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.settings-content > .panel:not(:first-child) {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1.4rem;
 }
 
 .settings-appearance {
@@ -42,9 +66,7 @@
 
 .settings-appearance-grid {
   display: grid;
-  grid-template-columns: minmax(21rem, 1.6fr) minmax(10.5rem, 1fr);
-  align-items: start;
-  gap: clamp(1.25rem, 3vw, 2rem);
+  gap: 1.25rem;
 }
 
 .settings-field {
@@ -52,13 +74,20 @@
   grid-template-columns: var(--settings-label-width) var(--settings-control-width);
   align-items: center;
   gap: 0.65rem 1rem;
-  border-bottom: 1px solid var(--border);
   padding: 0.8rem 0;
   font-weight: 600;
 }
 
+.settings-field + .settings-field {
+  border-block-start: 1px solid var(--border);
+}
+
 .settings-field:first-child {
   padding-top: 0;
+}
+
+.settings-field:last-child {
+  padding-bottom: 0;
 }
 
 .settings-field select {
@@ -66,7 +95,7 @@
   width: 100%;
   min-height: 2.65rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+  border: 1px solid #b6c0cd;
   border-radius: 0.45rem;
   background: var(--surface);
   color: var(--text);
@@ -76,27 +105,25 @@
 
 .settings-preview {
   border-radius: 0.65rem;
-  background: #eaf2e9;
-  padding: clamp(1rem, 2.5vw, 1.45rem);
+  color: var(--forest);
+  background: var(--accent-soft);
+  padding: 1rem 1.1rem;
 }
 
-.settings-preview h2 {
-  margin: 0 0 0.6rem;
-  font-size: 1.25rem;
+.settings-preview h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
 }
 
 .settings-preview dl {
-  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
 }
 
 .settings-preview dl > div {
   display: grid;
-  gap: 0.3rem;
-  padding-block: 0.75rem;
-}
-
-.settings-preview dl > div + div {
-  border-top: 1px solid var(--border);
+  gap: 0.15rem;
 }
 
 .settings-preview dt {
@@ -106,8 +133,8 @@
 
 .settings-preview dd {
   margin: 0;
-  font-size: 1.11rem;
-  font-weight: 700;
+  font-size: 1.06rem;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -124,6 +151,11 @@
 .settings-success {
   color: var(--accent);
   font-weight: 600;
+}
+
+.settings-appearance .settings-actions {
+  border-block-start: none;
+  padding-block-start: 0;
 }
 
 .settings-management {
@@ -231,28 +263,56 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 790px) {
-  .settings-appearance-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 990px) {
+  .settings-page {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    max-width: 56rem;
+  }
+
+  .settings-page h1 {
+    grid-column: 1;
+  }
+
+  .settings-content {
+    grid-column: 1 / -1;
+  }
+
+  .settings-nav { border: none; display: block; }
+
+  .settings-nav button {
+    display: none;
+  }
+
+  .settings-nav label {
+    display: flex;
+    min-width: 0;
+    justify-content: end;
+    align-items: center;
+    gap: 0.65rem;
+    font-weight: 600;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  .settings-nav select {
+    flex: 1;
+    max-width: 15rem;
+    min-height: 44px;
+    color: var(--forest);
+    font-size: 0.95rem;
+    font-weight: 620;
   }
 }
 
-@media (max-width: 540px) {
+@media (max-width: 620px) {
   .settings-page {
-    gap: 1.1rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
   }
 
-  .settings-nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0;
-  }
-
-  .settings-nav button {
-    padding: 0.75rem 0.15rem;
-    text-align: center;
-    font-size: clamp(0.69rem, 3.3vw, 0.82rem);
-    overflow-wrap: normal;
+  .settings-nav select {
+    max-width: none;
   }
 
   .settings-field,
@@ -268,6 +328,23 @@
   .settings-backup .backup-row button {
     justify-self: start;
   }
+
+  .settings-preview dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-preview dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    column-gap: 0.5rem;
+  }
+
+  .settings-appearance .settings-actions button {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
 }
 
 .settings-next {
@@ -276,7 +353,12 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.75rem;
-  padding-block-end: 1.15rem;
+  margin-block-end: 1.15rem;
+  padding: 1rem;
+  border-radius: 0.65rem;
+  background: var(--mint);
+  color: var(--forest);
+  font-weight: 600;
 }
 
 .settings-next p {

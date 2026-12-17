@@ -67,11 +67,15 @@ const PATHS = {
   'settings-meters': '/settings/meters',
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
+  'settings-api': '/settings/api',
   'settings-water': '/settings/water',
   'settings-energy': '/settings/energy',
 };
 
-const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access', water: 'settings-water', energy: 'settings-energy' };
+const SETTINGS_PAGES = {
+  appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access',
+  water: 'settings-water', energy: 'settings-energy', api: 'settings-api',
+};
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -142,7 +146,9 @@ function Main({ user, auth }) {
   const [objects, setObjects] = useState(null);
   const [objectId, setObjectId] = useState(loadSelectedObject);
   const [loaded, setLoaded] = useState(null);
-  const [meterId, setMeterId] = useState(null);
+  const [meterId, setMeterId] = useState(() => Number(new URLSearchParams(location.search).get('meter')) || null);
+  const [detail, setDetail] = useState(() => new URLSearchParams(location.search).has('room'));
+  const [entryTab, setEntryTab] = useState('reading');
   const [range, setRange] = useState(RANGES.at(-1));
   const [page, setPage] = useState(pageFromLocation);
   const [stale, setStale] = useState(false);
@@ -163,6 +169,10 @@ function Main({ user, auth }) {
   useEffect(() => {
     const readLocation = () => {
       focusPage.current = true;
+      const query = new URLSearchParams(location.search);
+      setMeterId(Number(query.get('meter')) || null);
+      setDetail(query.has('room'));
+      setEntryTab('reading');
       setPage(pageFromLocation());
     };
     window.addEventListener('popstate', readLocation);
@@ -175,11 +185,16 @@ function Main({ user, auth }) {
       content.current?.focus();
       window.scrollTo(0, 0);
     }
-  }, [page]);
+  }, [page, detail, meterId]);
 
-  function navigate(nextPage) {
-    if (nextPage === page) return;
-    window.history.pushState(null, '', PATHS[nextPage]);
+  function navigate(nextPage, nextMeter = meter?.id, room = false, tab = 'reading') {
+    const url = new URL(PATHS[nextPage], location.origin);
+    if (nextMeter) url.searchParams.set('meter', nextMeter);
+    if (room) url.searchParams.set('room', '1');
+    if (url.href !== location.href) window.history.pushState(null, '', url);
+    setMeterId(nextMeter ?? null);
+    setDetail(room);
+    setEntryTab(tab);
     focusPage.current = !settingsSection || !Object.values(SETTINGS_PAGES).includes(nextPage);
     setPage(nextPage);
   }
@@ -202,6 +217,7 @@ function Main({ user, auth }) {
   const canManage = !scoped || user?.admin || object?.role === 'manager';
   const canRecord = canManage || object?.role === 'recorder';
   const canCreateObject = !auth.enabled || Boolean(user?.admin);
+  const canStart = object ? canManage : canCreateObject;
   const canBackup = !auth.enabled || Boolean(user?.admin);
   const canCheckWater = canBackup && objects !== null;
   useEffect(() => {
@@ -228,8 +244,7 @@ function Main({ user, auth }) {
 
   function showWaterHistory(reviewObjectId, reviewMeterId) {
     setObjectId(reviewObjectId);
-    setMeterId(reviewMeterId);
-    navigate('history');
+    navigate('history', reviewMeterId);
   }
   const data = loaded?.id === activeObjectId ? loaded.data : null;
   const meter = data?.meters.find((m) => m.id === meterId) ?? data?.meters[0] ?? null;
@@ -402,10 +417,14 @@ function Main({ user, auth }) {
     await refreshReadings(id);
   }
 
+  const roomOpen = page === 'overview' && detail && meter?.id === meterId;
+  const mains = data?.meters.filter((item) => item.sub_of == null) ?? [];
+  const media = [...new Set(mains.map((item) => item.kind))];
+  const selectMeter = (id) => navigate(page, id, roomOpen);
   const meterSelector = data?.meters.length > 1 && (
     <label className="shell-meter-select">
       <span className="visually-hidden">{t('nav.meter')}</span>
-      <select value={meter?.id ?? ''} onChange={(event) => setMeterId(Number(event.target.value))}>
+      <select value={meter?.id ?? ''} onChange={(event) => selectMeter(Number(event.target.value))}>
         {data.meters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>
@@ -415,47 +434,54 @@ function Main({ user, auth }) {
     <I18nContext.Provider value={t}>
       <ConfirmProvider t={t}>
         <a className="skip-link" href="#main-content">{t('nav.skip')}</a>
-        <div className="app-shell" lang={prefs.lang}>
-          <aside className="app-sidebar">
-            <a className="brand" href={PATHS.overview} onClick={(event) => followLink(event, 'overview')}>
-              <img src="/icons/droplet.svg" width="26" height="26" alt="" />
-              {t('app.title')}
-            </a>
-            <label className="object-picker">
-              <span>{t('object.label')}</span>
-              <select
-                value={objectId ?? ''}
-                onChange={(event) => setObjectId(Number(event.target.value))}
-                disabled={!objects?.length}
-              >
-                {!objects?.length && <option value="">{t('nav.noObject')}</option>}
-                {objects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <nav className="app-nav" aria-label={t('nav.title')}>
-              {NAVIGATION.map((item) => (
-                <a
-                  key={item.page}
-                  href={PATHS[item.page]}
-                  aria-current={activePage === item.page ? 'page' : undefined}
-                  onClick={(event) => followLink(event, item.page)}
-                >
-                  <img src={`/icons/${item.icon}.svg`} alt="" width="21" height="21" />
-                  <span>{t(item.label)}</span>
-                </a>
-              ))}
-            </nav>
-            <div className="sidebar-footer">
-              {user && (
-                <div className="sidebar-account">
-                  {user.picture && <img src={user.picture} alt="" width="28" height="28" />}
-                  <span>{user.name}</span>
-                  <button type="button" className="ghost" onClick={signOut}>{t('user.logout')}</button>
-                </div>
+        <div className={roomOpen ? 'app-shell in-room' : 'app-shell'} lang={prefs.lang}
+          data-medium={settingsSection ? '' : meter?.kind}>
+          <header className="masthead">
+            <div className="masthead-inner">
+              <a className="brand" href="/" onClick={(event) => followLink(event, 'overview')}>
+                <img src="/icons/droplet.svg" width="28" height="28" alt="" />
+                {t('app.title')}
+              </a>
+              {objects?.length > 0 && (
+                <label className="object-picker">
+                  <span className="visually-hidden">{t('object.label')}</span>
+                  <select value={objectId ?? ''} onChange={(event) => {
+                    setObjectId(Number(event.target.value));
+                    navigate(page, null);
+                  }}>
+                    {objects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
               )}
-              <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('footer.version')} {__APP_VERSION__}</a>
+              {media.length > 0 && <nav className="media-nav" aria-label={t('nav.meter')}>
+                {media.map((kind) => {
+                  const active = kind === meter.kind;
+                  const id = active ? meter.sub_of ?? meter.id : mains.find((item) => item.kind === kind).id;
+                  return <a key={kind} href={`/?meter=${id}`}
+                    aria-current={active && page === 'overview' && !roomOpen ? 'page' : undefined}
+                    onClick={(event) => {
+                      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      navigate('overview', id);
+                    }}>{t(`kind.${kind}`)}</a>;
+                })}
+              </nav>}
+              <nav className="app-nav" aria-label={t('nav.title')}>
+                {NAVIGATION.filter(({ page: target }) => target !== 'overview' || !media.length).map((item) => (
+                  <a key={item.page} href={PATHS[item.page]} title={t(item.label)}
+                    aria-current={activePage === item.page ? 'page' : undefined}
+                    onClick={(event) => followLink(event, item.page)}>
+                    <img src={`/icons/${item.icon}.svg`} alt="" width="23" height="23" />
+                    <span className={item.page === 'settings' ? 'visually-hidden' : 'nav-text'}>{t(item.label)}</span>
+                  </a>
+                ))}
+              </nav>
+              {user && <details className="account">
+                <summary>{user.name}</summary>
+                <button type="button" className="ghost" onClick={signOut}>{t('user.logout')}</button>
+              </details>}
             </div>
-          </aside>
+          </header>
 
           <main className="app-main" id="main-content" ref={content} tabIndex={-1}>
             {error && <div className="banner error" role="alert">{errorText(error, t)}</div>}
@@ -493,10 +519,11 @@ function Main({ user, auth }) {
                 onRefreshWater={refreshWaterReview}
                 onWaterHistory={showWaterHistory}
                 canAdminister={Boolean(user?.admin)}
+                signedIn={Boolean(user)}
+                objects={objects}
                 startWithMeterForm={Boolean(object && !data?.meters.length)}
                 onFirstMeterAdded={(newMeter) => {
-                  setMeterId(newMeter.id);
-                  navigate('meters');
+                  navigate('meters', newMeter.id);
                 }}
                 onSavePrefs={changePrefs}
                 object={object}
@@ -514,9 +541,14 @@ function Main({ user, auth }) {
               />
             ) : meter ? (
               <MeterView
-                key={meter.id}
                 meter={meter}
                 meters={data.meters}
+                onSelectMeter={selectMeter}
+                detail={roomOpen}
+                onDetail={(id) => navigate('overview', id || meter.id, Boolean(id))}
+                onAddEntry={(tab) => navigate('meters', meter.id, false, tab)}
+                entryTab={entryTab}
+                onSelectEntry={setEntryTab}
                 readings={data.readings}
                 refills={data.refills}
                 tankLevels={data.levels}
@@ -539,16 +571,28 @@ function Main({ user, auth }) {
                 {!error && (!objects || (object && !data)) ? (
                   <p className="muted" role="status">{t('app.loading')}</p>
                 ) : objects && (!object || data) && (
-                  <>
-                    <p className="muted">{t(object ? 'app.noMeter' : 'app.noObject')}</p>
-                    {(object ? canManage : canCreateObject) && <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
-                      {t(object ? 'meter.create' : 'object.new')}
-                    </a>}
-                  </>
+                  <div className="card setup-guide">
+                    <img src="/icons/gauge.svg" width="46" height="46" alt="" />
+                    <h2>{t(object ? 'app.noMeter' : 'app.noObject', { name: object?.name })}</h2>
+                    <p className="muted">{canStart
+                      ? t(object ? 'app.addMeterHint' : 'app.addPropertyHint')
+                      : t(object ? 'app.askForMeter' : 'app.askForAccess')}</p>
+                    {canStart && <div className="inline">
+                      <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                        {t(object ? 'meter.create' : 'object.create')}
+                      </a>
+                      {!object && canBackup && <a href={PATHS['settings-backup']} onClick={(event) => followLink(event, 'settings-backup')}>
+                        {t('backup.restore')}
+                      </a>}
+                    </div>}
+                  </div>
                 )}
               </section>
             )}
           </main>
+          <footer className="app-footer">
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('app.title')} {t('footer.version')} {__APP_VERSION__}</a>
+          </footer>
         </div>
       </ConfirmProvider>
     </I18nContext.Provider>

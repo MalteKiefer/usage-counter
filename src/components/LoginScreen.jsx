@@ -12,7 +12,9 @@ export default function LoginScreen({ provider }) {
         <img src="/icons/droplet.svg" alt="" width="26" height="26" />
         {t('app.title')}
       </p>
+      <img className="login-plan" src="/scenes/water2.webp" alt="" />
       <h1 id="login-title">{t('login.title')}</h1>
+      <p>{t('login.intro')}</p>
       <p className="muted">{t(google ? 'login.googleHint' : 'login.hint')}</p>
       {failureKey && (
         <div className="banner error" role="alert">
@@ -20,9 +22,9 @@ export default function LoginScreen({ provider }) {
           {reference && <small>{t('login.reference', { reference })}</small>}
         </div>
       )}
-      <button className="primary" onClick={() => window.location.assign('/auth/login')}>
+      <a className="primary" href="/auth/login">
         {t(google ? 'login.googleButton' : 'login.button')}
-      </button>
+      </a>
     </main>
   );
 }

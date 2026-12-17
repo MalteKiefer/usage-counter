@@ -6,8 +6,8 @@ import ObservationInput from './ObservationInput.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useT } from '../i18n.js';
 
-// Gauge value on its own. It anchors the estimate only with a meter reading in the same minute.
-export default function TankLevelForm({ unit, timeZone, onSave }) {
+// A standalone stocktake or tank measurement.
+export default function TankLevelForm({ wood, unit, timeZone, onSave }) {
   const t = useT();
   const observation = useObservation(timeZone);
   const [level, setLevel] = useState('');
@@ -27,7 +27,7 @@ export default function TankLevelForm({ unit, timeZone, onSave }) {
       return;
     }
     const value = parseQuantity(level);
-    if (Number.isNaN(value)) {
+    if (!Number.isFinite(value) || value < 0) {
       fail(t('form.invalidNumber'));
       return;
     }
@@ -38,8 +38,10 @@ export default function TankLevelForm({ unit, timeZone, onSave }) {
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
       <fieldset className="record-fields" disabled={saving}>
         <ObservationInput observation={observation} timeZone={timeZone} error={observation.gap ? t('form.gapTime') : null} />
-        <QuantityField label={`${t('form.gaugeLevel')} (${unit})`} unit={unit} required
-          placeholder={t('form.example', { v: formatDecimalInput(420) })} value={level} onChange={setLevel} />
+        <QuantityField label={`${t(wood ? 'stock.level' : 'form.gaugeLevel')} (${unit})`} unit={unit} required
+          placeholder={t('form.example', { v: formatDecimalInput(unit === 'rm' ? 3.5 : 420) })} value={level} onChange={setLevel}>
+          {wood && <small className="muted">{t('stock.levelHint')}</small>}
+        </QuantityField>
         <label>
           {t('form.note')}
           <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -49,7 +51,7 @@ export default function TankLevelForm({ unit, timeZone, onSave }) {
       {error && <div className="banner error" role="alert">{error}</div>}
       <div className="record-actions">
         <button type="submit" className="primary" disabled={saving}>
-          {saving ? t('common.saving') : t('form.saveGauge')}
+          {saving ? t('common.saving') : t(wood ? 'stock.saveLevel' : 'form.saveGauge')}
         </button>
         {saved && <p className="record-status" role="status">{t('surface.recordSaved')}</p>}
       </div>
