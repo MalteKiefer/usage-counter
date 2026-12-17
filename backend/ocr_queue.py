@@ -15,9 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .document_ocr import DOCUMENT_UNITS, valid_provider
 from .rules import CURRENCIES, MAX_VALUE
+from .tariff import UNITS as TARIFF_UNITS
 
 NAME = re.compile(
-    r"[a-f0-9]{64}-(?:(gas|power|water|pellets|firewood)|(?P<document>" + "|".join(DOCUMENT_UNITS) + r")-doc)"
+    r"[a-f0-9]{64}-(?:(" + "|".join(TARIFF_UNITS) + r")|(?P<document>" + "|".join(DOCUMENT_UNITS) + r")-doc)"
 )
 RESULT_LIMIT = 16384
 PENDING = 900

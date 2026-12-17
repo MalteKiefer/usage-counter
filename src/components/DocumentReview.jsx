@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { applyDocument } from '../api.js';
 import { useT } from '../i18n.js';
 import {
-  documentReview, documentUnit, draftValues, reviewModes, tariffAmounts, tariffField, WASTEWATER_AMOUNTS,
+  documentReview, documentUnit, draftValues, reviewModes, tariffAmounts, tariffField, tariffHint, tariffLabels, WASTEWATER_AMOUNTS,
 } from '../lib/documents.js';
 import { fmt, fmtDateTime, fmtMoney, fmtWallDate, formatDecimalInput, parseQuantity } from '../lib/format.js';
 import { CURRENCIES } from '../lib/locale.js';
-import { isTankMeter, isWoodFuel } from '../lib/meters.js';
+import { isTankMeter, isWoodFuel, meterFlow } from '../lib/meters.js';
 import { observationChoices } from '../lib/time.js';
 import { unitsFor } from '../lib/units.js';
 import { useSubmit } from '../lib/useSubmit.js';
@@ -43,13 +43,6 @@ function DeliveryFields({ meter, zone, draft, change, times }) {
       <input maxLength={200} value={draft.note} onChange={(event) => change('note', event.target.value)} />
     </label>
   </>;
-}
-
-function tariffLabels(meter, t) {
-  const unit = documentUnit(meter);
-  return [...tariffAmounts(meter), 'validFrom'].map((name) => ({
-    name, label: t(meter.kind === 'water' && name === 'pricePerUnit' ? 'energy.drinkingPrice' : 'energy.' + name, { unit }),
-  }));
 }
 
 export function ReviewedValues({ item, meter, zone }) {
@@ -177,7 +170,10 @@ export default function DocumentReview({ item, meter, zone, stale, onSaved, defa
         <DeliveryFields meter={meter} zone={zone} draft={draft} change={change} times={times} />
       </fieldset>}
       {mode === 'tariff' && <fieldset disabled={locked}>
-        <p className="muted b2-wide">{t('documents.tariffHint')}</p>
+        <p className="muted b2-wide">
+          {t('documents.tariffHint')}{' '}
+          {['export', 'yield'].includes(meterFlow(meter.kind)) && t(tariffHint(meter))}
+        </p>
         {tariff.map(({ name, label }) => <label key={name}>{label}
           <input {...(name === 'validFrom' ? { type: 'date' } : { inputMode: 'decimal' })}
             required={!WASTEWATER_AMOUNTS.includes(name)} value={draft[name]} onChange={(event) => change(name, event.target.value)} />

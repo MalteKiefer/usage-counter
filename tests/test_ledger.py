@@ -220,6 +220,47 @@ def test_wood_upgrade_preserves_cumulative_readings(pg_env):
         ).fetchall() == [("kg", 123.5, None), ("rm", 2.25, 10)]
 
 
+def test_energy_register_upgrade_preserves_existing_rows_and_checks(pg_env):
+    with connect(pg_env["DATABASE_URL"]) as db:
+        initialize(db)
+        # Reproduce the three constraints from PostgreSQL installations through 5.3.
+        db.execute("""
+            ALTER TABLE meters
+                DROP CONSTRAINT meters_register_kind,
+                DROP CONSTRAINT meters_utility_tariff,
+                DROP CONSTRAINT meters_stock_unit,
+                ADD CONSTRAINT meters_kind_check CHECK (
+                    kind IN ('oil','water','power','gas','pellets','firewood')),
+                ADD CONSTRAINT meters_check1 CHECK (utility_tariff IS NULL OR
+                    (kind IN ('power','water','pellets','firewood') AND sub_of IS NULL
+                     AND utility_tariff IS JSON OBJECT)),
+                ADD CONSTRAINT meters_stock_unit CHECK (
+                    (kind IN ('oil','power','water') AND tank_unit='l') OR
+                    (kind='gas' AND tank_unit IN ('l','kg')) OR
+                    (kind='pellets' AND tank_unit='kg') OR (kind='firewood' AND tank_unit='rm'));
+            INSERT INTO objects (name) VALUES ('House');
+            INSERT INTO meters (object_id,kind,name,utility_tariff)
+                VALUES (1,'power','Grid','{"pricePerUnit":0.32}');
+            INSERT INTO readings (meter_id,meter,read_at) VALUES (1,127.5,'2025-03-04T12:00');
+        """)
+        before = db.execute("SELECT * FROM meters JOIN readings ON meter_id=meters.id").fetchall()
+        initialize(db)
+        db.execute("""INSERT INTO meters (object_id,kind,name,utility_tariff)
+                      VALUES (1,'pv','PV','{"pricePerUnit":0.08}')""")
+        initialize(db)
+        assert db.execute("SELECT * FROM meters JOIN readings ON meter_id=meters.id").fetchall() == before
+        for change in (
+            "kind='unknown'",
+            "kind='gas'",
+            "tank_unit='kg'",
+            "tank_size=100",
+            "sub_of=1",
+            "utility_tariff='invalid'",
+        ):
+            with pytest.raises(psycopg.errors.CheckViolation):
+                db.execute(f"UPDATE meters SET {change} WHERE kind='pv'")
+
+
 def test_meter_and_tariff_rules(client):
     meter(client)
     meter(client, sub_of=1)

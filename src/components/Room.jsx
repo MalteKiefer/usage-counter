@@ -4,13 +4,15 @@ import { useT } from '../i18n.js';
 import { fmt, fmtDateTime, fmtShortDate } from '../lib/format.js';
 import { chronologyKey } from '../lib/time.js';
 import { medium, stockTimeline } from '../lib/house.js';
-import { isWoodFuel } from '../lib/meters.js';
+import { KWH_KINDS, isWoodFuel } from '../lib/meters.js';
+import EnergyScene from './EnergyScene.jsx';
+import { MotionControl } from './FlowOverview.jsx';
 
 const questions = { oil: 'questionOil', pellets: 'questionPellets', firewood: 'questionLogs' };
 
 const dateAt = (time, zone) => new Date(time).toISOString().slice(0, 16) + (zone ? 'Z' : '');
 
-function History({ points, active, onChange, unit, digits, timeZone, now, stock }) {
+function History({ points, active, onChange, unit, digits, timeZone, now, stock, energy }) {
   const t = useT();
   const stamp = (value) => dateAt(value, timeZone);
   const delivery = points.findLast((point) => point.delivered > 0);
@@ -24,7 +26,8 @@ function History({ points, active, onChange, unit, digits, timeZone, now, stock 
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={points} margin={{ left: 0, top: 28, right: 24, bottom: 0 }}
             onClick={(event) => {
-              if (event.activeIndex != null && points[event.activeIndex]) onChange(Number(event.activeIndex));
+              const index = event.activeTooltipIndex ?? event.activeIndex;
+              if (index != null && points[index]) onChange(Number(index));
             }}>
             <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="2 5" />
             <XAxis type="number" scale="time" dataKey="time" domain={['dataMin','dataMax']} stroke="var(--muted)"
@@ -38,9 +41,9 @@ function History({ points, active, onChange, unit, digits, timeZone, now, stock 
             {labelDelivery && <ReferenceDot x={delivery.time} y={delivery.value} r={4} fill="#99edf4"
               label={{ value: '+' + amount(delivery.delivered), fill: '#defbff', position: 'top', offset: 7 }} />}
             {now && <ReferenceLine x={now} stroke="#fddc77" label={{ value: t('house.current'), fill: '#fddc77', position: 'insideTopLeft' }} />}
-            {points[active].time !== now && <ReferenceLine x={points[active].time} stroke="#defbff" />}
-            <Line dataKey="amount" name={t('house.history')} isAnimationActive={false} stroke="#99edf4"
-              strokeWidth={2.5} dot={{ r: 3, fill: '#99edf4' }} />
+            {points[active].time !== now && <ReferenceLine x={points[active].time} stroke={energy ? 'var(--muted)' : '#defbff'} />}
+            <Line dataKey="amount" name={t('house.history')} isAnimationActive={false} stroke="var(--accent)"
+              strokeWidth={2.5} dot={{ r: 3, fill: 'var(--accent)' }} />
             <Line dataKey="forecast" name={t('house.next')} isAnimationActive={false} stroke="#fce2a3"
               strokeDasharray="5 6" strokeWidth={2.3} dot={false} />
           </LineChart>
@@ -70,7 +73,7 @@ function readingTimeline(readings, intervals, timeZone, unfiltered) {
 }
 
 export default function Room({ meter, stock, units, period, canRecord, onDetail, onAddEntry, timeZone,
-  readings, intervals, meterSelector, range }) {
+  readings, intervals, meterSelector, range, playback }) {
   const t = useT();
   const [chosen, setChosen] = useState(null);
   const wood = isWoodFuel(meter.kind);
@@ -84,6 +87,10 @@ export default function Room({ meter, stock, units, period, canRecord, onDetail,
   const active = chosen != null && points[chosen] ? chosen : position;
   const selected = points[active];
   const value = selected?.value;
+  const energy = KWH_KINDS.includes(kind) && kind !== 'power';
+  const measured = energy && intervals.find((row) => row.end === selected?.time);
+  const flow = measured ? { days: measured.days, [kind]: measured.liters,
+    heat: ['heat_output', 'solarthermal'].includes(kind) ? measured.liters : null } : {};
   const percent = stock?.capacity && value != null ? value / stock.capacity * 100 : null;
   const title = hasForecast && questions[kind] ? t('house.' + questions[kind]) : meter.name;
   return (
@@ -112,7 +119,10 @@ export default function Room({ meter, stock, units, period, canRecord, onDetail,
           {meter.kind === 'oil' && <a href="#costs">{t('house.suggest')}</a>}
         </div>
         <div className="room-image" style={{ '--percent': Math.min(100, Math.max(0, percent)) + '%' }}>
-          <img alt="" src={`/scenes/room-${kind}.webp`} fetchPriority="high" />
+          {energy ? <>
+            <EnergyScene meters={[meter]} values={flow} paused={playback.paused} />
+            {measured && <MotionControl playback={playback} />}
+          </> : <img alt="" src={'/scenes/room-' + kind + '.webp'} fetchPriority="high" />}
           {percent != null && kind === 'oil' && <img className="oil-fill" alt="" src="/scenes/room-oil.webp" />}
           {percent != null && <div className={`room-indicator indicator-${kind}`} aria-hidden="true">
             <span>{fmt(percent)} %</span>
@@ -128,7 +138,7 @@ export default function Room({ meter, stock, units, period, canRecord, onDetail,
         {period}
       </div>
       {points.length > 1 && <History points={points} active={active} onChange={setChosen}
-        now={currentTime} stock={!!stock} unit={symbol} digits={digits} timeZone={timeZone} />}
+        now={currentTime} energy={energy} stock={!!stock} unit={symbol} digits={digits} timeZone={timeZone} />}
       {!points.length && <p className="muted">{t(stock && !stock.state ? wood ? 'stock.needs' : 'tank.needs' : 'overview.noCompleteInterval')}</p>}
     </section>
   );

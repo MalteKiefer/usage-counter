@@ -1,5 +1,5 @@
 import { formatDecimalInput, parseDecimalInput, parseQuantity } from './format.js';
-import { isTankMeter, isWoodFuel, storageUnit, supportsUtilityTariff } from './meters.js';
+import { isTankMeter, isWoodFuel, meterFlow, storageUnit, supportsUtilityTariff } from './meters.js';
 
 export function tariffField(meter) {
   if (meter.kind === 'gas' && !isTankMeter(meter)) return 'gasTariff';
@@ -13,6 +13,27 @@ export function tariffAmounts(meter) {
   if (!field) return [];
   if (field === 'gasTariff') return ['pricePerKwh', 'annualBasePrice', 'calorificValue', 'conditionNumber'];
   return ['pricePerUnit', 'annualBasePrice', ...(meter.kind === 'water' ? WASTEWATER_AMOUNTS : [])];
+}
+
+// The tariff editor, OCR review and saved document must describe each amount the same way.
+export function tariffLabels(meter, t) {
+  const flow = meterFlow(meter.kind);
+  const unit = documentUnit(meter);
+  let rate = 'pricePerUnit';
+  if (meter.kind === 'water') rate = 'drinkingPrice';
+  if (flow === 'export') rate = 'exportPrice';
+  if (flow === 'yield') rate = 'referencePrice';
+  return [...tariffAmounts(meter), 'validFrom'].map((name) => ({
+    name, label: t('energy.' + (name === 'pricePerUnit' ? rate : name), { unit }),
+  }));
+}
+
+export function tariffHint(meter) {
+  if (meter.kind === 'gas') return 'energy.tariffHint';
+  if (meter.kind === 'water') return 'energy.waterHint';
+  const flow = meterFlow(meter.kind);
+  if (flow === 'export' || flow === 'yield') return 'energy.' + flow + 'Hint';
+  return 'energy.utilityHint';
 }
 
 export function draftValues(tariff, fields) {

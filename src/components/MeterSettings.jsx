@@ -10,6 +10,7 @@ import './MeterSettings.css';
 
 const icons = {
   water: 'Droplet', garden: 'Sprout', power: 'Zap', oil: 'Flame',
+  heatpump: 'Fan', heat_output: 'Waves', pv: 'Sun', feedin: 'ArrowUpRight', solarthermal: 'Thermometer',
   gas: 'Flame', lpg: 'Cylinder', pellets: 'TreePine', firewood: 'Logs',
 };
 

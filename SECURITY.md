@@ -67,6 +67,8 @@ The API limits request sizes, request rates and simultaneous large uploads. It r
 
 ## Energy price sources and tariffs
 
+The browser calculates electricity and heat balances from the selected property's readings and tariffs. The server checks recorder access for each meter in a batch and rejects the whole batch if any observation fails validation. The same note is stored with every reading entered together. Include only information appropriate for everyone who can view the property.
+
 The server downloads published German averages over HTTPS from fixed European
 Commission and Eurostat endpoints. It sends no account details, meter data, addresses
 or postcodes. Outbound requests have time and size limits. The heating oil parser

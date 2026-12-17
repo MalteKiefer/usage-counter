@@ -7,7 +7,7 @@ import { fmt, formatDecimalInput, nowLocalInput, parseDecimalInput, parseQuantit
 import QuantityField from './QuantityField.jsx';
 import { useSubmit } from '../lib/useSubmit.js';
 import { tankUnitLabel } from '../lib/units.js';
-import { DEFAULT_LPG_DENSITY, isWoodFuel, METER_KINDS, SERIAL_KINDS, storageUnit, TANK_KINDS } from '../lib/meters.js';
+import { DEFAULT_LPG_DENSITY, isWoodFuel, KWH_KINDS, METER_KINDS, SERIAL_KINDS, storageUnit, TANK_KINDS } from '../lib/meters.js';
 import { errorText, fetchBackup, previewBackup, restoreBackup } from '../api.js';
 import { BackupFileError, encryptBackup, minBackupPasswordLength, readBackup } from '../lib/backupFile.js';
 import { confirm } from './ConfirmDialog.jsx';
@@ -75,12 +75,14 @@ const decimalInput = (value) => value == null ? '' : formatDecimalInput(value);
 
 export function MeterPanel({ meter, meters, onSave, onDelete, onClose, children }) {
   const t = useT();
+  const hintId = useId();
   const [kind, setKind] = useState(meter?.kind ?? 'oil');
   const [name, setName] = useState(meter?.name ?? '');
   const [serial, setSerial] = useState(meter?.serial ?? '');
   const [tankSize, setTankSize] = useState(() => decimalInput(meter?.tank_size));
   const [tankUnit, setTankUnit] = useState(() => storageUnit(kind, meter?.tank_unit));
   const [density, setDensity] = useState(() => decimalInput(meter?.tank_density));
+  const kWh = KWH_KINDS.includes(kind);
   const [subOf, setSubOf] = useState('');
   const { error, saving: busy, submit: save, fail, clearError } = useSubmit((change) => change(), onClose);
   const waterMeters = meters.filter((m) => m.kind === 'water' && m.sub_of == null);
@@ -125,7 +127,7 @@ export function MeterPanel({ meter, meters, onSave, onDelete, onClose, children 
       {meter ? <div className="settings-row">{t('meter.kind')}<span>{t(`kind.${kind}`)}</span></div> : (
         <label>
           {t('meter.kind')}
-          <select value={kind} disabled={busy} onChange={(e) => {
+          <select value={kind} aria-describedby={kWh ? hintId : undefined} disabled={busy} onChange={(e) => {
             setKind(e.target.value);
             setTankSize('');
             setDensity('');
@@ -139,6 +141,7 @@ export function MeterPanel({ meter, meters, onSave, onDelete, onClose, children 
           </select>
         </label>
       )}
+      {kWh && <p className="muted small" id={hintId}>{t(`meter.register.${kind}`)}</p>}
       <label>
         {t('meter.name')}
         <input type="text" maxLength={100} placeholder={t(`kind.${kind}`)} value={name} onChange={(e) => setName(e.target.value)} required disabled={busy} />

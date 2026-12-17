@@ -11,6 +11,12 @@ Ledger exports, application archives and PostgreSQL dumps cover **all properties
 
 Keep a separate, protected copy of the PostgreSQL password, SSO configuration, provider credentials, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
 
+## Electricity and heat registers
+
+On startup, the PostgreSQL migration extends the meter and tariff checks for [electricity and heat registers](README.md#electricity-and-heat-balances). Existing Power meters keep their kind, readings and units. Review their use as grid imports before interpreting a combined balance.
+
+Ledger format 6 still applies. Restore backups containing the new kinds only with an application version that supports them. Keep a database snapshot from before the upgrade for rollback. In a separate restore, check matching observation times, tariffs and the resulting balances.
+
 ## Upgrade from SQLite 4.3
 
 1. Stop the old application and preserve its entire data volume. Keep the original unchanged for rollback. Prepare a trusted, consistent, standalone SQLite snapshot. The importer also recognizes earlier multi property schemas without time zones, tariffs or contract documents. Use a proper SQLite backup if the old database still has a WAL. The importer refuses adjacent `-wal`, `-shm` or `-journal` files. Deleting those files can lose committed changes.

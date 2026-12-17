@@ -1,4 +1,5 @@
 import { unitText } from './format.js';
+import { KWH_KINDS } from './meters.js';
 
 // Unit of each meter kind and the digits shown for it. The day unit is built from the translated word for "day".
 const METER_UNIT = {
@@ -13,7 +14,7 @@ const METER_UNIT = {
 const TANK_UNIT = { l: 'liter', kg: 'kilogram', rm: 'stacked-cubic-meter' };
 
 export function unitsFor(kind, t) {
-  const { unit, digits } = METER_UNIT[kind];
+  const { unit, digits } = KWH_KINDS.includes(kind) ? METER_UNIT.power : METER_UNIT[kind];
   const label = unitText(unit);
   return { unit: label, dayUnit: `${label}/${t('unit.day')}`, digits };
 }

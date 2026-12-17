@@ -39,6 +39,8 @@ calculation changes in `src/lib/*.test.js`. For navigation or form changes, also
 affected flow in a browser. Use sample data and mock identity providers for local authentication
 tests. Check every new delegated operation in Swagger and add tests for its scope, owner permissions, property boundary and input errors. Keep the token scope policy in `backend/tokens.py` aligned with the documented operations. Database tests create a unique schema per case and drop only that schema on exit.
 
+For [energy balances](README.md#electricity-and-heat-balances), test shared and mismatched observation times, zero and missing exports, multiple meters of one kind and incomplete tariff coverage. Check that pump electricity is counted once. Exercise batch entry, keyboard navigation, interval playback and reduced motion in the browser.
+
 For image or storage changes, run `docker build -t usage-counter:ci .` and
 `bash scripts/check-image.sh usage-counter:ci`. The script starts a disposable
 Compose project on a free loopback port and checks OCR and encrypted recovery. It also builds the database from `postgres/Dockerfile`, tests startup as the postgres user, and verifies that PostgreSQL refuses an old data directory.
@@ -50,7 +52,7 @@ that retention cannot cross job boundaries.
 
 - Languages: add `src/i18n/<code>.js` with the same keys as `src/i18n/de.js`, then an entry in `LANGUAGES` in `src/lib/locale.js`. The test in `src/i18n.test.js` fails until the keys match.
 - Number formats, date orders and currencies are lists in `src/lib/locale.js`. Number and date output comes from `Intl`, so new entries need no code.
-- Units: meter kinds and tank units are in `src/lib/units.js`. Unit text comes from `Intl` where it exists; units missing from `Intl` have a fixed symbol in `src/lib/format.js`.
+- Units: `src/lib/meters.js` defines meter kinds and flow roles. `src/lib/units.js` selects the display units and precision. Unit text comes from `Intl` where it exists; units missing from `Intl` have a fixed symbol in `src/lib/format.js`.
 - Errors: the server answers with a code and parameters (`err.<code>` in the dictionaries). Add a new code to every language file.
 
 ## Data changes

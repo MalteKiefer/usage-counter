@@ -5,14 +5,30 @@ export function isTankMeter(meter) {
   return meter.kind === 'oil' || isWoodFuel(meter.kind) || (meter.kind === 'gas' && meter.tank_size != null);
 }
 
-export const METER_KINDS = ['oil', 'water', 'power', 'gas', 'pellets', 'firewood'];
+// Each kWh register is cumulative. Grid, generation and output readings must stay separate.
+export const KWH_KINDS = ['power', 'pv', 'feedin', 'heatpump', 'heat_output', 'solarthermal'];
+export const METER_KINDS = ['oil', 'water', ...KWH_KINDS, 'gas', 'pellets', 'firewood'];
+
+export function meterFlow(kind) {
+  if (kind === 'power') return 'import';
+  if (kind === 'feedin') return 'export';
+  if (kind === 'pv' || kind === 'heat_output' || kind === 'solarthermal') return 'yield';
+  return 'usage';
+}
+
+export const flowLabel = (kind) => 'col.' + meterFlow(kind);
+
+export function companionRegisters(meter, meters) {
+  if (!KWH_KINDS.includes(meter.kind)) return [];
+  return meters.filter((item) => item.id !== meter.id && item.object_id === meter.object_id && KWH_KINDS.includes(item.kind));
+}
 
 export function supportsUtilityTariff(meter) {
-  return meter.sub_of == null && ['power', 'water', 'pellets', 'firewood'].includes(meter.kind);
+  return meter.sub_of == null && (KWH_KINDS.includes(meter.kind) || meter.kind === 'water' || isWoodFuel(meter.kind));
 }
 
 // Meter kinds that carry a serial number and kinds that can have a tank.
-export const SERIAL_KINDS = ['water', 'power', 'gas'];
+export const SERIAL_KINDS = ['water', ...KWH_KINDS, 'gas'];
 export const TANK_KINDS = ['oil', 'gas', 'pellets', 'firewood'];
 export const TANK_UNITS = ['l', 'kg', 'rm'];
 

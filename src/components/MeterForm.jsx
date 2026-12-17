@@ -3,7 +3,7 @@ import { ApiError, errorText } from '../api.js';
 import { readingPreview } from '../lib/readingPreview.js';
 import { fmt, fmtDateTime, formatDecimalInput, formatWaterInput, parseQuantity, parseWaterReading } from '../lib/format.js';
 import QuantityField from './QuantityField.jsx';
-import { isTankMeter, isWoodFuel } from '../lib/meters.js';
+import { companionRegisters, isTankMeter, isWoodFuel, KWH_KINDS } from '../lib/meters.js';
 import { chronologyKey } from '../lib/time.js';
 import { useObservation } from '../lib/useObservation.js';
 import { useSubmit } from '../lib/useSubmit.js';
@@ -12,14 +12,15 @@ import { confirm } from './ConfirmDialog.jsx';
 import { useT } from '../i18n.js';
 import ObservationInput from './ObservationInput.jsx';
 
-function WaterPreview({ preview, timeZone, t }) {
+function ReadingPreview({ preview, timeZone, t, unit, water }) {
   if (preview.invalid) return <small className="field-error" role="status">{t(preview.invalid)}</small>;
   if (preview.amount == null) return null;
+  const amount = fmt(preview.amount, 3);
   return (
-    <small className="water-preview" role="status">
-      <strong>{t('form.waterDifference', {
-        volume: fmt(preview.amount, 3), litres: fmt(preview.amount * 1000, 3),
-      })}</strong>{' '}
+    <small role="status">
+      <strong>{water ? t('form.waterDifference', {
+        volume: amount, litres: fmt(preview.amount * 1000, 3),
+      }) : `+${amount} ${unit}`}</strong>{' '}
       {t('form.since', { date: fmtDateTime(preview.previous.read_at, timeZone) })}
     </small>
   );
@@ -38,21 +39,21 @@ function readingIssue(failure, submitted, mainId, t) {
   return field == null ? null : { field, message: errorText(new ApiError(code, params), t) };
 }
 
-// Read the main meter and any linked garden meters in one request.
-export default function MeterForm({ meter, gardenMeters, readings, readingsByMeter, unit, gaugeUnit, timeZone, onSave }) {
+// Submit one observation time for the main meter and any additional registers read with it.
+export default function MeterForm({ meter, meters = [], gardenMeters, readings, readingsByMeter, unit, gaugeUnit, timeZone, onSave }) {
   const t = useT();
   const id = useId();
   const [submitted, setSubmitted] = useState([]);
   const observation = useObservation(timeZone);
   const [value, setValue] = useState('');
-  const [gardenValues, setGardenValues] = useState({});
+  const [otherValues, setOtherValues] = useState({});
   const [gauge, setGauge] = useState('');
   const [note, setNote] = useState('');
   const [localIssue, setLocalIssue] = useState(null);
 
   const reset = () => {
     setValue('');
-    setGardenValues({});
+    setOtherValues({});
     setGauge('');
     setNote('');
     observation.reset();
@@ -79,11 +80,14 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
   const hasTank = isTankMeter(meter);
   const isMainWater = meter.kind === 'water' && meter.sub_of == null;
   const wood = isWoodFuel(meter.kind);
+  const energy = KWH_KINDS.includes(meter.kind);
+  const additional = energy ? companionRegisters(meter, meters) : gardenMeters;
   const parseMeter = meter.kind === 'water' ? parseWaterReading : parseQuantity;
   const valueNum = parseMeter(value);
   const preview = readingPreview(readings, valueNum, observation.value, timeZone);
   const last = preview.previous;
-  const label = t(isMainWater ? 'form.waterMeter' : wood ? 'stock.counter' : 'form.meterValue', { unit });
+  const label = energy ? t('form.register', { kind: t(`kind.${meter.kind}`), unit })
+    : t(isMainWater ? 'form.waterMeter' : wood ? 'stock.counter' : 'form.meterValue', { unit });
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -104,15 +108,15 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
     }
     const payloads = [{ meter_id: meter.id, read_at: observation.value, meter: main, note }];
     if (hasTank) payloads[0].tank_level = level;
-    for (const gardenMeter of gardenMeters) {
-      const input = gardenValues[gardenMeter.id] ?? '';
+    for (const other of additional) {
+      const input = otherValues[other.id] ?? '';
       if (input === '') continue;
-      const sub = parseWaterReading(input);
-      if (!Number.isFinite(sub) || sub < 0) {
-        setLocalIssue({ field: gardenMeter.id, message: t('form.invalidNumber') });
+      const amount = parseMeter(input);
+      if (!Number.isFinite(amount) || amount < 0) {
+        setLocalIssue({ field: other.id, message: t('form.invalidNumber') });
         return;
       }
-      payloads.push({ meter_id: gardenMeter.id, read_at: observation.value, meter: sub, note });
+      payloads.push({ meter_id: other.id, read_at: observation.value, meter: amount, note });
     }
     if (meter.kind === 'water') {
       const readingTime = chronologyKey(observation.value, timeZone);
@@ -151,6 +155,7 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
 
   return (
     <form className="form record-form" onSubmit={handleSubmit} aria-busy={saving}>
+      {energy && additional.length > 0 && <p className="muted small">{t('form.energyCoverage')}</p>}
       <fieldset className="record-fields" disabled={saving}>
         <ObservationInput
           observation={observation}
@@ -166,28 +171,24 @@ export default function MeterForm({ meter, gardenMeters, readings, readingsByMet
           {meter.kind === 'water' && <small className="muted">{t('form.waterDecimals')}</small>}
           {meter.kind === 'water' && Number.isFinite(valueNum) &&
             <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(valueNum) })}</small>}
-          {meter.kind === 'water' && <WaterPreview preview={preview} timeZone={timeZone} t={t} />}
+          {(meter.kind === 'water' || energy) &&
+            <ReadingPreview preview={preview} timeZone={timeZone} t={t} unit={unit} water={!energy} />}
         </QuantityField>
-        {gardenMeters.map((gardenMeter) => {
-          const gardenValue = parseWaterReading(gardenValues[gardenMeter.id] ?? '');
-          const garden = readingPreview(readingsByMeter.get(gardenMeter.id) ?? [], gardenValue, observation.value, timeZone);
+        {additional.map((other) => {
+          const text = otherValues[other.id] ?? '';
+          const amount = parseMeter(text);
+          const info = readingPreview(readingsByMeter.get(other.id) ?? [], amount, observation.value, timeZone);
+          const otherLabel = energy ? t('form.otherRegister', { name: other.name, unit })
+            : t(gardenMeters.length === 1 ? 'form.gardenMeter' : 'form.namedGardenMeter', { name: other.name, unit });
           return (
-            <label key={gardenMeter.id}>
-              {gardenMeters.length === 1
-                ? t('form.gardenMeter', { unit })
-                : t('form.namedGardenMeter', { name: gardenMeter.name, unit })}
-              <input
-                {...fieldProperties(gardenMeter.id)}
-                type="text"
-                inputMode="decimal"
-                value={gardenValues[gardenMeter.id] ?? ''}
-                onChange={(e) => update(setGardenValues, { ...gardenValues, [gardenMeter.id]: e.target.value })}
-              />
-              {fieldFeedback(gardenMeter.id, garden.previous && t('form.last', { v: `${fmt(garden.previous.meter, 3)} ${unit}` }))}
-              {Number.isFinite(gardenValue) &&
-                <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(gardenValue) })}</small>}
-              <WaterPreview preview={garden} timeZone={timeZone} t={t} />
-            </label>
+            <QuantityField key={other.id} {...fieldProperties(other.id)} label={otherLabel} unit={unit} water={!energy}
+              value={text} onChange={(next) => update(setOtherValues, { ...otherValues, [other.id]: next })}>
+              {fieldFeedback(other.id, info.previous && t('form.last', { v: `${fmt(info.previous.meter, 3)} ${unit}` }))}
+              {energy && <small className="muted">{t(`kind.${other.kind}`)}</small>}
+              {!energy && Number.isFinite(amount) &&
+                <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(amount) })}</small>}
+              <ReadingPreview preview={info} timeZone={timeZone} t={t} unit={unit} water={!energy} />
+            </QuantityField>
           );
         })}
         {hasTank && (

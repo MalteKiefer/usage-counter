@@ -1,3 +1,4 @@
+import { meterFlow } from './meters.js';
 import { chronologyKey, formatObservation } from './time.js';
 
 export function availableOilLitres(tankSize, level) {
@@ -65,11 +66,14 @@ export function estimateGasCost(intervals, tariff, timeZone) {
   return Number.isFinite(cost) && Number.isFinite(kWh) ? { kWh, baseCost, cost, from, to, partial } : null;
 }
 
-export function estimateUtilityCost(intervals, tariff, timeZone, hasGarden) {
+export function estimateUtilityCost(intervals, tariff, timeZone, hasGarden, kind) {
   const usage = tariffUsage(intervals, tariff, timeZone);
   if (!usage) return null;
   const { relevant, volume, yearShare, from, to, partial } = usage;
-  const baseCost = tariff.annualBasePrice * yearShare;
+  // A fixed charge reduces export income or the value of generated energy.
+  const credit = ['export', 'yield'].includes(meterFlow(kind));
+  const fee = tariff.annualBasePrice * yearShare;
+  const baseCost = credit && fee ? -fee : fee;
   const supply = volume * tariff.pricePerUnit;
   const wastewaterPrice = tariff.wastewaterPricePerM3 ?? 0;
   const wastewaterBase = (tariff.wastewaterAnnualBasePrice ?? 0) * yearShare;

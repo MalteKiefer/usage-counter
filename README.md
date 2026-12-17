@@ -2,7 +2,7 @@
 
 # 🔥 Usage Counter
 
-**Self-hosted tracker for heating oil, gas, water, power, pellets and split firewood.**
+**Self-hosted tracker for electricity, heat, water, gas, heating oil, pellets and split firewood.**
 See how much you used, what it may cost and when to refill. Keep readings, tariffs and contract PDFs together for each property.
 
 [![CI](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml)
@@ -25,7 +25,8 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | 🏠 | **Objects** | Houses or flats, each with any number of meters |
 | 🛢️ | **Heating oil** | Readings, refills with price per litre, gauge values |
 | 💧 | **Water** | Main meter with optional garden sub-meters, including house and combined garden shares |
-| ⚡ | **Power** | Any number of power meters with the same analysis |
+| ⚡ | **Electricity** | Grid imports, photovoltaic generation, exports and self consumption |
+| | **Heat** | Heat pump electricity and heat output, performance factor and heat from solar collectors |
 | | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
 | | **Wood fuels** | Deliveries, stocktakes and optional cumulative consumption for pellets in kilograms and split firewood in stacked cubic metres |
 | | **Costs and contracts** | Oil delivery estimates, tariffs for metered utilities and wood fuels, and private PDF attachments |
@@ -46,9 +47,9 @@ clock reading. Set the property's time zone to enable UTC entry for future obser
 Period totals use complete intervals between readings and show their actual dates. For properties
 with a time zone, daily rates use elapsed duration.
 
-Choose a property and a utility in the header. Each utility appears once, even when several meters share its type. Select a meter on the plan or use the meter selector when more than one meter is available.
+Choose a property in the header. In **Overview**, select a meter or switch between the available views. Choose a period or step through the recorded months.
 
-* **Overview** shows consumption between readings. The daily rate is an average over the measured interval. The illustration shows the connections. It cannot measure instantaneous flow.
+* **Overview** shows the change between readings. The daily rate is an average over the measured interval. Play, pause or step through the intervals to compare them. Animation speed illustrates relative activity. It cannot measure instantaneous flow. The display respects the system preference for reduced motion.
 * **View details** opens the selected meter. With multiple observations, select a point or move the slider to inspect the value and time. A dashed line shows projected stock when available. Calendar month views omit that projection.
 * **History** lists individual entries. Sort and filter columns to check a reading, delivery or stocktake.
 
@@ -82,6 +83,27 @@ and projections based on the observed daily rate. The app shows the last observe
 alongside its estimate, when available. LPG tank levels come from refills and gauge entries in
 litres or kilograms. Consumption in cubic metres stays a separate gas meter measurement.
 
+### Electricity and heat balances
+
+In **Settings → Meters**, add one meter per cumulative kWh register. Enter the total on the display, even if the device also reports current power in kW. A property with any of the five new register types opens on the combined energy view.
+
+| Meter type | API `kind` | What to record |
+| --- | --- | --- |
+| Power | `power` | Electricity imported from the grid |
+| Photovoltaics | `pv` | Total electricity generated at the inverter |
+| Grid export | `feedin` | Electricity returned to the grid |
+| Heat pump (electricity) | `heatpump` | Electricity used by the pump |
+| Heat pump (heat) | `heat_output` | Heat delivered by the pump |
+| Solar thermal | `solarthermal` | Heat from roof collectors for hot water or heating |
+
+Each balance sums meters of the same kind. Check that existing Power meters cover separate grid imports. Including a main meter and its submeter as two imports counts some electricity twice.
+
+Read the registers together at least twice. The entry form saves all filled fields with the same time and note. Leave an unread register blank. A balance uses only times shared by all registers in the selected view. Additional readings remain available in each meter's history.
+
+* **Electricity** estimates local use of solar power as generation minus exports. Missing exports stay unknown. If exports exceed generation in any interval, the split is unavailable. The calculation assumes that exports come from the PV system and ignores changes in battery storage.
+* **Self sufficiency** is the share of total electricity use covered by local solar power. Total use includes grid imports and locally used generation. Pump electricity is already part of that total.
+* **Heat** combines measured pump output and solar heat. The pump performance factor divides pump output alone by its electricity use over the same period.
+
 ### Prices, tariffs and contract documents
 
 - **Heating oil:** Choose a delivery volume in the oil overview. The estimate uses the
@@ -106,6 +128,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   Wastewater uses household use when all linked garden readings match the measured
   intervals. Otherwise the app labels the result as partial and excludes the
   unknown volume charge.
+- **Net electricity cost** equals the import cost less export revenue. Each import and export tariff must cover the selected intervals. Set the pump electricity rate separately to estimate its share. Reference prices for generation and heat estimate their value independently of the electricity bill. Prorated standing charges increase costs and reduce revenue or reference values.
 - **Existing tariff attachment** remains available in **Tariffs & contracts**. You can still download, replace or remove the single attachment and use its original recognition flow.
 
 #### Invoices, contracts and delivery receipts
