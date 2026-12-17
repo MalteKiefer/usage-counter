@@ -544,7 +544,8 @@ export function BackupPanel({ onRestored, canAdminister = false }) {
       </section>}
       {error && <div className="banner error" role="alert">{error}</div>}
       <BackupDownload recovery busy={busy} setBusy={setBusy} />
-      {canAdminister && <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote} />}
+      {canAdminister ? <B2Backups busy={busy} setBusy={setBusy} onInspect={inspectRemote} /> :
+        <p className="muted small">{t('b2.setup')}</p>}
     </section>
   );
 }

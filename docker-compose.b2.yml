@@ -1,3 +1,4 @@
+# Optional one-time import of v4 credentials. New installations use Settings.
 services:
   app:
     environment:

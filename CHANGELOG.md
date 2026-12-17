@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+* **Breaking storage change.** PostgreSQL 16 or newer replaces SQLite. Compose runs PostgreSQL 18 with a private network, restricted application role and a separate persistent volume. Create the password file and follow the [upgrade procedure](BACKUPS.md#upgrade-from-sqlite-43) before switching. The optional importer validates a standalone SQLite snapshot and records a successful migration once. Sign in again after migration.
+* FastAPI on Python 3.13 now serves the React client, browser API, access controls, sign in, tariffs, price data, CSV, water review, OCR and recovery. Keep existing API paths and JSON ledger formats. Node.js is needed only for development, frontend builds and checks.
+* Replace application SQLite snapshots with portable archives. Preserve the Restic object name for existing repositories. Keep deployment credentials and a native PostgreSQL backup separately.
+
+### Added
+
+* Manage multiple Backblaze B2 accounts, private buckets and encrypted jobs from Settings. Check connections, configure retention, review pruning and preview restores. Migrate existing job files once if needed.
+* Issue expiring personal API keys in Settings with individual permissions and optional property restrictions. Display each secret once and allow immediate revocation. Include local Swagger UI, OpenAPI JSON and an automation context endpoint.
+* Test PostgreSQL migration, recovery, authorization, encrypted backups and document processing. Include Python in CI, dependency checks and CodeQL.
+
 ## [4.3.0] 2026-12-16
 
 ### Added

@@ -67,11 +67,15 @@ const PATHS = {
   'settings-meters': '/settings/meters',
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
+  'settings-api': '/settings/api',
   'settings-water': '/settings/water',
   'settings-energy': '/settings/energy',
 };
 
-const SETTINGS_PAGES = { appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access', water: 'settings-water', energy: 'settings-energy' };
+const SETTINGS_PAGES = {
+  appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access',
+  water: 'settings-water', energy: 'settings-energy', api: 'settings-api',
+};
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
@@ -493,6 +497,8 @@ function Main({ user, auth }) {
                 onRefreshWater={refreshWaterReview}
                 onWaterHistory={showWaterHistory}
                 canAdminister={Boolean(user?.admin)}
+                signedIn={Boolean(user)}
+                objects={objects}
                 startWithMeterForm={Boolean(object && !data?.meters.length)}
                 onFirstMeterAdded={(newMeter) => {
                   setMeterId(newMeter.id);

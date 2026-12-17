@@ -5,6 +5,7 @@ import { CURRENCIES, DATE_ORDERS, LANGUAGES, NUMBER_LOCALES } from '../lib/local
 import { BackupPanel, MeterPanel, ObjectPanel } from './Panels.jsx';
 import ReadingCsv from './ReadingCsv.jsx';
 import AccessSettings from './AccessSettings.jsx';
+import ApiSettings from './ApiSettings.jsx';
 import WaterMigration from './WaterMigration.jsx';
 import EnergySettings from './EnergySettings.jsx';
 import './SettingsPage.css';
@@ -167,7 +168,7 @@ export default function SettingsPage({
   startWithMeterForm = false, onFirstMeterAdded, canManage = true, canCreateObject = true,
   canBackup = true, canAdminister = false, canRecord = true, onImported,
   waterReview, waterError, waterReceipt, waterStale, onRefreshWater, onWaterHistory,
-  onSaveTariff, preferredMeterId, dataStale,
+  onSaveTariff, preferredMeterId, dataStale, signedIn, objects,
 }) {
   const t = useT();
   const headingId = useId();
@@ -175,6 +176,7 @@ export default function SettingsPage({
   if (canManage) sections.push('energy');
   if (canBackup) sections.push('backup', 'water');
   if (canAdminister) sections.push('access');
+  sections.push('api');
   const activeSection = sections.includes(section) ? section : 'appearance';
 
   return (
@@ -219,6 +221,8 @@ export default function SettingsPage({
         onHistory={onWaterHistory}
       />}
       {activeSection === 'access' && <AccessSettings />}
+      {activeSection === 'api' && <ApiSettings signedIn={signedIn} objects={objects}
+        currentId={object?.id} loading={loadingObjects} stale={dataStale} />}
     </section>
   );
 }

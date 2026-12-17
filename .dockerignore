@@ -5,10 +5,12 @@
 !index.html
 !vite.config.js
 
-!server
-server/**
-!server/*.js
-server/*.test.js
+!pyproject.toml
+!uv.lock
+!backend
+backend/**
+!backend/*.py
+!backend/schema.sql
 
 !src
 src/**

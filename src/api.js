@@ -142,12 +142,20 @@ export const fetchSession = (signal) => request('/api/session', { signal }, asyn
   return session;
 });
 export const savePreferences = (prefs) => request('/api/me/preferences', json('PUT', prefs));
+export const fetchTokens = (signal) => request('/api/me/tokens', { signal });
+export const createToken = (spec) => request('/api/me/tokens', json('POST', spec));
+export const revokeToken = (id) => request(`/api/me/tokens/${id}`, { method: 'DELETE' });
 export const logout = async () => {
   await request('/auth/logout', { method: 'POST' });
   endSession();
 };
 
 export const fetchB2Jobs = (signal) => request('/api/admin/b2', { signal });
+const b2Route = (resource, id) => '/api/admin/b2/' + resource + (id ? '/' + encodeURIComponent(id) : '');
+export const saveB2Entry = (resource, id, fields) => request(b2Route(resource, id), json(id ? 'PUT' : 'POST', fields));
+export const removeB2Entry = (resource, id) => request(b2Route(resource, id), { method: 'DELETE' });
+export const testB2Entry = (resource, id) => request(b2Route(resource, id) + '/test', json('POST', {}));
+export const fetchB2Buckets = (accountId) => request(b2Route('accounts', accountId) + '/buckets');
 export const runB2Job = (id, action, body = {}) => request(
   `/api/admin/b2/${encodeURIComponent(id)}/${encodeURIComponent(action)}`,
   json('POST', body),

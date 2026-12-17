@@ -1,0 +1,210 @@
+"""Exercise the API as a browser owner and as an agent with no cookies."""
+
+import hashlib
+import logging
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import auth, tokens
+from backend.core import generation, now_ms
+from backend.db import connect
+from backend.main import create_app
+from backend.openapi import export
+
+ORIGIN = "https://localhost"
+TOKEN_PATH = "/api/me/tokens"
+B2 = "/api/admin/b2"
+
+
+@pytest.fixture
+def signed(pg_env):
+    env = {
+        **pg_env,
+        "OIDC_ENABLED": "true",
+        "OIDC_ISSUER_URL": "https://login.example.org",
+        "OIDC_REDIRECT_URL": ORIGIN + "/auth/callback",
+        "OIDC_CLIENT_ID": "web",
+        "OIDC_CLIENT_SECRET": "offline",
+        "OIDC_ALLOWED_EMAILS": "admin@example.org,one@example.org",
+        "AUTH_ADMIN_EMAILS": "admin@example.org",
+        "AUTH_ACCESS_MODE": "scoped",
+    }
+    app = create_app(env)
+    issuer = app.state.config.auth
+    browser = TestClient(app, base_url=ORIGIN)
+    agent = TestClient(app, base_url=ORIGIN)
+    with connect(env["DATABASE_URL"]) as db:
+        for index, name in enumerate(("admin", "one"), 1):
+            db.execute(
+                "INSERT INTO users (issuer,sub,email,name) VALUES (%s,%s,%s,%s)",
+                (issuer.issuer, name, name + "@example.org", name),
+            )
+            db.execute(
+                "INSERT INTO sessions VALUES (%s,%s,%s)",
+                (auth.session_hash(issuer, name), index, now_ms() + 60000),
+            )
+        db.execute("INSERT INTO objects (name) VALUES ('House'),('Flat')")
+        db.execute("INSERT INTO meters (object_id,kind,name) VALUES (1,'power','Power'),(2,'water','Water')")
+        db.execute("INSERT INTO object_access VALUES(1,2,'recorder')")
+        browser.cookies.set(issuer.cookie_name, "admin")
+        browser.headers.update({"Origin": ORIGIN, "X-Data-Generation": generation(db)})
+        yield browser, agent, db
+    browser.close()
+    agent.close()
+
+
+def issue(browser, agent, *scopes, bound=None):
+    response = browser.post(
+        TOKEN_PATH, json={"name": "Automation", "scopes": list(scopes), "objectId": bound, "expiresInDays": 2}
+    )
+    assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "private, no-store"
+    secret = response.json()["token"]
+    agent.headers.update({"Authorization": "Bearer " + secret})
+    context = agent.get("/api/context")
+    assert context.status_code == 200
+    assert context.json()["objectId"] == bound
+    assert set(context.json()["scopes"]) == set(scopes)
+    agent.headers.update({"X-Data-Generation": context.json()["generation"]})
+    return response.json()["details"]["id"], secret
+
+
+def test_token_disclosed_once_never_logged_or_exported(signed, caplog):
+    browser, agent, db = signed
+    caplog.set_level(logging.INFO)
+    key, secret = issue(browser, agent, "ledger:read")
+    row = db.execute("SELECT digest,last_used_at FROM api_tokens WHERE id=%s", (key,)).fetchone()
+    assert row[0] == hashlib.sha256(secret.encode()).digest() and row[1] > 0
+    assert agent.get("/api/objects").status_code == 200
+    assert agent.post("/api/objects", json={"name": "Blocked"}).status_code == 403
+    for route in (TOKEN_PATH, "/api/backup", "/api/admin/access", B2, "/api/meters/1/contract-document/status"):
+        assert agent.get(route).status_code == 403
+    assert agent.post(TOKEN_PATH, json={"name": "Child", "scopes": ["ledger:read"]}).status_code == 403
+    for path in (TOKEN_PATH, "/api/backup", "/api/admin/access"):
+        assert secret not in browser.get(path).text
+    assert browser.delete(f"{TOKEN_PATH}/{key}").status_code == 204
+    assert agent.get("/api/context").status_code == 401
+    assert secret not in caplog.text
+    assert [row[0] for row in db.execute("SELECT action FROM access_audit ORDER BY id")] == [
+        "issue_api_token",
+        "revoke_api_token",
+    ]
+
+
+def test_property_binding_applies_to_admin_even_with_write_and_a_cookie(signed):
+    browser, agent, db = signed
+    _, secret = issue(browser, agent, "ledger:read", "ledger:write", "documents:read", bound=1)
+    assert [row["id"] for row in agent.get("/api/objects").json()] == [1]
+    assert agent.get("/api/objects/2/readings").status_code == 404
+    assert agent.get("/api/meters/2/contract-document/status").status_code == 404
+    assert agent.get("/api/meters/1/contract-document/status").status_code == 200
+    assert agent.delete("/api/objects/1").status_code == 403
+    assert agent.post("/api/objects", json={"name": "Other"}).status_code == 403
+    assert agent.put("/api/meters/2", json={"name": "Rejected"}).status_code == 404
+    assert agent.put("/api/meters/1", json={"name": "New"}).status_code == 200
+    assert agent.delete("/api/meters/1/contract-document").status_code == 403
+    assert browser.get("/api/objects/2/meters", headers={"Authorization": "Bearer " + secret}).status_code == 404
+    assert browser.get("/api/objects", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    db.execute("UPDATE backup_state SET generation=%s", (str(uuid4()),))
+    assert agent.get("/api/objects").status_code == 401
+
+
+def test_recheck_roles_expiry_and_ownership(signed):
+    browser, agent, db = signed
+    admin_key, _ = issue(browser, agent, "access:manage")
+    assert agent.get("/api/admin/access").status_code == 200
+    cookie = browser.app.state.config.auth.cookie_name
+    browser.cookies.set(cookie, "one")
+    assert browser.delete(f"{TOKEN_PATH}/{admin_key}").status_code == 404
+    for scopes in (["access:manage"], ["ledger:read", "ledger:read"], ["root"]):
+        assert browser.post(TOKEN_PATH, json={"name": "Test", "scopes": scopes}).status_code == 403
+    key, _ = issue(browser, agent, "ledger:read", "ledger:write", bound=1)
+    data = {"meter_id": 1, "meter": 3, "read_at": "2025-01-01T10:00"}
+    assert agent.post("/api/readings", json=data).status_code == 201
+    db.execute("UPDATE object_access SET role='viewer'")
+    assert agent.post("/api/readings", json={**data, "read_at": "2025-01-01T11:00"}).status_code == 404
+    db.execute("DELETE FROM object_access")
+    assert agent.get("/api/objects").json() == []
+    db.execute("UPDATE api_tokens SET expires_at=0 WHERE id=%s", (key,))
+    assert agent.get("/api/context").status_code == 401
+
+
+def test_mandatory_generation_csrf_and_strict_token_input(signed):
+    browser, agent, _ = signed
+    payload = {"name": "Token", "scopes": ["ledger:read"]}
+    for item in (
+        {"expiresInDays": 366},
+        {"expiresInDays": True},
+        {"unknown": "private-value"},
+        {"objectId": 1, "scopes": ["preferences:write"]},
+        {"objectId": 1, "scopes": ["backups:read"]},
+    ):
+        result = browser.post(TOKEN_PATH, json={**payload, **item})
+        assert result.status_code == 422 and "private-value" not in result.text
+    assert (
+        browser.post(TOKEN_PATH, json=payload, headers={"Origin": "https://other.example.org"}).status_code == 403
+    )
+    assert browser.post(TOKEN_PATH, json=payload, headers={"X-Data-Generation": "stale"}).status_code == 409
+    issue(browser, agent, "backups:read", "ledger:write")
+    assert agent.get(B2).status_code == 200 and agent.get("/api/backup").status_code == 200
+    assert agent.post(B2 + "/job/prune").status_code == 403
+    del agent.headers["X-Data-Generation"]
+    assert agent.post("/api/objects", json={"name": "test"}).status_code == 428
+
+
+def test_docs_and_public_boundary(pg_env):
+    with TestClient(create_app(pg_env), base_url=ORIGIN) as http:
+        assert http.get("/api/me/tokens").status_code == 403
+        assert http.get("/api/context", headers={"Host": "untrusted.invalid"}).status_code == 403
+        assert http.get("/api/context", headers={"Host": "["}).status_code == 403
+        assert http.get("/docs").status_code == http.get("/swagger").status_code == 200
+        assert "validatorUrl:null" in http.get("/docs/start.js").text
+        spec = http.get("/openapi.json").json()
+        assert spec == export()
+        assert spec["components"]["securitySchemes"]["ApiToken"]["scheme"] == "bearer"
+        ids = set()
+        for path, methods in spec["paths"].items():
+            for method, op in methods.items():
+                assert op["operationId"] not in ids
+                ids.add(op["operationId"])
+                if not path.startswith("/api/"):
+                    continue
+                required = tokens.action_scope(path, method.upper())
+                assert bool(required) == (not path.startswith(TOKEN_PATH))
+                if required:
+                    assert {"ApiToken": []} in op["security"]
+                    assert op["x-token-scopes"] == ([] if required == "identity" else [required])
+                if method not in ("get", "head") and path != "/api/me/preferences":
+                    assert any(
+                        header["name"] == "X-Data-Generation" and header["required"] for header in op["parameters"]
+                    )
+        assert len(ids) >= 70
+
+
+def test_replacement_revokes_property_key_even_for_reused_ids(signed):
+    browser, agent, db = signed
+    key, _ = issue(browser, agent, "ledger:read", bound=1)
+    original = browser.get("/api/backup").content
+    preview = browser.post("/api/restore/preview", content=original, headers={"Content-Type": "application/json"})
+    assert preview.status_code == 200
+    applied = browser.post(
+        "/api/restore?confirm=replace",
+        content=original,
+        headers={"Content-Type": "application/json", "X-Restore-Preview": preview.json()["previewId"]},
+    )
+    assert applied.status_code == 200
+    assert applied.headers["X-Data-Generation"] == generation(db)
+    assert db.execute("SELECT revoked_at FROM api_tokens WHERE id=%s", (key,)).fetchone()[0] is not None
+    assert agent.get("/api/objects").status_code == 401
+
+
+def test_malformed_json_is_redacted_and_distinct_from_invalid_fields(signed):
+    browser, _, _ = signed
+    response = browser.post(
+        TOKEN_PATH, content=b'{"name":"sensitive test value",', headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 400 and response.json() == {"error": "request.invalid"}
+    assert response.headers["X-Request-ID"] and response.headers["Cache-Control"] == "private, no-store"
+    assert browser.post(TOKEN_PATH, json={"name": "missing scopes"}).status_code == 422

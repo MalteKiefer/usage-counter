@@ -2,44 +2,68 @@
 set -euo pipefail
 
 export USAGE_COUNTER_IMAGE="${1:?Pass the local image tag or pulled registry digest}"
+# Exercise the exact image's restic binary without a network or cloud credentials.
+docker run --rm --pull=never --network none --interactive "$USAGE_COUNTER_IMAGE" \
+  python - < tests/test_b2_restic.py
 
-# Test a custom port independently of the Compose deployment.
-(
-  container="$(docker run --detach --pull=never --env PORT=8081 --health-interval=1s \
-    --health-start-period=0s "$USAGE_COUNTER_IMAGE")"
-  trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
-  for _ in {1..30}; do
-    if [ "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy ]; then
-      docker exec "$container" node --input-type=module -e '
-        import assert from "node:assert/strict";
-        const base = "http://127.0.0.1:" + process.env.PORT;
-        for (const route of ["/", "/settings"]) {
-          const response = await fetch(base + route);
-          assert.equal(response.status, 200);
-          assert.match(response.headers.get("content-type") ?? "", /^text\/html/);
-          assert.ok(response.headers.has("ratelimit"));
-          await response.text();
-        }
-      '
-      exit 0
-    fi
-    sleep 1
-  done
-  docker logs "$container"
-  exit 1
-)
-
-# Exercise the shipped restic binary without a network or cloud credentials.
-docker run --rm --pull=never --network none --interactive --workdir /app/scripts \
-  "$USAGE_COUNTER_IMAGE" node --input-type=module < scripts/check-restic.js
-
-# Use disposable volumes and the same image for the app and the isolated worker.
+# Use unique disposable volumes, a synthetic password and a random loopback port.
 export COMPOSE_FILE=docker-compose.yml:docker-compose.ocr.yml:docker-compose.ci.yml
-export COMPOSE_PROJECT_NAME="usage-counter-ocr-ci-$$"
 export COMPOSE_DISABLE_ENV_FILE=1
-trap 'docker compose down --volumes' EXIT
-docker compose config --quiet
-docker compose up --detach --no-build --pull never
-address="$(docker compose port app 3001)"
+COMPOSE_PROJECT_NAME="usage-counter-ocr-ci-$(openssl rand -hex 8)"
+export COMPOSE_PROJECT_NAME
+if docker compose version >/dev/null 2>&1; then
+  compose=(docker compose)
+  export OCR_STANDALONE_COMPOSE=0
+else
+  compose=(docker-compose)
+  export OCR_STANDALONE_COMPOSE=1
+fi
+
+scratch="$(mktemp -d "$HOME/.usage-ci.XXXXXXXX")"
+export POSTGRES_PASSWORD_FILE="$scratch/password"
+cleanup() {
+  "${compose[@]}" down --volumes || true
+  rm -f "$scratch/password"
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+openssl rand -hex 32 > "$scratch/password"
+# Only our user can traverse the private directory. Both container UIDs can read the bind mount.
+chmod 0444 "$scratch/password"
+
+"${compose[@]}" config --quiet
+database_image="$("${compose[@]}" config --images db)"
+docker image inspect "$database_image" >/dev/null 2>&1 || "${compose[@]}" pull db
+if ! "${compose[@]}" up --detach --wait --wait-timeout 90 --no-build --pull never; then
+  "${compose[@]}" logs --tail=40
+  exit 1
+fi
+address="$("${compose[@]}" port app 8081)"
 [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+
+"${compose[@]}" exec -T app python - <<'PY'
+import json
+import os
+import urllib.request
+
+from backend.db import connect, database_url
+
+assert os.geteuid() == 1000
+assert os.environ["PORT"] == "8081"
+with connect(database_url(os.environ)) as db:
+    row = db.execute("SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication FROM pg_roles WHERE rolname=current_user").fetchone()
+    assert tuple(row) == ("usage", False, False, False, False)
+
+for route in ["/", "/settings", "/docs", "/docs/swagger-ui.css", "/docs/swagger-ui-bundle.js", "/openapi.json"]:
+    with urllib.request.urlopen("http://127.0.0.1:8081" + route, timeout=5) as response:
+        assert response.status == 200 and response.headers["RateLimit"]
+        content = response.read()
+        if route == "/openapi.json":
+            assert "/api/admin/b2" in json.loads(content)["paths"]
+        elif route in {"/", "/settings", "/docs"}:
+            assert response.headers.get_content_type() == "text/html"
+        else:
+            assert len(content) > 1024
+print("Verified PostgreSQL role, nondefault port, frontend routes and offline Swagger assets.")
+PY
 OCR_TEST_ORIGIN="http://$address" node scripts/check-contract-ocr.js --check-worker-restart

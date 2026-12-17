@@ -6,10 +6,15 @@ import { deflateSync } from 'node:zlib';
 const origin = process.env.OCR_TEST_ORIGIN ?? 'http://127.0.0.1:8080';
 assert.equal(new URL(origin).hostname, '127.0.0.1');
 const restart = process.argv.includes('--check-worker-restart');
+function compose(args, options) {
+  return process.env.OCR_STANDALONE_COMPOSE === '1'
+    ? execFileSync('docker-compose', args, options)
+    : execFileSync('docker', ['compose', ...args], options);
+}
 if (restart) {
-  assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^usage-counter-ocr-ci-\d+$/, 'Requires a disposable CI project');
+  assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^usage-counter-ocr-ci-[0-9a-f]{16}$/, 'Requires a disposable CI project');
   assert.equal(process.env.COMPOSE_DISABLE_ENV_FILE, '1');
-  const bound = execFileSync('docker', ['compose', 'port', 'app', '3001'], { encoding: 'utf8' }).trim();
+  const bound = compose(['port', 'app', '8081'], { encoding: 'utf8' }).trim();
   assert.equal(origin, 'http://' + bound);
   assert.ok(!process.argv.includes('--native'));
 }
@@ -66,8 +71,9 @@ function contract(price, count = 1) {
 function scan(pdfBytes) {
   const args = ['-singlefile', '-scale-to', '1600', '-gray', '-'];
   const native = process.argv.includes('--native');
-  const ppm = execFileSync(native ? 'pdftoppm' : 'docker',
-    native ? args : ['compose', 'exec', '-T', 'ocr', 'pdftoppm', ...args], { input: pdfBytes, maxBuffer: 4 * 1024 * 1024 });
+  const options = { input: pdfBytes, maxBuffer: 4 * 1024 * 1024 };
+  const ppm = native ? execFileSync('pdftoppm', args, options)
+    : compose(['exec', '-T', 'ocr', 'pdftoppm', ...args], options);
   const header = /^P5\s+(\d+)\s+(\d+)\s+255\n/.exec(ppm.subarray(0, 100).toString('ascii'));
   assert.ok(header, 'Poppler did not return a greyscale image');
   const [, width, height] = header;
@@ -104,7 +110,7 @@ const tariff = `/api/meters/${meter.id}/utility-tariff`;
 
 async function analyze(bytes, expectedPrice, { truncated = false, stopWorker = false } = {}) {
   await request(document, 'PUT', bytes);
-  if (stopWorker) execFileSync('docker', ['compose', 'stop', 'ocr']);
+  if (stopWorker) compose(['stop', 'ocr']);
   try {
     await request(ocr, 'POST', undefined, 202);
     if (stopWorker) {
@@ -112,7 +118,7 @@ async function analyze(bytes, expectedPrice, { truncated = false, stopWorker = f
       assert.equal((await request(meters))[0].utilityTariff, null);
     }
   } finally {
-    if (stopWorker) execFileSync('docker', ['compose', 'start', 'ocr']);
+    if (stopWorker) compose(['start', 'ocr']);
   }
   for (let retry = 0; retry < 60; retry++) {
     const result = await request(ocr);
@@ -140,7 +146,7 @@ await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[1] }, 409)
 const saved = await request(tariff, 'PUT', { tariff: values, ocrRevision: revisions[2] });
 assert.equal(saved.utilityTariff.pricePerUnit, 0.42);
 if (restart) {
-  const health = JSON.parse(execFileSync('docker', ['compose', 'exec', '-T', 'ocr', 'node', 'server/ocr-worker.js', '--healthcheck']));
+  const health = JSON.parse(compose(['exec', '-T', 'ocr', 'python', '-m', 'backend.ocr_worker', '--healthcheck']));
   assert.equal(health.ready, true);
   assert.equal(health.queueDepth, 0);
   assert.equal(health.failedJobs, 0);

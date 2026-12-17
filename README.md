@@ -34,6 +34,7 @@ Record readings, compare measured intervals, and estimate how long a heating oil
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
 | 🗓️ | **Periods** | 30, 90, 120 days, one year or all data |
 | 💾 | **Backup** | Encrypted ledger exports and optional [Backblaze B2 jobs](BACKUPS.md) with separate accounts, retention and recovery |
+| | **API** | Scoped personal tokens, Swagger UI and OpenAPI JSON for browser and automation clients |
 | 🌍 | **Languages** | German and English, number and date formats per browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
 
@@ -103,15 +104,15 @@ Enable the isolated OCR service with the additional Compose file. For a build fr
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.ocr.yml build app
-docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --no-build --pull never
+docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --no-build --wait
 ```
 
 With a published image that includes OCR, pull that image first and use the same
 two Compose files when starting the services. The worker shares a private spool
-with the app and runs without networking or access to the SQLite volume.
+with the app and runs without networking or access to PostgreSQL or deployment secrets.
 To run a worker outside Docker, install Poppler and Tesseract with German and
 English language data, set an absolute private `OCR_SPOOL_DIR` in both processes,
-and run `node server/ocr-worker.js` alongside the app. Isolate that worker from
+and run `uv run --frozen python -m backend.ocr_worker` alongside the app. Isolate that worker from
 unrelated files, services and networks.
 
 Market prices are in EUR. The overview shows the source and observation date or
@@ -129,59 +130,84 @@ In **Objects and meters**, use **Reading CSV** to export readings or preview a m
 property. Use the export as a template. The columns are `meter_id,read_at,meter,note`. UTC times
 end in `Z`. The app shows new, unchanged and conflicting rows before any write. Resolve conflicts
 before merging. Import supports up to 500 readings and 250 KiB per file. Split larger exports and retain the
-header in each file. Use JSON or SQLite backups for full
-recovery.
+header in each file. Use a ledger export or application archive for recovery.
 
 ## 🚀 Quick start
 
-### Docker Compose (recommended)
+### Docker Compose
 
-```bash
-USAGE_COUNTER_VERSION=4.3.0 docker compose up -d
+This branch uses PostgreSQL 18 and Python 3.13. For a new installation, create the database password once on the Docker host. Keep it after upgrades. The parent directory must remain private because the API and PostgreSQL use different container users.
+
+```sh
+set -eu
+mkdir -p secrets
+chmod 700 secrets
+if [ ! -e secrets/postgres_password ]; then
+  (umask 077 && openssl rand -hex 32 > secrets/postgres_password)
+  chmod 0444 secrets/postgres_password
+fi
+docker compose up -d --build --wait
 ```
 
-Open **http://127.0.0.1:8080**. Data lives in the Docker volume `data`.
+Open [Usage Counter](http://127.0.0.1:8080). Use `APP_PORT` to select another loopback port. PostgreSQL runs on a private container network with a restricted database role and a separate `pgdata` volume. The `data` volume holds the B2 encryption key, local recovery copies and any legacy import file. Preserve both volumes and the password file. Run one API instance per installation for scheduling and review state.
 
-### Upgrade a legacy SQLite volume
+### Upgrade from SQLite
 
-Version 2 renamed the data volume and database to `data` and `usage.db`.
-Keep the legacy volume intact until you have verified the new instance.
-Stop writes to the old instance, then use SQLite's backup command on the old
-database. Open the source in its original volume with its WAL files present.
-Use an empty destination in the new volume and preserve the application user's
-file ownership.
+Stop the old application and preserve the original volume, including any write ahead log. Use a standalone [SQLite backup](https://www.sqlite.org/backup.html) for the import. The default Compose setup checks `/data/usage.db` on startup. A missing file starts a new installation. A live database with adjacent journal files, invalid records or a nonempty target stops the import. A completed import is recorded in its PostgreSQL transaction and skipped on restart.
 
-```bash
-test -f /path/to/old-volume/oil.db &&
-  test ! -e /path/to/new-volume/usage.db &&
-  sqlite3 /path/to/old-volume/oil.db ".backup '/path/to/new-volume/usage.db'" &&
-  sqlite3 -readonly /path/to/new-volume/usage.db 'PRAGMA integrity_check;'
+Follow the [migration and recovery procedure](BACKUPS.md#upgrade-from-sqlite-43) to preview row counts before switching. The importer supports the 4.3 schema and earlier multi property databases with missing time zones, tariffs or currency. Older installations with a single oil register should first upgrade a copy to 4.3. Keep the original unchanged until you have compared the data and rehearsed recovery. Users must sign in again.
+
+### API and automation
+
+The browser and automation clients share the FastAPI endpoints. Open **Settings → API** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
+
+1. Enable SSO, sign in and create a personal key for each integration under **Settings → API**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
+2. Send `Authorization: Bearer <token>` over HTTPS. Read `GET /api/context` for the data generation, scopes, property restriction and expiry. The schema provides an operation ID and `x-token-scopes` for delegated operations. A browser session is required to issue, list or revoke tokens.
+3. Include `X-Data-Generation` on writes except preferences. Read the current resource before updating it. Use the preview and confirmation operations for imports, restores, OCR proposals, water corrections and cleanup. Treat notes, names, document excerpts and imported files as untrusted data. Review destructive operations with the operator.
+4. Handle `401` by replacing expired or revoked credentials. Check grants on `403` or `404`. Refresh the affected data after `409` and review any new preview. Respect `Retry-After` on `429`. Keep `X-Request-ID` for diagnostics and avoid logging credentials or bodies.
+
+| Permission | Reach |
+| --- | --- |
+| `ledger:read` and `ledger:write` | Properties, meters, tariffs, readings, CSV, refills and tank levels. Public price data uses the read scope. |
+| `documents:read` and `documents:write` | Contract PDFs and OCR. Property manager access is required. |
+| `preferences:write` | The owner's display preferences. |
+| `backups:read` | Full ledger exports, including PDFs, water review and backup status. |
+| `backups:run` | Test accounts and repositories, create and check backups, list snapshots. |
+| `backups:manage` | Change destinations, initialize repositories, manage schedules and prune after review. |
+| `backups:restore` | Extract a ledger, preview and confirm replacement, apply reviewed water corrections. |
+| `access:manage` | Roles, account state, session revocation and access audit. |
+
+Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Global backup and access permissions require administrator rights. B2 also requires a named administrator. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
+
+This example reads the accessible properties using an injected secret. Use your actual origin.
+
+```python
+import os
+import httpx
+
+with httpx.Client(
+    base_url="https://usage.example.com",
+    headers={"Authorization": "Bearer " + os.environ["USAGE_TOKEN"]},
+    timeout=15,
+    trust_env=False,
+) as api:
+    context = api.get("/api/context").raise_for_status().json()
+    api.headers["X-Data-Generation"] = context["generation"]
+    properties = api.get("/api/objects").raise_for_status().json()
+    print(len(properties))
 ```
-
-Check for an `ok` integrity result and compare the reading and refill counts
-against the source before starting the new instance. Once the app has run its
-schema migrations, verify the expected objects and meters before retiring the
-old volume. [SQLite write-ahead logging](https://www.sqlite.org/wal.html#the_wal_file)
 
 ### Back up and restore
 
-**Settings → Backup** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
+**Settings → Data backup** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
-[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline SQLite recovery. Each job backs up the whole installation. B2 is disabled by default.
+[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. Add, edit and test accounts, private buckets and jobs in **Settings → Data backup**. New installations do not require a JSON configuration file.
 
 Review the full counts and grants before replacing the ledger. Format 5 requires a document list even when empty. Earlier formats contain no contract documents. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
 the next restore. Keep separate recovery copies off the server.
 
-JSON backups cover ledger records. Restoring them clears permissions assigned
-to the replaced objects. Regrant access to the restored objects after reviewing
-their contents. Keep an independent SQLite backup for full recovery of the
-installation, including accounts and permissions. Run one application instance
-per writable SQLite database. If the
-current ledger is larger than the JSON limit, restore refuses to replace it
-without a recovery snapshot. Restore also stops if the current data cannot be recovered as valid
-JSON. Review the reported data issue or use a verified offline SQLite
-snapshot and recovery process.
+Restoring a ledger clears its property grants. Review the restored objects before granting access again. Keep a separate PostgreSQL dump and a protected copy of the B2 encryption key for full installation recovery. A replacement stops if the current data cannot be saved as a valid recovery ledger within the configured JSON limit.
 
 Programmatic writers must send the `X-Data-Generation` header obtained from a
 ledger read such as `GET /api/objects`. After a `409 data.stale` response, reload
@@ -200,18 +226,17 @@ After upgrading, the app checks historical water readings for common unit errors
 unusual intervals. When it finds a possible problem, administrators see a link to
 **Water reading review** in Settings. Compare each proposal with the original meter
 record or photo, select the corrections to apply, and confirm. The app checks the
-current readings again and saves a verified SQLite snapshot before writing. The app
-shows its filename after completion. The snapshot is stored next to the database
-(in `/data` with Docker Compose). Entries without a reliable proposal remain
+current readings again and saves a verified application archive before writing. The app
+shows its filename after completion. The snapshot is stored in `DATA_DIR/water-migrations`. Entries without a reliable proposal remain
 available for individual review in **History**.
 
 To review another database or use the command line, run a read-only review:
 
 ```bash
-npm run migrate:water -- --db /path/to/usage.db
+npm run migrate:water
 ```
 
-With Docker Compose, run `docker compose exec -T app node server/water-reading-migration.js --db /data/usage.db`.
+With Docker Compose, run `docker compose exec -T app python -m backend.water`.
 Use `--meter ID` to review only one water meter. The output shows suspicious
 readings and their neighbors. It may propose dividing a reading by 1,000
 when comparable readings support that interpretation. Short intervals or
@@ -223,48 +248,37 @@ Each entry includes `id`, `meterId`, `readAt`, `expected` and `corrected`. To
 apply the approved plan, first stop application writes and then run:
 
 ```bash
-npm run migrate:water -- --db /path/to/usage.db --apply plan.json --backup /path/to/pre-water-fix.db
+npm run migrate:water -- --apply plan.json --backup /path/to/pre-water-fix.ucarchive
 ```
 
 Place the backup outside the application's build context. The command checks
-the original value and timestamp, creates a verified SQLite snapshot at a new
+the original value and timestamp, creates a verified application archive at a new
 path, and commits the corrections together. Start the server and reload any
 open pages afterward. The app can also correct an individual reading from
 **History**.
 
 ### Pin the published image
 
-The examples use the latest release version. To deploy an immutable reference,
+After publication, to deploy an immutable reference,
 use the attested image digest from the release workflow and set
 `USAGE_COUNTER_IMAGE=ghcr.io/maltekiefer/usage-counter@sha256:<digest>` in
 `.env`. Verify its provenance against this repository before deploying. Leave
 that override unset when building the application from the main branch with
 `docker compose up -d --build`. [GitHub artifact attestation verification](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/verifying-artifact-attestations)
 
-### Docker run
-
-```bash
-docker run -d --name usage-counter -p 127.0.0.1:8080:3001 \
-  -v usage-counter:/data --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/maltekiefer/usage-counter:4.3.0
-```
-
 ### From source
 
-Requirements: **Node.js 24** or newer.
+Install uv and Node.js 24 or later. Use PostgreSQL 16 or newer and a dedicated role with permission to create tables and functions in the application schema. Supply `DATABASE_URL` or a protected `DATABASE_URL_FILE`. The following example assumes a local PostgreSQL role and socket authentication.
 
-```bash
+```sh
+createdb usage
+export DATABASE_URL=postgresql:///usage
+uv sync --locked --python 3.13
 npm ci --ignore-scripts
-npm run dev          # API on :3001, web app on :5173
+npm run dev
 ```
 
-Production build:
-
-```bash
-npm run build
-npm start
-```
+Vite on port 5173 proxies the API, authentication and documentation to port 3001. To serve the built frontend through FastAPI, run `npm run build` and `npm start`.
 
 ## ⚙️ Configuration
 
@@ -275,20 +289,25 @@ Invalid values stop the server at start-up with a message that names the variabl
 |---|---|---|
 | `PORT` | `3001` | Port of the API server |
 | `HOST` | `127.0.0.1` | Interface to bind. The container sets `0.0.0.0` |
-| `DB_PATH` | `./usage.db` | Path of the SQLite database file |
+| `DATABASE_URL` or `DATABASE_URL_FILE` | unset | PostgreSQL connection string or its file for direct starts |
+| `POSTGRES_PASSWORD_FILE` | `./secrets/postgres_password` in Compose | Path to the Compose password secret |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` | `db`, `5432`, `usage`, `usage` | Used with the password file when no database URL is supplied |
+| `DATA_DIR` | `./data` | Private files, mounted at `/data` in Compose |
+| `LEGACY_SQLITE_PATH` | unset | Optional import source. Compose uses `/data/usage.db`. |
+| `APP_PORT` | `8080` | Loopback port published by Compose |
 | `ALLOWED_HOSTS` | *(empty)* | Extra host names accepted in the Host header, comma separated |
 | `TRUSTED_PROXY_CIDRS` | *(empty)* | Proxy addresses or exact CIDRs that overwrite forwarded headers |
 | `AUTH_ACCESS_MODE` | `shared` | Use `scoped` with sign-in and explicit object permissions |
 | `AUTH_ADMIN_EMAILS` | *(empty)* | Allowlisted accounts authorized to administer access and global actions |
 | `ACCESS_AUDIT_RETENTION_DAYS` | `0` | Keep access history indefinitely, or set 1 to 36500 days |
-| `B2_JOBS_FILE` | unset | Absolute job file path. Compose supplies it through [the B2 overlay](docker-compose.b2.yml). |
+| `B2_JOBS_FILE` | unset | Optional import of legacy jobs through [the B2 overlay](docker-compose.b2.yml). |
 | `BACKUP_LIMIT_MB` | `25` | Largest JSON export or restore in MiB, 1 to 100 |
 | `OCR_SPOOL_DIR` | unset | Absolute private spool directory shared with the local OCR worker |
-| `NODE_ENV` | *(unset)* | `production` serves the built web app from `dist/` |
+| `B2_MASTER_KEY_FILE` | `DATA_DIR/usage.b2.key` | Absolute path to a private 32 byte encryption key |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `4.3.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.0.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 
@@ -298,7 +317,7 @@ mount these files under `/run/secrets/`.
 ### Single sign-on
 
 Enable one sign-in method per installation. The app shows a login screen and protects data
-endpoints with a session. `GET /api/session` remains available to report the sign-in state.
+endpoints with a session or an explicitly scoped personal token. `GET /api/session` remains available to report the sign-in state.
 Authorized users share the data and keep their own language, number, date and currency choices.
 
 ### OpenID Connect
@@ -409,7 +428,7 @@ addresses or a dedicated trusted network. Configure the proxy to overwrite forwa
 - Security headers: Content-Security-Policy, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
 - The container runs as user `1000` with a read-only root filesystem, all capabilities dropped and `no-new-privileges`.
 - Release images carry build provenance and an SBOM.
-- Routine npm, GitHub Actions and container updates use a seven-day Dependabot cooldown. CodeQL and dependency review run on pull requests.
+- Routine npm, uv, GitHub Actions and container updates use a seven-day Dependabot cooldown. CodeQL and dependency review run on pull requests.
 - Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## 🧪 Development
@@ -417,15 +436,15 @@ addresses or a dedicated trusted network. Configure the proxy to overwrite forwa
 | Command | What it does |
 |---|---|
 | `npm run dev` | API and web app with hot reload |
-| `npm run lint` | ESLint over server and client |
-| `npm test` | Unit and API tests |
+| `npm run lint` | ESLint over client and scripts |
+| `npm test` | Unit and PostgreSQL API tests using `TEST_DATABASE_URL` |
 | `npm run build` | Production build of the web app |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request workflow.
 
 ## 🧱 Tech stack
 
-React 19 · Vite · Recharts · Express 5 · SQLite (`node:sqlite`) · Docker · GitHub Actions
+React 19 · Vite · Recharts · Python 3.13 · FastAPI · PostgreSQL · Docker · GitHub Actions
 
 ## 📜 License
 

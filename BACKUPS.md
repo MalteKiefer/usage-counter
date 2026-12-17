@@ -1,58 +1,85 @@
-# Backblaze B2 backups
+# Backups and recovery
 
-Use **Settings → Backup** for a portable ledger export or to manage configured B2 jobs.
-B2 is optional. It requires a disk database and restic, included in the published image.
-Use one running instance per database and one writer per repository.
+Choose the recovery scope before restoring. Every option covers **all properties** in the installation. A job name, account label, bucket prefix or preview filter never limits a backup to one property.
 
-## What each job protects
+| Method | Contents | Recovery target |
+| --- | --- | --- |
+| **Settings → Data backup → Download backup** | Properties, meters, observations, refills, gauges, tariffs and contract PDFs | Replace the ledger in the running app after reviewing the preview |
+| **Backblaze B2** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from B2 in Settings, or import the entire archive offline into an empty PostgreSQL installation |
+| **Native PostgreSQL dump** | Database tables including B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
 
-Each job saves the **entire installation database**. This includes all properties, readings, contracts, PDFs, accounts, access grants, audit history and any previous recovery ledger.
-The app takes a consistent SQLite copy including committed WAL changes, clears sessions and pending logins in the copy, rebuilds it and checks integrity and foreign keys. Restic encrypts it locally before upload. No configuration files, B2 keys or repository passwords are included. Keep those separately.
+Keep a separate, protected copy of the PostgreSQL password, SSO configuration, B2 application keys, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
 
-A tenant label identifies the **destination**. It does not filter properties or provide separate user access. Anyone with decryption and read access to a repository can read every property's data. Use separate installations for unrelated customer data.
+## Upgrade from SQLite 4.3
 
-## Set up one or more destinations
-
-1. Create a private B2 bucket for each destination, or reserve distinct prefixes in a bucket. Use a lowercase S3 compatible name. Give each job a dedicated application key restricted to the intended bucket and prefix, with permission to list, read, write and delete repository objects including locks. Avoid the account master key. Use separate accounts and keys for independent destinations.
-2. Enable sign in and set `AUTH_ADMIN_EMAILS` to named addresses in `OIDC_ALLOWED_EMAILS`. Only those administrators have the B2 controls. Scheduling runs on the server independently of browser access.
-3. Copy [the two account example](b2-jobs.example.json) to `secrets/b2/jobs.json` and replace the regions, bucket names, prefixes and labels. For initial setup set `intervalHours` to `0` and `autoPrune` to `false`. Keep IDs stable because they select snapshots. The app reads the configuration at startup from a regular file. It rejects symbolic links.
-4. Provide separate files for each key ID, application key and random repository password. For example, `/run/b2/europe/key-id` maps to `secrets/b2/europe/key-id` on the host. The Compose overlay mounts only `secrets/b2` into the app, read only. Restrict directories to their owner and make the files readable by container UID 1000 only. Use regular files of up to 4096 bytes with one value and an optional final newline. No surrounding spaces. Passwords must have at least 16 characters, including four distinct characters. Keep an offline copy in a password vault. A lost repository password cannot be recovered from B2.
-5. Start with the same Compose files as usual plus the B2 overlay. To keep OCR enabled, include `-f docker-compose.ocr.yml` in the command.
+1. Stop the old application and preserve its entire data volume. Keep the original unchanged for rollback. Prepare a trusted, consistent, standalone SQLite snapshot. The importer also recognizes earlier multi property schemas without time zones, tariffs or contract documents. Use a proper SQLite backup if the old database still has a WAL. The importer refuses adjacent `-wal`, `-shm` or `-journal` files. Deleting those files can lose committed changes.
+2. Follow the [Compose setup](README.md) to create the PostgreSQL password secret at `./secrets/postgres_password`. The host variable `POSTGRES_PASSWORD_FILE` can select another file. Compose mounts the secret as `/run/secrets/postgres_password`. PostgreSQL stores its data in the separate `pgdata` volume.
+3. For automatic import, keep the old `data` volume attached to the same Compose project with the standalone file at `/data/usage.db`. Compose sets `LEGACY_SQLITE_PATH=/data/usage.db`. On startup the app checks the source, imports into an empty PostgreSQL database and records completion. Subsequent starts skip the completed import. A missing file allows a new installation to start empty. If you expect existing data, verify the mounted path and counts before accepting any writes.
+4. For a manual review, start only PostgreSQL. Run the preview **before starting the new app**. The preview initializes the destination schema and rolls back the imported records.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.b2.yml up -d
+docker compose up -d --wait db
+docker compose run --rm --no-deps app python -m backend.archive /data/usage.db
 ```
 
-For a direct installation, set `B2_JOBS_FILE` to the absolute path of the JSON file, adapt all secret paths and install restic on the service path. The endpoint is fixed to the [Backblaze S3 compatible API recommended by restic](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2).
+Check the reported counts. To commit the reviewed import, run the following commands with the same source and destination.
 
-6. In **Settings → Backup**, initialize each **empty** repository once. For an existing repository, first check access with the original password. Run a backup and a full data check. Open the snapshot preview and cancel. Rehearse the full recovery below before enabling automatic cleanup.
-7. Set each interval and retention policy, then restart the app. A scheduled job with no successful run is due at startup. The scheduler checks once a minute and serializes jobs. A failed backup waits at least an hour before automatic retry. A manual backup is possible earlier. Check the last success time for **each** job.
+```sh
+docker compose run --rm --no-deps app python -m backend.archive /data/usage.db --apply
+docker compose up -d
+```
 
-## Job settings and retention
+Check representative readings, tariffs, PDFs, grants and disabled accounts. Look for `installation.import_complete` in the logs after automatic import. Preserve the old snapshot separately so an empty replacement volume cannot accidentally reuse an outdated file. To roll back, stop the new app and use the preserved 4.3 installation. Reconcile any writes made after migration before switching back.
 
-Configure 1 to 64 jobs in a JSON array up to 128 KiB. Unknown options, duplicate IDs and overlapping paths in the same bucket prevent startup. Job configuration and secrets belong outside source control.
+## Set up encrypted Backblaze B2 jobs
 
-| Field | Meaning |
-| --- | --- |
-| `id`, `tenant` | Unique permanent job ID and optional destination label |
-| `region`, `bucket`, `prefix` | B2 region, private bucket and dedicated repository path without leading or trailing slashes |
-| `keyIdFile`, `applicationKeyFile`, `passwordFile` | Three absolute paths inside the app, independent for each job |
-| `intervalHours` | Elapsed hours since last success, 1 to 8760. Default 24. Zero means manual only. |
-| `keepLast` | Minimum recent snapshots, at least 1. Default 7. |
-| `keepDaily`, `keepWeekly`, `keepMonthly` | Additional UTC retention periods, defaults 7, 4 and 12. Zero disables a period. |
-| `autoPrune` | Default false. Enable only after verifying recovery. |
+Enable SSO and list the responsible administrators in both `AUTH_ADMIN_EMAILS` and `OIDC_ALLOWED_EMAILS`. Use a secure browser session. Run one scheduling instance per database and reserve each repository for a single job. The published image includes restic.
 
-Restic retains the union of the rules. Manual cleanup shows the full snapshot IDs scheduled for removal. Confirmation is valid for 15 minutes for that job and administrator. A changed plan requires another preview. Automated cleanup runs only after a successful backup, repository check and verification that the new snapshot is listed. It refuses to delete that snapshot. Deletion is restricted to this job's host, tag and `/usage.db` path. Reserve each repository exclusively for its job.
+1. Under **Settings → Data backup → Accounts**, choose **Connect account**. Enter a label, application key ID and application key. Saving verifies the credentials and detects the region. Use a restricted key with access to the intended destination. Allow listing the bucket and listing, reading, writing and deleting repository objects, including locks. See the [Backblaze key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
+2. Under **Buckets**, choose **Add bucket**. Link an existing private bucket by exact name or load accessible private buckets. A key restricted to a single bucket may require the exact name. Creating a private bucket on Backblaze requires `writeBuckets` and explicit confirmation. Review provider charges before creating one.
+3. Under **Jobs**, choose **Add job**. Select the bucket, a permanent job ID and a dedicated prefix such as `usage-counter/daily`. Prefixes in a bucket must be distinct and cannot contain one another. Set a unique random repository password with at least 16 characters, including four distinct characters. Keep an independent password vault copy. Start with interval `0` and automatic cleanup disabled.
+4. Under **Retention and maintenance**, initialize a new empty repository once. For an existing repository, retain its original ID, bucket, prefix and password, then use **Test repository access**. Run **Back up now**, **Run full check**, **List snapshots** and **Preview restore**. Cancel the preview and rehearse offline recovery before enabling cleanup.
 
-[Backblaze may retain hidden object versions after pruning](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2). Review bucket lifecycle, retention, recovery requirements and storage charges separately. Never expire current repository objects by age. Keep an independent protected copy in case the application credentials are compromised.
+The app encrypts saved credentials and repository passwords with AES GCM using a separate 32 byte key. On first use it can create `/data/usage.b2.key` or the absolute path configured by `B2_MASTER_KEY_FILE`. Keep this regular file owned by the service user, accessible only to that user, with no symbolic or hard links. A database dump containing B2 settings needs its matching key. The local key and a restic repository password serve different purposes.
 
-## Restore a ledger in the browser
+To rotate account credentials, supply both replacement values for the same account and test access to the linked buckets. Editing a repository password in Settings changes only the locally stored copy. **Remove locally** preserves remote buckets and snapshots. Remove dependent jobs before unregistering buckets or accounts.
 
-Select the job and snapshot. The app downloads and verifies the database in a private temporary directory and opens the standard ledger preview. No active data changes until you confirm replacement. Check the complete counts and documents. Replacement keeps the current accounts, clears property grants and saves one previous ledger. Review and reassign grants afterwards. The JSON size limits still apply. Use offline recovery for larger ledgers or to recover accounts and grants.
+For a one time import of an existing 4.3 jobs file, keep its referenced secret files available and start with `docker compose -f docker-compose.yml -f docker-compose.b2.yml up -d`. The overlay mounts `./secrets/b2` read only and sets `B2_JOBS_FILE=/run/b2/jobs.json`. Include any other required overlays. Verify the imported jobs, save the local encryption key separately and remove the import overlay on subsequent deployments. Manage later changes in Settings.
 
-## Rehearse full recovery
+### Schedule and retention
 
-Use a trusted isolated machine, a matching application version, restic and Node.js 24. Stop other writers to the repository. Supply the selected job's secrets from protected files. In this example `B2_DIR` points at the private directory of one account and the target matches the first example job. Replace the region, bucket, prefix and job ID with the actual values.
+An interval of 1 to 8760 hours schedules automatic backups. Zero keeps a job manual. A job without a prior success is due immediately. The scheduler checks once per minute, runs jobs serially and waits at least an hour between automatic attempts. Review **Last successful backup** and **Next backup** for each destination.
+
+The default policy keeps the latest 7 snapshots plus 7 daily, 4 weekly and 12 monthly snapshots. Restic retains the union of those sets using UTC. Keep at least one recent snapshot. Set an optional period to zero to disable it. Manual cleanup lists the snapshot IDs before deletion. Confirmation expires after 15 minutes and is bound to the job, administrator and reviewed plan. Automatic cleanup runs after upload, a repository check and verification that the new snapshot is listed. It refuses to delete that snapshot.
+
+Review [restic's Backblaze guidance](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2) when setting bucket lifecycle rules. Hidden versions can still occupy space after pruning. Keep an independent protected copy in case the application credentials are compromised.
+
+## Restore a ledger in Settings
+
+For a browser export, use **Encrypt and download** over HTTPS or localhost and save the password separately. The browser handles encryption and decryption locally. An unencrypted JSON download exposes all ledger data and PDFs to anyone with the file.
+
+Use **Restore backup** to select a browser file. For B2, select a job, choose **List snapshots**, check the date and ID, then choose **Preview restore**. The app verifies the downloaded archive in private staging and extracts its ledger. Review record counts, tariffs, contract documents and the number of grants that will be removed. Save a separate copy of the current ledger first.
+
+Confirmation replaces the whole ledger, **clears property grants** and keeps existing users, sessions and preferences. Reassign grants afterwards. One previous ledger remains available for download until the next replacement. A changed file, changed records or grants, or a preview older than 15 minutes requires a new review. The default JSON limit is 25 MiB, configurable with `BACKUP_LIMIT_MB`. Use offline recovery for larger ledgers or to recover accounts and grants.
+
+## Export and recover an application archive offline
+
+Use the matching application version. Configure the database through `DATABASE_URL_FILE`, `DATABASE_URL` or the PostgreSQL environment and secret used by Compose. The following commands run inside an environment with the backend installed and access to the intended database.
+
+### Create a local archive
+
+```sh
+set -eu
+umask 077
+private="$(mktemp -d)"
+python -m backend.archive --export "$private/usage.ucarchive"
+```
+
+The parent directory must belong to the service user and exclude group and other access. The destination must be new. Copy the file to protected independent storage. Confirming a water correction plan in Settings also creates a local archive under `$DATA_DIR/water-migrations/` before changing readings.
+
+### Extract one B2 snapshot
+
+Use an isolated machine with restic. Set `B2_DIR` to a protected directory containing the selected job's independently saved credentials. Replace the example region, bucket, prefix and job ID with the actual values.
 
 ```sh
 set -eu
@@ -67,21 +94,46 @@ restic --no-cache check --read-data
 restic --no-cache snapshots --host usage-counter-daily --tag usage-counter:daily --path /usage.db --json
 ```
 
-Select the full `id` of a reviewed snapshot from that list. Set `SNAPSHOT` to the ID, then extract into a new private directory.
+Set `SNAPSHOT` to the full ID of the reviewed snapshot. The repository path remains `/usage.db` across versions. Current snapshots contain a portable application archive. Older 4.3 snapshots contain a SQLite file. The importer detects the format.
 
 ```sh
-recovery="$(mktemp -d)"
-restic --no-cache dump "$SNAPSHOT" /usage.db > "$recovery/usage.db"
+private="$(mktemp -d)"
+restic --no-cache dump "$SNAPSHOT" /usage.db > "$private/usage.ucarchive"
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD_FILE RESTIC_REPOSITORY AWS_DEFAULT_REGION
-node server/check-recovery.js --db "$recovery/usage.db"
 ```
 
-The verifier opens a self contained file read only and refuses adjacent WAL, journal or shared memory files. Check the counts against the expected backup and confirm zero sessions and login states. Test a separate working copy in an isolated instance with scheduling disabled and no public access. Verify representative readings, PDFs, account status and grants, including changes made since the backup. A restored account may require disabling again. Record the date, owner, snapshot ID, data age and recovery duration.
+### Import into an empty PostgreSQL target
 
-For an approved recovery, stop writes, preserve the current volume, restore to a fresh volume with the correct ownership and start one instance with the reviewed authentication configuration. Never mix a restored database with old sidecar files. Require a new sign in. Verify access before reopening the service and reactivating jobs.
+Stop writers and point the recovery environment at a **fresh, isolated database**. Keep the original volume intact. Use only a trusted archive. A checksum detects corruption but cannot establish who supplied the file.
+
+```sh
+python -m backend.archive "$private/usage.ucarchive"
+```
+
+After reviewing the counts, commit the import with the same file.
+
+```sh
+python -m backend.archive "$private/usage.ucarchive" --apply
+```
+
+Sign in again and issue new API tokens where required. Verify readings, PDFs, correction history, disabled accounts and grants against the expected recovery point. Account changes made since the snapshot may need to be reapplied. Reconnect B2 accounts and jobs using the saved configuration and original repository passwords. Verify access before restoring schedules or reopening the service.
+
+## Keep a separate PostgreSQL dump
+
+Use the database container's [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) to capture the complete application database. Save to a new directory on a protected host volume.
+
+```sh
+set -eu
+umask 077
+out="$(mktemp -d)"
+docker compose exec -T db pg_dump --username=usage --dbname=usage --format=custom > "$out/usage.dump"
+docker compose exec -T db pg_restore --list < "$out/usage.dump"
+```
+
+Encrypt the dump before moving it off the host. Keep its matching B2 key separately and preserve deployment configuration, database roles and secrets independently. Reviewing the archive list checks the catalog only. Rehearse a full [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) into a fresh isolated database with `--exit-on-error`. Keep the app stopped while reviewing restored sessions, API tokens, accounts, job schedules and authentication configuration. Invalidate outdated credentials and prevent rehearsal jobs from contacting production repositories.
 
 ## Monitoring and limits
 
-Monitor `backup.b2`, `backup.schedule_failed` and `backup.operation` events. Alert on errors and missing successes within the agreed recovery window. A failed cleanup can coexist with a successful upload. The quick check verifies repository metadata, while the full check reads encrypted data and can incur transfer charges.
+Monitor `backup.b2`, `backup.schedule_failed`, `backup.operation_failed` and `backup.operation`. Alert on missing or overdue successes. A cleanup failure can coexist with a successful upload. Full repository checks read the encrypted data and can incur transfer charges.
 
-The adapter limits a snapshot to 1 GiB, command metadata output to 16 MiB and each restic process to 30 minutes. Allow disk space for the private plaintext copy and SQLite rebuild beside the database. Protect the volume with disk encryption. Normal completion and failures remove the staging directory. After an abrupt host shutdown, inspect any `.b2-stage-*` remnants with the service stopped and remove only confirmed abandoned copies. Keep job logs and encryption credentials separate.
+Application snapshots are limited to 1 GiB with a 128 MiB ledger limit. The restic adapter caps command metadata at 16 MiB and each process at 30 minutes. Reserve encrypted disk space for temporary plaintext archives in `DATA_DIR`. After an abrupt shutdown, inspect any `.b2-stage-*` remnants with the service stopped and remove only confirmed abandoned copies. Record the date, owner, snapshot ID, data age and recovery duration for each rehearsal.

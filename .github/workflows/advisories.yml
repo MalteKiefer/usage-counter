@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   tooling:
-    name: Audit npm packages including development tools
+    name: Audit Python and npm packages including development tools
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -22,6 +22,11 @@ jobs:
         with:
           node-version: '24'
       - run: npm audit --package-lock-only --include=dev --audit-level=high
+      - run: pipx install uv==0.13.13
+      - name: Check the Python lock against published advisories
+        run: |
+          uv export --frozen --no-emit-project -o "$RUNNER_TEMP/requirements.txt" >/dev/null
+          uvx --python 3.13 --exclude-newer '7 days' pip-audit==2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/requirements.txt"
 
   runtime:
     name: Scan the deployed image including unfixed advisories

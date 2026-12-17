@@ -37,3 +37,21 @@ b2-jobs.json
 usage-counter-backup-*.json
 usage-counter-recovery-*.json
 coverage/
+
+# Python service and local secrets
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+*.b2.key
+*.sqlite*
+*.db
+*.db-*
+
+data/
+*.ucarchive
+*.dump
+openapi.json
