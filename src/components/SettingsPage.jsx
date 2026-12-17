@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { errorText } from '../api.js';
+import { previewDate } from '../lib/format.js';
 import { useT } from '../i18n.js';
 import { CURRENCIES, DATE_ORDERS, LANGUAGES, NUMBER_LOCALES } from '../lib/locale.js';
 import { BackupPanel, MeterPanel, ObjectPanel } from './Panels.jsx';
@@ -10,9 +11,7 @@ import WaterMigration from './WaterMigration.jsx';
 import EnergySettings from './EnergySettings.jsx';
 import './SettingsPage.css';
 
-const SAMPLE_DATE = { dmy: '11.12.2026', ymd: '2026-12-11', mdy: '12/11/2026' };
-
-function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
+function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs, timeZone }) {
   const t = useT();
   const previewId = useId();
   const [saving, setSaving] = useState(false);
@@ -54,6 +53,7 @@ function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
 
   return (
     <form className="settings-appearance" onSubmit={submit} aria-busy={saving}>
+      <h2>{t('settingsPage.appearance')}</h2>
       <div className="settings-appearance-grid">
         <div className="settings-fields">
           <label className="settings-field">
@@ -85,9 +85,9 @@ function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs }) {
         </div>
 
         <aside className="settings-preview" aria-labelledby={previewId}>
-          <h2 id={previewId}>{t('settingsPage.preview')}</h2>
+          <h3 id={previewId}>{t('settingsPage.preview')}</h3>
           <dl aria-live="polite">
-            <div><dt>{t('col.date')}</dt><dd>{SAMPLE_DATE[draft.dates]}</dd></div>
+            <div><dt>{t('col.date')}</dt><dd>{previewDate(draft.dates, timeZone)}</dd></div>
             <div><dt>{t('col.meter')}</dt><dd>{decimal.format(1234.5)} m³</dd></div>
             <div><dt>{t('settingsPage.amount')}</dt><dd>{currency.format(1234.5)}</dd></div>
           </dl>
@@ -125,10 +125,11 @@ function MeterSettings({
     if (first) setFirstMeter(created);
   }
 
+  if (!object && !canCreateObject) return <p className="muted">{t('app.askForAccess')}</p>;
   const showMeterFirst = Boolean(object && (startWithMeterForm || meters?.length === 0 || firstMeter));
   const meterManagement = object && (meters ? (
     <div key="meters" className="settings-meter-block">
-      {firstMeter && onFirstMeterAdded && <div className="settings-next">
+      {firstMeter && meters.some((item) => item.id === firstMeter.id) && onFirstMeterAdded && <div className="settings-next">
         <p role="status">{t('settingsPage.firstMeterAdded', { name: firstMeter.name })}</p>
         <button type="button" className="primary" onClick={() => onFirstMeterAdded(firstMeter)}>
           {t('overview.addFirst')}
@@ -182,7 +183,15 @@ export default function SettingsPage({
   return (
     <section className="settings-page" aria-labelledby={headingId}>
       <h1 id={headingId}>{t('settings.title')}</h1>
-      <nav className="settings-nav" aria-label={t('settings.title')}>
+      <nav className="settings-nav" aria-label={t('settingsPage.section')}>
+        <label>
+          {t('settingsPage.section')}
+          <select value={activeSection} onChange={(event) => onSection(event.target.value)}>
+            {sections.map((item) => (
+              <option key={item} value={item}>{t(`settingsPage.${item}`)}</option>
+            ))}
+          </select>
+        </label>
         {sections.map((item) => (
           <button key={item} type="button" aria-current={activeSection === item ? 'page' : undefined} onClick={() => onSection(item)}>
             {t(`settingsPage.${item}`)}
@@ -190,39 +199,41 @@ export default function SettingsPage({
         ))}
       </nav>
 
-      {activeSection === 'appearance' && <AppearanceSettings prefs={prefs} draft={draft} setDraft={setDraft} onSavePrefs={onSavePrefs} />}
-      {activeSection === 'meters' && (loadingObjects ? <p className="muted" role="status">{t('app.loading')}</p> : (
-        <MeterSettings
-          key={`management:${object?.id ?? 'new'}`}
-          object={object}
-          meters={meters}
-          onSaveObject={onSaveObject}
-          onDeleteObject={onDeleteObject}
-          onAddMeter={onAddMeter}
-          onUpdateMeter={onUpdateMeter}
-          onDeleteMeter={onDeleteMeter}
-          startWithMeterForm={startWithMeterForm}
-          onFirstMeterAdded={onFirstMeterAdded}
-          canManage={canManage}
-          canCreateObject={canCreateObject}
-        />
-      ))}
-      {activeSection === 'meters' && object && <ReadingCsv key={`reading-csv:${object.id}`} object={object} canRecord={canRecord} onImported={onImported} />}
-      {activeSection === 'energy' && <EnergySettings key={`energy:${object?.id ?? 'new'}`}
-        object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
-      />}
-      {activeSection === 'backup' && <BackupPanel onRestored={onRestored} canAdminister={canAdminister} />}
-      {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
-        report={waterReview}
-        error={waterError}
-        receipt={waterReceipt}
-        stale={waterStale}
-        onRefresh={onRefreshWater}
-        onHistory={onWaterHistory}
-      />}
-      {activeSection === 'access' && <AccessSettings />}
-      {activeSection === 'api' && <ApiSettings signedIn={signedIn} objects={objects}
-        currentId={object?.id} loading={loadingObjects} stale={dataStale} />}
+      <div className="card settings-content">
+        {activeSection === 'appearance' && <AppearanceSettings timeZone={object?.time_zone} prefs={prefs} draft={draft} setDraft={setDraft} onSavePrefs={onSavePrefs} />}
+        {activeSection === 'meters' && (loadingObjects ? <p className="muted" role="status">{t('app.loading')}</p> : (
+          <MeterSettings
+            key={`management:${object?.id ?? 'new'}`}
+            object={object}
+            meters={meters}
+            onSaveObject={onSaveObject}
+            onDeleteObject={onDeleteObject}
+            onAddMeter={onAddMeter}
+            onUpdateMeter={onUpdateMeter}
+            onDeleteMeter={onDeleteMeter}
+            startWithMeterForm={startWithMeterForm}
+            onFirstMeterAdded={onFirstMeterAdded}
+            canManage={canManage}
+            canCreateObject={canCreateObject}
+          />
+        ))}
+        {activeSection === 'meters' && object && <ReadingCsv key={`reading-csv:${object.id}`} object={object} canRecord={canRecord} onImported={onImported} />}
+        {activeSection === 'energy' && <EnergySettings key={`energy:${object?.id ?? 'new'}`}
+          object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
+        />}
+        {activeSection === 'backup' && <BackupPanel onRestored={onRestored} canAdminister={canAdminister} />}
+        {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
+          report={waterReview}
+          error={waterError}
+          receipt={waterReceipt}
+          stale={waterStale}
+          onRefresh={onRefreshWater}
+          onHistory={onWaterHistory}
+        />}
+        {activeSection === 'access' && <AccessSettings />}
+        {activeSection === 'api' && <ApiSettings signedIn={signedIn} objects={objects}
+          currentId={object?.id} loading={loadingObjects} stale={dataStale} />}
+      </div>
     </section>
   );
 }

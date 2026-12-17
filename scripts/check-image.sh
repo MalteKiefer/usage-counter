@@ -7,6 +7,7 @@ docker run --rm --pull=never --network none --interactive "$USAGE_COUNTER_IMAGE"
   python - < tests/test_b2_restic.py
 
 # Use unique disposable volumes, a synthetic password and a random loopback port.
+unset PGDATA_VOLUME COMPOSE_ENV_FILES
 export COMPOSE_FILE=docker-compose.yml:docker-compose.ocr.yml:docker-compose.ci.yml
 export COMPOSE_DISABLE_ENV_FILE=1
 COMPOSE_PROJECT_NAME="usage-counter-ocr-ci-$(openssl rand -hex 8)"
@@ -22,7 +23,7 @@ fi
 scratch="$(mktemp -d "$HOME/.usage-ci.XXXXXXXX")"
 export POSTGRES_PASSWORD_FILE="$scratch/password"
 cleanup() {
-  "${compose[@]}" down --volumes || true
+  "${compose[@]}" down --volumes --rmi local || true
   rm -f "$scratch/password"
   rmdir "$scratch"
 }
@@ -33,7 +34,21 @@ chmod 0444 "$scratch/password"
 
 "${compose[@]}" config --quiet
 database_image="$("${compose[@]}" config --images db)"
-docker image inspect "$database_image" >/dev/null 2>&1 || "${compose[@]}" pull db
+"${compose[@]}" build db
+
+# Test the image's upgrade guard without mounting any host or project data.
+docker run --rm --pull=never --network none --tmpfs /var/lib/postgresql:mode=1777 "$database_image" sh -ec '
+  test "$(id -u)" != 0
+  test ! -e /usr/local/bin/gosu
+  mkdir -p /var/lib/postgresql/18/docker
+  echo 18 > /var/lib/postgresql/18/docker/PG_VERSION
+  if POSTGRES_PASSWORD=local-ci-only timeout 15 docker-entrypoint.sh postgres > /tmp/startup.log 2>&1; then
+    exit 1
+  fi
+  grep -Fq /var/lib/postgresql/18/docker /tmp/startup.log
+  test ! -e "$PGDATA/PG_VERSION"
+'
+
 if ! "${compose[@]}" up --detach --wait --wait-timeout 90 --no-build --pull never; then
   "${compose[@]}" logs --tail=40
   exit 1

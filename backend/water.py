@@ -271,7 +271,7 @@ def apply_water(request: Request, body: Plan):
         name = f"usage-counter-before-water-migration-{uuid.uuid4()}.ucarchive"
         apply_plan(request.state.db, config.database_url, body.plan, folder / name, request)
         return {"corrected": len(body.plan), "backup": name}
-    except (OSError, psycopg.Error, ValueError):
+    except OSError, psycopg.Error, ValueError:
         fail(503, "waterMigration.unavailable")
     finally:
         lock.release()
@@ -309,7 +309,7 @@ def main():
         print(json.dumps(result, indent=2, allow_nan=False))
     except (ApiError, Problem) as error:
         parser.exit(1, error.code + "\n")
-    except (OSError, psycopg.Error, ValueError):
+    except OSError, psycopg.Error, ValueError:
         parser.exit(1, "Water review failed. Check the source, correction plan and unused backup destination.\n")
 
 

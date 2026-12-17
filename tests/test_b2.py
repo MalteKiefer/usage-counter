@@ -257,6 +257,11 @@ def test_pruning_requires_fresh_plan_exact_ids_actor_and_usable_lock(api, monkey
     body = {"previewId": result["previewId"], "confirm": "prune"}
     with pytest.raises(B2Error, match="b2.previewChanged"):
         client.app.state.b2.run(db, b2_config.jobs(db)[0], "prune", body, actor=2)
+    settings = client.app.state.config.auth
+    db.execute("INSERT INTO sessions VALUES (%s,1,%s)", (auth.session_hash(settings, "other"), now_ms() + 60000))
+    client.cookies.set(settings.cookie_name, "other")
+    assert client.post(route + "prune", json=body).status_code == 409
+    client.cookies.set(settings.cookie_name, ADMIN)
     with monkeypatch.context() as expired:
         expired.setattr(b2_jobs, "now_ms", lambda: now_ms() + b2_jobs.HOUR)
         assert client.post(route + "prune", json=body).status_code == 409

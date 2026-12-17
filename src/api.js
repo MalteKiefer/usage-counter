@@ -163,6 +163,7 @@ export const runB2Job = (id, action, body = {}) => request(
 );
 
 export const fetchAccess = (before) => request('/api/admin/access' + (before ? '?before=' + before : ''));
+export const revokeAccountTokens = (id) => request(`/api/admin/users/${id}/revoke-tokens`, { method: 'POST' });
 export const revokeSessions = (id) => request(`/api/admin/users/${id}/revoke-sessions`, { method: 'POST' });
 export const setAccountDisabled = (id, disabled) => request(`/api/admin/users/${id}/disabled`, json('PUT', { disabled }));
 export const setObjectAccess = (objectId, userId, role) => request(

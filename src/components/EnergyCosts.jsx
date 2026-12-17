@@ -25,7 +25,7 @@ function MarketPrice({ price, kind, loading }) {
   );
 }
 
-function OilCosts({ price, loading, suggestedLitres, tankSize }) {
+function OilCosts({ price, loading, suggestedLitres, tankSize, lastPrice, timeZone, children }) {
   const t = useT();
   const [quantity, setQuantity] = useState(null);
   const [errorId, headingId] = [useId(), useId()];
@@ -34,16 +34,21 @@ function OilCosts({ price, loading, suggestedLitres, tankSize }) {
   const litres = ambiguous ? NaN : parseDecimalInput(quantityText);
   const invalid = !ambiguous && quantityText !== '' && (!Number.isFinite(litres) || litres <= 0 ||
     (tankSize != null && litres > tankSize));
-  const cost = !invalid && price ? estimateOilCost(litres, price.price) : null;
+  const historical = !loading && !price ? lastPrice : null;
+  const cost = invalid ? null : estimateOilCost(litres, price?.price ?? historical?.price);
   return (
     <section className="dashboard-energy" aria-labelledby={headingId}>
       <h2 id={headingId}>{t('energy.oilTitle')}</h2>
-      {cost != null && <>
-        <p className="dashboard-detail-value" aria-live="polite">{t('energy.approximate', { cost: euros(cost) })}</p>
-        <p className="dashboard-note">{t(quantity === null ? 'energy.oilSuggestedVolume' : 'energy.oilChosenVolume', {
-          volume: fmt(litres, 1),
-        })}</p>
-      </>}
+      {cost != null && <p className="dashboard-detail-value" aria-live="polite">
+        {t('energy.approximate', { cost: fmtMoney(cost, historical?.currency ?? 'EUR') })}
+      </p>}
+      {!invalid && litres > 0 && <p className="dashboard-note">{t(quantity === null ? 'energy.oilSuggestedVolume' : 'energy.oilChosenVolume', {
+        volume: fmt(litres, 3),
+      })}</p>}
+      {historical && <p className="dashboard-note">{t('energy.lastDeliveryPrice', {
+        date: fmtDateTime(historical.date, timeZone).replace(' ', '\u00a0'), price: fmt(historical.price, 4), currency: historical.currency,
+      })}</p>}
+      <MarketPrice price={price} kind="oil" loading={loading} />
       <details className="dashboard-disclosure" open={!(suggestedLitres > 0) || undefined}>
         <summary>{t('energy.oilAdjust')}</summary>
         <label className="dashboard-energy-quantity">
@@ -55,13 +60,16 @@ function OilCosts({ price, loading, suggestedLitres, tankSize }) {
         {invalid && <p id={errorId} className="dashboard-note">{t(tankSize != null ? 'energy.oilQuantityLimit' : 'energy.oilQuantityInvalid', {
           volume: fmt(tankSize, 1),
         })}</p>}
+        {quantity !== null && suggestedLitres > 0 && <button type="button" className="ghost" onClick={() => setQuantity(null)}>
+          {t('energy.useSuggestion')}
+        </button>}
       </details>
-      <MarketPrice price={price} kind="oil" loading={loading} />
+      {children}
     </section>
   );
 }
 
-function GasCosts({ price, loading, tariff, intervals, timeZone, canManage, onTariffs }) {
+function GasCosts({ price, loading, tariff, intervals, timeZone, canManage, onTariffs, children }) {
   const t = useT();
   const headingId = useId();
   const estimate = tariff && estimateGasCost(intervals, tariff, timeZone);
@@ -87,6 +95,7 @@ function GasCosts({ price, loading, tariff, intervals, timeZone, canManage, onTa
       {canManage && onTariffs && <button type="button" className="ghost" onClick={onTariffs}>{t('energy.manageTariff')}</button>}
       <MarketPrice price={price} kind="gas" loading={loading} />
       {Number.isFinite(compared) && <p className="dashboard-note">{t('energy.gasComparison', { cost: euros(compared) })}</p>}
+      {children}
     </section>
   );
 }
@@ -130,7 +139,7 @@ function UtilityCosts({ meter, intervals, timeZone, unit, hasGarden, canManage, 
   );
 }
 
-function MarketCosts({ meter, intervals, timeZone, canManage, onTariffs, suggestedLitres }) {
+function MarketCosts({ meter, intervals, timeZone, canManage, onTariffs, suggestedLitres, lastPrice }) {
   const t = useT();
   const [prices, setPrices] = useState(null);
   const [refresh, setRefresh] = useState(0);
@@ -168,16 +177,17 @@ function MarketCosts({ meter, intervals, timeZone, canManage, onTariffs, suggest
     };
   }, [refresh]);
 
-  return <>
-    {meter.kind === 'oil'
-      ? <OilCosts price={prices?.oil} loading={prices === null} suggestedLitres={suggestedLitres} tankSize={meter.tank_size} />
-      : <GasCosts price={prices?.gas} loading={prices === null} tariff={meter.gasTariff} intervals={intervals}
-        timeZone={timeZone} canManage={canManage} onTariffs={onTariffs} />}
-    <button className="ghost" type="button" disabled={busy || prices === null} onClick={() => {
+  const refreshButton = (
+    <button className="ghost price-refresh" type="button" disabled={busy || prices === null} onClick={() => {
       setBusy(true);
       setRefresh((value) => value + 1);
     }}>{t(busy ? 'energy.loading' : 'energy.refresh')}</button>
-  </>;
+  );
+  return meter.kind === 'oil'
+    ? <OilCosts price={prices?.oil} loading={prices === null} suggestedLitres={suggestedLitres}
+        tankSize={meter.tank_size} lastPrice={lastPrice} timeZone={timeZone}>{refreshButton}</OilCosts>
+    : <GasCosts price={prices?.gas} loading={prices === null} tariff={meter.gasTariff} intervals={intervals}
+        timeZone={timeZone} canManage={canManage} onTariffs={onTariffs}>{refreshButton}</GasCosts>;
 }
 
 export default function EnergyCosts(props) {

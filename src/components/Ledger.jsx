@@ -31,7 +31,7 @@ export default function Ledger({ tabs, onDelete, onCorrectReading, headingId, ti
                   className={tab.id === item.id ? 'active' : ''}
                   onClick={() => setActive(item.id)}
                 >
-                  {item.label} ({fmt(item.rows.length, 0)})
+                  {item.label} <span>{fmt(item.rows.length, 0)}</span>
                 </button>
               ))}
             </div>
@@ -51,12 +51,14 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
   const canCorrect = tab.endpoint === 'readings' && Boolean(onCorrectReading);
   const showActions = canCorrect || Boolean(onDelete);
   const summaryKey = tab.endpoint === 'readings' ? 'meter' : tab.endpoint === 'refills' ? 'amount' : 'level';
-  const summaryColumn = tab.columns.find((column) => column.key === summaryKey);
   const columns = useMemo(() => tab.columns.map((column) => ({
     ...column,
     label: t(column.label),
     text: (row) => (column.text ?? column.render)(row, t),
   })), [tab.columns, t]);
+  const summaryColumn = columns.find((column) => column.key === summaryKey);
+  const extraColumn = columns.find((column) => column.key === 'usage' || column.key === 'price');
+  const detailColumns = columns.filter((column) => column.key !== 'date' && column !== summaryColumn);
   const table = useDataTable(tab.rows, columns, {
     initialSort: { key: 'date', direction: 'desc' },
     onChange: () => setPage(0),
@@ -107,7 +109,12 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
           </tbody>
         </table>
       </div>
-      <div className="ledger-cards">
+      <div className={extraColumn ? 'ledger-cards has-extra' : 'ledger-cards'}>
+        {rows.length > 0 && <div className="ledger-card-head" aria-hidden="true">
+          <span>{t('col.date')}</span>
+          <span>{summaryColumn.label}</span>
+          {extraColumn && <span className="ledger-extra">{extraColumn.label}</span>}
+        </div>}
         {rows.map((row) => {
           const date = row.read_at ?? row.filled_at;
           const timestamp = fmtDateTime(date, timeZone);
@@ -115,12 +122,15 @@ function LedgerTable({ tab, onDelete, onCorrectReading, timeZone, t }) {
             <details key={row.id} className="ledger-card">
               <summary>
                 <time dateTime={date}>{timestamp}</time>
-                <strong>{summaryColumn?.render(row, t)}</strong>
+                <strong><span className="visually-hidden">{summaryColumn.label} </span>{summaryColumn.render(row, t)}</strong>
+                {extraColumn && <span className="ledger-extra">
+                  <span className="visually-hidden">{extraColumn.label} </span>{extraColumn.render(row, t)}
+                </span>}
               </summary>
               <dl className="ledger-card-values">
-                {columns.slice(1).map((column) => (
-                  <div key={column.key}>
-                    <dt>{column.label}</dt><dd>{column.render(row, t) ?? '—'}</dd>
+                {detailColumns.map((column) => (
+                  <div key={column.key} className={column === extraColumn ? 'ledger-extra-detail' : undefined}>
+                    <dt>{column.label}</dt><dd>{column.render(row, t) || '—'}</dd>
                   </div>
                 ))}
               </dl>
@@ -162,7 +172,7 @@ function EntryActions({ row, date, onEdit, onDelete, t }) {
   return (
     <div className="ledger-entry-actions">
       {onEdit && <button type="button" className="ghost" aria-label={t('ledger.correctAt', { date })} onClick={() => onEdit(row)}>
-        {t('ledger.correct')}
+        {t('meter.edit')}
       </button>}
       {onDelete && <button type="button" className="ledger-delete" aria-label={t('surface.deleteEntry', { date })} onClick={onDelete}>
         {t('common.delete')}

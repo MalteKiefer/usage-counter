@@ -14,11 +14,11 @@ concurrency:
 jobs:
   lint-and-test:
     name: lint-and-test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     services:
       db:
-        image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+        image: postgres:19-alpine@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
         env:
           POSTGRES_USER: usage
           POSTGRES_DB: usage_test
@@ -36,10 +36,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26.15.0'
           cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.3'
       - run: pipx install uv==0.13.13
-      - run: uv sync --locked --python 3.13
+      - run: uv sync --locked --python 3.15.3
       - run: uv run --frozen ruff check backend tests
       - run: uv run --frozen ruff format --check backend tests
       - run: uv run --frozen python -m backend.openapi > "$RUNNER_TEMP/openapi.json"
@@ -53,7 +56,7 @@ jobs:
 
   image:
     name: image
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -61,6 +64,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
       - name: Lint Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
@@ -70,6 +77,16 @@ jobs:
         run: docker build --pull --tag usage-counter:ci .
       - name: Check image health, frontend routing and isolated OCR
         run: bash scripts/check-image.sh usage-counter:ci
+      - name: Build PostgreSQL runtime for scanning
+        run: docker build --pull --tag usage-counter-db:ci ./postgres
+      - name: Scan PostgreSQL runtime
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: 'v0.77.0'
+          image-ref: usage-counter-db:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -81,7 +98,7 @@ jobs:
 
   workflows:
     name: workflows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read

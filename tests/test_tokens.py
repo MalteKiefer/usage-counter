@@ -208,3 +208,91 @@ def test_malformed_json_is_redacted_and_distinct_from_invalid_fields(signed):
     assert response.status_code == 400 and response.json() == {"error": "request.invalid"}
     assert response.headers["X-Request-ID"] and response.headers["Cache-Control"] == "private, no-store"
     assert browser.post(TOKEN_PATH, json={"name": "missing scopes"}).status_code == 422
+
+
+def test_delegation_catalog_matches_schema_and_rejects_unlisted_operations():
+    schema = export()["paths"]
+    for path, methods in tokens.OPERATIONS.items():
+        assert set(methods) == {method.upper() for method in schema[path]}
+        for scope in methods.values():
+            assert scope in (*tokens.USER_SCOPES, *tokens.ADMIN_SCOPES, "identity")
+    assert tokens.action_scope("/api/meters/1/contract-document/ocr", "POST") == "documents:write"
+    assert tokens.action_scope("/api/meters/1/contract-document/new", "GET") is None
+    assert tokens.action_scope("/api/admin/b2/demo/check", "PUT") is None
+    assert tokens.action_scope("/api/admin/access/new", "GET") is None
+    assert tokens.action_scope("/api/objects", "DELETE") is None
+
+
+def test_only_named_administrators_can_delegate_admin_actions(signed):
+    browser, agent, _db = signed
+    issue(browser, agent, "backups:read")
+    settings = browser.app.state.config.auth
+    settings.admin_emails.clear()
+    available = browser.get(TOKEN_PATH).json()["availableScopes"]
+    assert set(available) == set(tokens.USER_SCOPES)
+    assert agent.get("/api/backup").status_code == 403
+    assert browser.post(TOKEN_PATH, json={"name": "Test", "scopes": ["access:manage"]}).status_code == 403
+    assert browser.post("/api/admin/users/1/revoke-tokens").status_code == 403
+
+
+def test_admin_revokes_only_target_keys_and_keeps_sessions_and_grants(signed):
+    browser, agent, _db = signed
+    cookie = browser.app.state.config.auth.cookie_name
+    _, admin_secret = issue(browser, agent, "ledger:read")
+    browser.cookies.set(cookie, "one")
+    for _ in range(2):
+        issue(browser, agent, "ledger:read", bound=1)
+    revoke = "/api/admin/users/2/revoke-tokens"
+    assert browser.post(revoke).status_code == 403
+    browser.cookies.set(cookie, "admin")
+    assert browser.get("/api/admin/access").json()["users"][1]["activeTokens"] == 2
+    assert browser.post(revoke).status_code == browser.post(revoke).status_code == 204
+    access = browser.get("/api/admin/access").json()
+    assert [u["activeTokens"] for u in access["users"]] == [1, 0]
+    assert [event["subject_id"] for event in access["audit"] if event["action"] == "revoke_account_tokens"] == [2]
+    assert agent.get("/api/objects").status_code == 401
+    assert agent.get("/api/objects", headers={"Authorization": "Bearer " + admin_secret}).status_code == 200
+    browser.cookies.set(cookie, "one")
+    assert [o["id"] for o in browser.get("/api/objects").json()] == [1]
+
+
+def test_preview_is_bound_to_one_credential(signed):
+    browser, agent, db = signed
+    issue(browser, agent, "ledger:write", "backups:restore")
+    url = "/api/objects/1/readings/import"
+    rows = [{"meter_id": 1, "meter": 5, "read_at": "2025-01-01T10:00"}]
+    preview = agent.post(url + "/preview", json={"rows": rows}).json()
+    merge = {"rows": rows, "confirm": "merge", "previewId": preview["previewId"]}
+    assert browser.post(url, json=merge).status_code == 409
+    assert agent.post(url, json=merge).status_code == 200
+    original = browser.get("/api/backup").content
+    headers = {"Content-Type": "application/json"}
+    restore = browser.post("/api/restore/preview", content=original, headers=headers)
+    headers["X-Restore-Preview"] = restore.json()["previewId"]
+    settings = browser.app.state.config.auth
+    db.execute("INSERT INTO sessions VALUES (%s,1,%s)", (auth.session_hash(settings, "other"), now_ms() + 60000))
+    browser.cookies.set(settings.cookie_name, "other")
+    for http in (agent, browser):
+        assert http.post("/api/restore?confirm=replace", content=original, headers=headers).status_code == 409
+
+
+def test_large_requests_are_checked_before_reserving_upload_capacity(signed, monkeypatch):
+    from backend import gateway
+
+    browser, _agent, _db = signed
+    execute = gateway._check_upload
+    outcomes = []
+
+    def preflight(request, config):
+        try:
+            execute(request, config)
+        finally:
+            assert request.state.db is None
+            outcomes.append(request.scope["path"])
+
+    monkeypatch.setattr(gateway, "_check_upload", preflight)
+    browser.cookies.set(browser.app.state.config.auth.cookie_name, "one")
+    assert browser.post("/api/restore/preview", json={}).status_code == 403
+    doc = "/api/meters/1/contract-document"
+    assert browser.put(doc, content=b"", headers={"Content-Type": "application/pdf"}).status_code == 404
+    assert outcomes == ["/api/restore/preview", doc]

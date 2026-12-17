@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from . import rules
+from .auth import review_principal
 from .core import audit, fail, generation, require_access, transaction
 from .ledger import BrowserZone, ReadingCreate, get_property
 from .rules import ID, Problem
@@ -115,7 +116,7 @@ def csv_action(request, object_id, body, time_zone, merge):
         require_access(request, "object", object_id, "recorder")
         prop = get_property(db, object_id)
         now = rules.reading_wall_now(prop["time_zone"] or time_zone)
-        result, rows = classify(db, prop, body.rows, now, (request.state.user or {}).get("id"))
+        result, rows = classify(db, prop, body.rows, now, review_principal(request))
         if merge:
             if not re.fullmatch(r"[a-f0-9]{64}", body.previewId):
                 raise Problem("csv.previewRequired")

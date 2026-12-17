@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # Multi-platform image indexes. Keep Dependabot's seven day cooldown.
-ARG PYTHON_IMAGE=python:3.13-alpine3.25@sha256:87f4d9a392eadb3a39dc97fbed5a9cc78656c84b3d9b90661ec819ac16aa44c5
+ARG PYTHON_IMAGE=python:3.15-alpine3.25@sha256:48c53a5a356e3f955049f568808a1497e3d2fed2db1f792b6525218e3bf7d8c7
 
-FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS web
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -31,7 +31,7 @@ WORKDIR /app
 # Run only distribution packages from the pinned Alpine release branch.
 # hadolint ignore=DL3018
 RUN apk add --no-cache restic tzdata font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng \
- && rm -rf /usr/local/lib/python3.13/site-packages/pip* /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip* \
+ && rm -rf /usr/local/lib/python3.15/site-packages/pip* /usr/local/lib/python3.15/ensurepip /usr/local/bin/pip* \
  && mkdir -p /data /ocr-spool \
  && chown 1000:1000 /data /ocr-spool \
  && chmod 0700 /data /ocr-spool

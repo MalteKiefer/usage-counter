@@ -84,7 +84,7 @@ def work(root):
                 ).encode()
                 if len(body) <= queue.RESULT_LIMIT:
                     payload = body
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except OSError, ValueError, subprocess.SubprocessError:
             logging.getLogger(__name__).warning("ocr.extraction_failed")
         try:
             queue.write(job / "result.json", payload)
@@ -121,7 +121,7 @@ def main():
     if "--healthcheck" in sys.argv:
         try:
             result = health(root)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             result = {"ready": False, "error": "queue_unavailable"}
         print(json.dumps(result))
         return 0 if result["ready"] else 1
@@ -134,7 +134,7 @@ def main():
         try:
             queue.write(root / queue.HEARTBEAT, b"")
             work(root)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             logging.getLogger(__name__).warning("ocr.queue_unavailable")
         time.sleep(1)
 

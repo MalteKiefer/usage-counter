@@ -206,6 +206,7 @@ function Main({ user, auth }) {
   const canManage = !scoped || user?.admin || object?.role === 'manager';
   const canRecord = canManage || object?.role === 'recorder';
   const canCreateObject = !auth.enabled || Boolean(user?.admin);
+  const canStart = object ? canManage : canCreateObject;
   const canBackup = !auth.enabled || Boolean(user?.admin);
   const canCheckWater = canBackup && objects !== null;
   useEffect(() => {
@@ -425,17 +426,14 @@ function Main({ user, auth }) {
               <img src="/icons/droplet.svg" width="26" height="26" alt="" />
               {t('app.title')}
             </a>
-            <label className="object-picker">
-              <span>{t('object.label')}</span>
-              <select
-                value={objectId ?? ''}
-                onChange={(event) => setObjectId(Number(event.target.value))}
-                disabled={!objects?.length}
-              >
-                {!objects?.length && <option value="">{t('nav.noObject')}</option>}
-                {objects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
+            {objects?.length > 0 && (
+              <label className="object-picker">
+                <span>{t('object.label')}</span>
+                <select value={objectId ?? ''} onChange={(event) => setObjectId(Number(event.target.value))}>
+                  {objects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+            )}
             <nav className="app-nav" aria-label={t('nav.title')}>
               {NAVIGATION.map((item) => (
                 <a
@@ -520,9 +518,9 @@ function Main({ user, auth }) {
               />
             ) : meter ? (
               <MeterView
-                key={meter.id}
                 meter={meter}
                 meters={data.meters}
+                onSelectMeter={setMeterId}
                 readings={data.readings}
                 refills={data.refills}
                 tankLevels={data.levels}
@@ -545,12 +543,21 @@ function Main({ user, auth }) {
                 {!error && (!objects || (object && !data)) ? (
                   <p className="muted" role="status">{t('app.loading')}</p>
                 ) : objects && (!object || data) && (
-                  <>
-                    <p className="muted">{t(object ? 'app.noMeter' : 'app.noObject')}</p>
-                    {(object ? canManage : canCreateObject) && <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
-                      {t(object ? 'meter.create' : 'object.new')}
-                    </a>}
-                  </>
+                  <div className="card setup-guide">
+                    <img src="/icons/gauge.svg" width="46" height="46" alt="" />
+                    <h2>{t(object ? 'app.noMeter' : 'app.noObject', { name: object?.name })}</h2>
+                    <p className="muted">{canStart
+                      ? t(object ? 'app.addMeterHint' : 'app.addPropertyHint')
+                      : t(object ? 'app.askForMeter' : 'app.askForAccess')}</p>
+                    {canStart && <div className="inline">
+                      <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                        {t(object ? 'meter.create' : 'object.create')}
+                      </a>
+                      {!object && canBackup && <a href={PATHS['settings-backup']} onClick={(event) => followLink(event, 'settings-backup')}>
+                        {t('backup.restore')}
+                      </a>}
+                    </div>}
+                  </div>
                 )}
               </section>
             )}

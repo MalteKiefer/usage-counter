@@ -40,7 +40,9 @@ updates:
         patterns: ['github/codeql-action*']
 
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /postgres
     schedule:
       interval: weekly
       day: monday

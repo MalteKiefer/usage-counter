@@ -13,7 +13,7 @@ from typing import Literal
 from urllib.parse import urlencode
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
-import httpx
+import httpx2
 from fastapi import APIRouter, Request
 from lxml import etree
 from pydantic import BaseModel, Field
@@ -68,7 +68,7 @@ class Prices(BaseModel):
 async def download(url, transport):
     async with (
         asyncio.timeout(TIMEOUT),
-        httpx.AsyncClient(
+        httpx2.AsyncClient(
             transport=transport,
             timeout=TIMEOUT,
             trust_env=False,
@@ -175,12 +175,18 @@ def oil_price(data, now):
         raise ValueError("German oil series unavailable")
     price = cells[headings[0] + germany[0]]
     serial = cells["A2"]
-    if not isinstance(serial, float) or not serial.is_integer() or not isinstance(price, float):
-        raise ValueError("Invalid publication date or price")
-    props = book.find(NS + "workbookPr")
-    alternate = props is not None and props.get("date1904") in ("1", "true")
-    epoch = datetime(1904, 1, 1, tzinfo=UTC) if alternate else datetime(1899, 12, 30, tzinfo=UTC)
-    date = epoch + timedelta(days=int(serial))
+    if not isinstance(price, float) or not math.isfinite(price) or price <= 0:
+        raise ValueError("Invalid oil price")
+    # The bulletin uses either an ISO calendar date or an Excel day number.
+    if isinstance(serial, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", serial):
+        date = datetime.fromisoformat(serial).replace(tzinfo=UTC)
+    elif isinstance(serial, float) and serial.is_integer() and 0 <= serial < 3_000_000:
+        props = book.find(NS + "workbookPr")
+        alternate = props is not None and props.get("date1904") in ("1", "true")
+        epoch = datetime(1904, 1, 1, tzinfo=UTC) if alternate else datetime(1899, 12, 30, tzinfo=UTC)
+        date = epoch + timedelta(days=int(serial))
+    else:
+        raise ValueError("Invalid publication date")
     day = int(date.timestamp() * 1000)
     if date.year < 2000 or day > now:
         raise ValueError("Unexpected oil publication period")
@@ -251,7 +257,7 @@ class Feed:
                     self.last_success = now()
                     self.next_attempt = self.last_success + REFRESH
                 except (
-                    httpx.HTTPError,
+                    httpx2.HTTPError,
                     OSError,
                     BadZipFile,
                     zlib.error,

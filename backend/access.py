@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
-from .core import audit, fail, require_admin, transaction
+from .core import audit, fail, now_ms, require_admin, transaction
 from .rules import MAX_ID, valid_id
 
 router = APIRouter(prefix="/api/admin", tags=["Access management"])
@@ -33,6 +33,7 @@ class Account(BaseModel):
     disabled: bool
     admin: bool
     canDisable: bool
+    activeTokens: int
 
 
 class Grant(GrantRequest):
@@ -108,11 +109,13 @@ def access(request: Request, before: str | None = None):
     users = []
     for row in db.execute(
         """
-        SELECT u.id, u.name, u.email, d.user_id IS NOT NULL AS disabled
+        SELECT u.id, u.name, u.email, d.user_id IS NOT NULL AS disabled,
+            (SELECT count(*) FROM api_tokens t WHERE t.user_id=u.id AND t.revoked_at IS NULL
+             AND t.expires_at>%s) AS "activeTokens"
         FROM users u LEFT JOIN disabled_accounts d ON u.id = d.user_id
         WHERE u.issuer = %s ORDER BY u.email, u.id
     """,
-        (issuer,),
+        (now_ms(), issuer),
     ):
         named = row["email"] in config.admin_emails
         users.append(
@@ -215,6 +218,23 @@ def revoke_sessions(request: Request, user_id: int):
         _account(request, user_id)
         db.execute("DELETE FROM sessions WHERE user_id=%s", (user_id,))
         audit(request, "revoke_sessions", subject_id=user_id)
+    return Response(status_code=204)
+
+
+@router.post("/users/{user_id}/revoke-tokens", status_code=204)
+def revoke_tokens(request: Request, user_id: int):
+    """Retire all API tokens of one account without ending sessions or changing property roles."""
+    _admin(request)
+    require_admin(request, named=True)
+    db = request.state.db
+    with transaction(db):
+        _account(request, user_id)
+        now = now_ms()
+        if db.execute(
+            "UPDATE api_tokens SET revoked_at=%s WHERE user_id=%s AND revoked_at IS NULL AND expires_at>%s",
+            (now, user_id, now),
+        ).rowcount:
+            audit(request, "revoke_account_tokens", subject_id=user_id)
     return Response(status_code=204)
 
 

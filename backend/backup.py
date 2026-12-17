@@ -18,6 +18,7 @@ from pydantic import BaseModel, RootModel, SkipValidation
 from starlette.concurrency import run_in_threadpool
 
 from . import rules
+from .auth import review_principal
 from .core import audit, fail, generation, now_ms, reauthorize, require_admin, rotate_generation, transaction
 from .db import reset_sequences
 from .ledger import (
@@ -363,9 +364,7 @@ def counts(data, *, review=False):
 
 def signature(request, current, digest, expires):
     db = request.state.db
-    owner = (request.state.user or {}).get("id")
-    token = (request.state.token or {}).get("id")
-    key = hmac.new(PREVIEW_KEY, encode([expires, owner, token, digest, generation(db)]), "sha256")
+    key = hmac.new(PREVIEW_KEY, encode([expires, review_principal(request), digest, generation(db)]), "sha256")
     # Omit only the changing export timestamp. The ledger has stable row and field ordering.
     key.update(memoryview(current)[current.index(b',"data":') :])
     grants = 0

@@ -271,7 +271,7 @@ def _verify(config, root, now):
             verified = XMLVerifier().verify(
                 root, x509_cert=cert, id_attribute="ID", expect_config=SIGNATURE_POLICY
             )
-        except (SignXMLException, ValueError, etree.LxmlError):
+        except SignXMLException, ValueError, etree.LxmlError:
             continue
         signed = verified.signed_xml
         if signed is not None and signed.tag == P + "Response" and signed.get("ID") == root.get("ID"):
@@ -301,7 +301,7 @@ def email(config, encoded, request_id, now=None):
     now = time.time() if now is None else now
     try:
         data = base64.b64decode(encoded, validate=True)
-    except (ValueError, binascii.Error):
+    except ValueError, binascii.Error:
         raise InvalidResponse("saml_encoding_invalid") from None
     try:
         root = _xml(data)

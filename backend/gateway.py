@@ -17,7 +17,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
 from . import auth, tokens
-from .core import ApiError, check_generation, fail, generation
+from .core import ApiError, check_generation, fail, generation, require_access, require_admin
 from .db import connect
 
 logger = logging.getLogger(__name__)
@@ -56,10 +56,10 @@ def _client(request, config):
         return raw
 
 
-def _size(path, config):
-    if path in {"/api/restore", "/api/restore/preview"}:
+def _size(path, method, config):
+    if method == "POST" and path in {"/api/restore", "/api/restore/preview"}:
         return config.backup_limit
-    if path.endswith("/contract-document"):
+    if method == "PUT" and re.fullmatch(r"/api/meters/[0-9]{1,16}/contract-document", path):
         return min(2 * 1024 * 1024, config.backup_limit // 2)
     if "/readings/import" in path:
         return 512 * 1024
@@ -132,6 +132,23 @@ def _identify(request, config):
         fail(401, "auth.required")
     check_generation(request)
     request.state.generation = generation(db)
+
+
+def _check_upload(request, config):
+    """Check permissions before buffering a large upload. Release the connection while waiting for bytes."""
+    try:
+        _identify(request, config)
+        path = request.scope["path"]
+        if path.endswith("/contract-document"):
+            require_access(request, "meter", int(path.split("/")[3]), "manager")
+        else:
+            require_admin(request)
+    finally:
+        db = getattr(request.state, "db", None)
+        if db is not None:
+            db.request = None
+            db.close()
+            request.state.db = None
 
 
 class Gateway:
@@ -241,17 +258,12 @@ class Gateway:
             _origin(request, config)
             if request.headers.get("content-encoding", "identity").lower() != "identity":
                 fail(415, "request.invalid")
-            maximum = _size(path, config)
+            maximum = _size(path, request.method, config)
             length = request.headers.get("content-length", "0")
             if not length.isascii() or not length.isdigit() or len(length) > 10:
                 fail(400, "request.invalid")
             if int(length) > maximum:
                 fail(413, "request.invalid")
-            if maximum > 1024 * 1024:
-                if self.large >= 3 or (maximum > 2 * 1024 * 1024 and self.large):
-                    fail(429, "restore.busy")
-                self.large += 1
-                large = True
             if (
                 config.auth.enabled
                 and path.startswith("/api/")
@@ -259,6 +271,13 @@ class Gateway:
                 and ("authorization" not in request.headers and config.auth.cookie_name not in request.cookies)
             ):
                 fail(401, "auth.required")
+            if maximum > 1024 * 1024:
+                if config.auth.enabled:
+                    await run_in_threadpool(_check_upload, request, config)
+                if self.large >= 3 or (maximum > 2 * 1024 * 1024 and self.large):
+                    fail(429, "restore.busy")
+                self.large += 1
+                large = True
             body = bytearray()
             async with asyncio.timeout(60):
                 async for data in request.stream():

@@ -4,7 +4,7 @@ Choose the recovery scope before restoring. Every option covers **all properties
 
 | Method | Contents | Recovery target |
 | --- | --- | --- |
-| **Settings → Data backup → Download backup** | Properties, meters, observations, refills, gauges, tariffs and contract PDFs | Replace the ledger in the running app after reviewing the preview |
+| **Settings → Backups → Download backup** | Properties, meters, observations, refills, gauges, tariffs and contract PDFs | Replace the ledger in the running app after reviewing the preview |
 | **Backblaze B2** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from B2 in Settings, or import the entire archive offline into an empty PostgreSQL installation |
 | **Native PostgreSQL dump** | Database tables including B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
 
@@ -35,7 +35,7 @@ Check representative readings, tariffs, PDFs, grants and disabled accounts. Look
 
 Enable SSO and list the responsible administrators in both `AUTH_ADMIN_EMAILS` and `OIDC_ALLOWED_EMAILS`. Use a secure browser session. Run one scheduling instance per database and reserve each repository for a single job. The published image includes restic.
 
-1. Under **Settings → Data backup → Accounts**, choose **Connect account**. Enter a label, application key ID and application key. Saving verifies the credentials and detects the region. Use a restricted key with access to the intended destination. Allow listing the bucket and listing, reading, writing and deleting repository objects, including locks. See the [Backblaze key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
+1. Under **Settings → Backups → Accounts**, choose **Connect account**. Enter a label, application key ID and application key. Saving verifies the credentials and detects the region. Use a restricted key with access to the intended destination. Allow listing the bucket and listing, reading, writing and deleting repository objects, including locks. See the [Backblaze key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
 2. Under **Buckets**, choose **Add bucket**. Link an existing private bucket by exact name or load accessible private buckets. A key restricted to a single bucket may require the exact name. Creating a private bucket on Backblaze requires `writeBuckets` and explicit confirmation. Review provider charges before creating one.
 3. Under **Jobs**, choose **Add job**. Select the bucket, a permanent job ID and a dedicated prefix such as `usage-counter/daily`. Prefixes in a bucket must be distinct and cannot contain one another. Set a unique random repository password with at least 16 characters, including four distinct characters. Keep an independent password vault copy. Start with interval `0` and automatic cleanup disabled.
 4. Under **Retention and maintenance**, initialize a new empty repository once. For an existing repository, retain its original ID, bucket, prefix and password, then use **Test repository access**. Run **Back up now**, **Run full check**, **List snapshots** and **Preview restore**. Cancel the preview and rehearse offline recovery before enabling cleanup.
@@ -131,6 +131,32 @@ docker compose exec -T db pg_restore --list < "$out/usage.dump"
 ```
 
 Encrypt the dump before moving it off the host. Keep its matching B2 key separately and preserve deployment configuration, database roles and secrets independently. Reviewing the archive list checks the catalog only. Rehearse a full [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) into a fresh isolated database with `--exit-on-error`. Keep the app stopped while reviewing restored sessions, API tokens, accounts, job schedules and authentication configuration. Invalidate outdated credentials and prevent rehearsal jobs from contacting production repositories.
+
+## Upgrade PostgreSQL 18 to 19
+
+This procedure applies to the dedicated Compose installation. Follow the [PostgreSQL major upgrade guidance](https://www.postgresql.org/docs/19/upgrading.html) for other installations. Keep the existing Compose project name, app data volume and secrets throughout. Stop all writers on the old version, including external clients. Stop the OCR service too if enabled.
+
+```sh
+docker compose stop app
+```
+
+Create and inspect a [private database dump](#keep-a-separate-postgresql-dump) while the old database is still running. Record the original volume name, table counts, latest observations and sequence values. Keep a copy of the previous release and configuration. Stop the old database. Switch to the new Compose files with their matching `postgres/` folder. Choose a **new, unused volume** and persist its name in `.env`, for example `PGDATA_VOLUME=usage-counter_pgdata19`. Never point a fresh installation at an existing unrelated volume. Compose intentionally refuses an incompatible old cluster.
+
+Start only the new database and restore the trusted dump. Use `out` from the previous step. The new image initializes the restricted database role.
+
+```sh
+set -eu
+docker compose build db
+docker compose up -d --wait --no-deps db
+docker compose exec -T db pg_restore --username=usage --dbname=usage \
+  --no-owner --no-acl --exit-on-error --single-transaction < "$out/usage.dump"
+docker compose exec -T db psql -U usage -d usage -c \
+  'SELECT (SELECT count(*) FROM objects), (SELECT count(*) FROM meters), (SELECT count(*) FROM readings)'
+```
+
+Verify the full contents, including contracts, account access, settings, sequence values and scheduled jobs. On failure, leave writers stopped. To roll back before new writes, select the old volume with the **old** release and its matching configuration. Preserve both copies if any new writes have occurred and reconcile changes before rollback. Once verification succeeds, start the matching app and optional worker. **Keep the new volume selection for all future starts.** Never use `docker compose down -v` during this migration.
+
+When reviewing an import, restore or manual prune operation, keep the same session or API key until confirmation. Start a new preview after signing in again or switching credentials.
 
 ## Monitoring and limits
 

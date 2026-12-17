@@ -3,7 +3,7 @@
 # 🔥 Usage Counter
 
 **Self-hosted tracker for heating oil, gas, water, power, pellets and split firewood.**
-Record readings, compare measured intervals, and estimate how long a heating oil tank will last.
+See how much you used, what it may cost and when to refill. Keep readings, tariffs and contract PDFs together for each property.
 
 [![CI](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/MalteKiefer/usage-counter/actions/workflows/codeql.yml/badge.svg)](https://github.com/MalteKiefer/usage-counter/actions/workflows/codeql.yml)
@@ -45,16 +45,16 @@ clock reading. Set the property's time zone to enable UTC entry for future obser
 Period totals use complete intervals between readings and show their actual dates. For properties
 with a time zone, daily rates use elapsed duration.
 
-Use the sidebar to switch between Overview, Meters, History and Settings. In Settings, use
-Appearance to preview language, number, date and currency formats before saving,
-`Objects and meters` to manage properties and their meters, and Backup to export or restore data. The JSON
+Use **Overview** to compare measured use with the daily average, open the last reading in **History** or switch from a line chart to a table. **Meters** shows each register and its last observation. Choose a meter to record a new value. The mobile history shows compact rows with details, sorting and filters.
+
+In **Settings**, use **Language and formats** to preview display preferences, **Properties and meters** to manage properties and **Backups** to export or restore data. The JSON
 backup excludes accounts, sessions and display preferences. When a physical meter is replaced,
 create a separate meter and record its starting value. Keep the old meter for its history.
 
 Use ungrouped amounts when editing readings or deliveries. If an entry such as `2.500` has two interpretations, choose the intended value before saving. Water readings keep their cubic metre decimal convention. A first property time zone assignment checks existing timestamps and meter order. Resolve reported conflicts before retrying. Renaming a property can leave its time zone unset.
 
 Refill prices keep the currency entered with the transaction. Existing refill prices use EUR.
-Appearance settings determine the default currency for a new refill.
+Language and format settings determine the default currency for a new refill.
 
 Oil levels distinguish recorded gauge values, refill anchors, estimates based on counter readings
 and projections based on the observed daily rate. The app shows the last observed tank level
@@ -66,8 +66,8 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
 - **Heating oil:** Choose a delivery volume in the oil overview. The estimate uses the
   German average consumer price including taxes from the European Commission's
   [Weekly Oil Bulletin](https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en).
-  Local offers may vary with delivery location, volume, and conditions.
-- **Natural gas:** In **Settings → Prices and tariffs**, select a meter without an LPG
+  If the feed has no quote, the app can estimate from the last paid delivery for that meter. It shows the original currency, date and source. An old purchase price is only a guide. Local offers vary by location and quantity.
+- **Natural gas:** In **Settings → Tariffs and contracts**, select a meter without an LPG
   tank and enter the gross tariff price per kWh, annual base charge, effective date,
   calorific value, and condition number from the gas bill. The app converts measured
   cubic metres to kWh and adds the base charge in proportion to the measured period.
@@ -79,7 +79,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   uses the published unit price without adding another base charge.
 
 - **Power, drinking water and wood fuels:** Choose the primary meter under
-  **Settings → Prices and tariffs**. Enter the gross price per unit, annual base
+  **Settings → Tariffs and contracts**. Enter the gross price per unit, annual base
   charge and effective date. Water also accepts separate wastewater rates and base
   charges. The volume charge for drinking water uses the full measured supply.
   Wastewater uses household use when all linked garden readings match the measured
@@ -93,7 +93,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
 
 #### Local recognition for contract PDFs
 
-In **Settings → Prices and tariffs**, upload a PDF and choose **Recognize tariff from PDF**.
+In **Settings → Tariffs and contracts**, upload a PDF and choose **Recognize tariff from PDF**.
 The worker starts with the existing text and uses Tesseract for scanned pages.
 Suggestions show the matching document excerpt. Select the values to copy into the
 tariff form, review the complete form, and save it explicitly. The PDF stays unchanged.
@@ -103,7 +103,7 @@ contract terms. Manually enter any values the app could not reliably recognize.
 Enable the isolated OCR service with the additional Compose file. For a build from source:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ocr.yml build app
+docker compose -f docker-compose.yml -f docker-compose.ocr.yml build db app
 docker compose -f docker-compose.yml -f docker-compose.ocr.yml up -d --no-build --wait
 ```
 
@@ -136,7 +136,7 @@ header in each file. Use a ledger export or application archive for recovery.
 
 ### Docker Compose
 
-This branch uses PostgreSQL 18 and Python 3.13. For a new installation, create the database password once on the Docker host. Keep it after upgrades. The parent directory must remain private because the API and PostgreSQL use different container users.
+This branch uses PostgreSQL 19 and Python 3.15. Keep the `postgres/` folder with the Compose files. **For an existing PostgreSQL 18 installation, follow the [major upgrade procedure](BACKUPS.md#upgrade-postgresql-18-to-19) before starting version 19.** For a new installation, create the database password once on the Docker host. Keep it after upgrades. The parent directory must remain private because the API and PostgreSQL use different container users.
 
 ```sh
 set -eu
@@ -159,10 +159,10 @@ Follow the [migration and recovery procedure](BACKUPS.md#upgrade-from-sqlite-43)
 
 ### API and automation
 
-The browser and automation clients share the FastAPI endpoints. Open **Settings → API** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
+The browser and automation clients share the FastAPI endpoints. Open **Settings → API and keys** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
 
-1. Enable SSO, sign in and create a personal key for each integration under **Settings → API**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
-2. Send `Authorization: Bearer <token>` over HTTPS. Read `GET /api/context` for the data generation, scopes, property restriction and expiry. The schema provides an operation ID and `x-token-scopes` for delegated operations. A browser session is required to issue, list or revoke tokens.
+1. Enable SSO, sign in and create a personal key for each integration under **Settings → API and keys**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
+2. Send `Authorization: Bearer <token>` over HTTPS. Read `GET /api/context` for the data generation, scopes, property restriction and expiry. The schema provides an operation ID and `x-token-scopes` for delegated operations. Personal key management requires a browser session. A named administrator can also revoke all keys of an account through **Settings → Access** or `POST /api/admin/users/{user_id}/revoke-tokens`.
 3. Include `X-Data-Generation` on writes except preferences. Read the current resource before updating it. Use the preview and confirmation operations for imports, restores, OCR proposals, water corrections and cleanup. Treat notes, names, document excerpts and imported files as untrusted data. Review destructive operations with the operator.
 4. Handle `401` by replacing expired or revoked credentials. Check grants on `403` or `404`. Refresh the affected data after `409` and review any new preview. Respect `Retry-After` on `429`. Keep `X-Request-ID` for diagnostics and avoid logging credentials or bodies.
 
@@ -175,17 +175,17 @@ The browser and automation clients share the FastAPI endpoints. Open **Settings 
 | `backups:run` | Test accounts and repositories, create and check backups, list snapshots. |
 | `backups:manage` | Change destinations, initialize repositories, manage schedules and prune after review. |
 | `backups:restore` | Extract a ledger, preview and confirm replacement, apply reviewed water corrections. |
-| `access:manage` | Roles, account state, session revocation and access audit. |
+| `access:manage` | Roles, account state, account wide token and session revocation, and access audit. |
 
-Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Global backup and access permissions require administrator rights. B2 also requires a named administrator. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
+Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Delegating backup and access permissions requires a named administrator in `AUTH_ADMIN_EMAILS`. Review and confirm imports, restores and pruning with the same session or API key. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
 
 This example reads the accessible properties using an injected secret. Use your actual origin.
 
 ```python
 import os
-import httpx
+import httpx2
 
-with httpx.Client(
+with httpx2.Client(
     base_url="https://usage.example.com",
     headers={"Authorization": "Bearer " + os.environ["USAGE_TOKEN"]},
     timeout=15,
@@ -268,12 +268,12 @@ that override unset when building the application from the main branch with
 
 ### From source
 
-Install uv and Node.js 24 or later. Use PostgreSQL 16 or newer and a dedicated role with permission to create tables and functions in the application schema. Supply `DATABASE_URL` or a protected `DATABASE_URL_FILE`. The following example assumes a local PostgreSQL role and socket authentication.
+Install uv and Node.js 26 or later. Use PostgreSQL 16 or newer and a dedicated role with permission to create tables and functions in the application schema. Supply `DATABASE_URL` or a protected `DATABASE_URL_FILE`. The following example assumes a local PostgreSQL role and socket authentication.
 
 ```sh
 createdb usage
 export DATABASE_URL=postgresql:///usage
-uv sync --locked --python 3.13
+uv sync --locked --python 3.15
 npm ci --ignore-scripts
 npm run dev
 ```
@@ -292,6 +292,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `DATABASE_URL` or `DATABASE_URL_FILE` | unset | PostgreSQL connection string or its file for direct starts |
 | `POSTGRES_PASSWORD_FILE` | `./secrets/postgres_password` in Compose | Path to the Compose password secret |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` | `db`, `5432`, `usage`, `usage` | Used with the password file when no database URL is supplied |
+| `PGDATA_VOLUME` | Compose project default | Persistent database volume. Override only during a planned migration. |
 | `DATA_DIR` | `./data` | Private files, mounted at `/data` in Compose |
 | `LEGACY_SQLITE_PATH` | unset | Optional import source. Compose uses `/data/usage.db`. |
 | `APP_PORT` | `8080` | Loopback port published by Compose |
@@ -444,7 +445,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request workflow.
 
 ## 🧱 Tech stack
 
-React 19 · Vite · Recharts · Python 3.13 · FastAPI · PostgreSQL · Docker · GitHub Actions
+React 19 · Vite · Recharts · Python 3.15 · FastAPI · PostgreSQL · Docker · GitHub Actions
 
 ## 📜 License
 

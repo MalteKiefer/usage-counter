@@ -53,7 +53,24 @@ export function TableTools({ table, mobileSort = false }) {
   return (
     <div className="table-tools">
       <details>
-        <summary>{filterCount ? t('table.filtersActive', { count: fmt(filterCount, 0) }) : t('table.filters')}</summary>
+        <summary>
+          <span className="table-filter-label">{t('table.filters')}</span>
+          {mobileSort && <span className="table-sort-label">{t('table.sortAndFilter')}</span>}
+          {filterCount > 0 && ` (${fmt(filterCount, 0)})`}
+        </summary>
+        {mobileSort && <div className="table-mobile-sort">
+          <label htmlFor={sortId}>{t('table.sort')}</label>
+          <select id={sortId} value={table.sort?.key ?? ''} onChange={(event) => table.setSort(event.target.value
+            ? { key: event.target.value, direction: 'asc' } : null)}>
+            <option value="">{t('table.originalOrder')}</option>
+            {table.columns.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+          </select>
+          <button type="button" className="ghost" disabled={!table.sort}
+            aria-label={t('table.flipSort', { direction: t(table.sort?.direction === 'desc' ? 'table.descending' : 'table.ascending').toLowerCase() })}
+            onClick={() => table.setSort({ ...table.sort, direction: table.sort.direction === 'asc' ? 'desc' : 'asc' })}>
+            {t(table.sort?.direction === 'desc' ? 'table.descending' : 'table.ascending')}
+          </button>
+        </div>}
         <div className="table-filter-fields">
           {table.columns.map(({ key, label }) => (
             <label key={key}>
@@ -64,19 +81,6 @@ export function TableTools({ table, mobileSort = false }) {
           ))}
         </div>
       </details>
-      {mobileSort && <div className="table-mobile-sort">
-        <label htmlFor={sortId}>{t('table.sort')}</label>
-        <select id={sortId} value={table.sort?.key ?? ''} onChange={(event) => table.setSort(event.target.value
-          ? { key: event.target.value, direction: 'asc' } : null)}>
-          <option value="">{t('table.originalOrder')}</option>
-          {table.columns.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-        </select>
-        <button type="button" className="ghost" disabled={!table.sort}
-          aria-label={t('table.flipSort', { direction: t(table.sort?.direction === 'desc' ? 'table.descending' : 'table.ascending').toLowerCase() })}
-          onClick={() => table.setSort({ ...table.sort, direction: table.sort.direction === 'asc' ? 'desc' : 'asc' })}>
-          {t(table.sort?.direction === 'desc' ? 'table.descending' : 'table.ascending')}
-        </button>
-      </div>}
       {filterCount > 0 && <div className="table-filter-status">
         <span role="status">{t('table.matchCount', { count: fmt(table.rows.length, 0), total: fmt(table.total, 0) })}</span>
         <button type="button" className="ghost" onClick={table.clearFilters}>{t('table.clearFilters')}</button>

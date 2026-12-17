@@ -6,7 +6,7 @@ import uvicorn
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # Keep HTTP request URLs and OIDC discovery details out of operational logs.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     uvicorn.run(
         "backend.main:create_app",
         factory=True,

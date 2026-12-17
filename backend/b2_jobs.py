@@ -63,7 +63,7 @@ class Service:
             job = min(due, key=lambda j: j["nextRun"])
             self.run(db, job, "backup", {})
 
-    def run(self, db, job, action, body, actor=None, authorize=lambda: None):
+    def run(self, db, job, action, body, actor=None, authorize=lambda: None, *, reviewer=None):
         require(action in ACTIONS)
         job_id = job["id"]
         previous = _previous(db, job)
@@ -115,14 +115,15 @@ class Service:
             elif action == "prune-preview":
                 ids = repository.prune()
                 preview = uuid4().hex
-                self.plans[job_id] = (preview, actor, now_ms() + HOUR // 4, ids)
+                self.plans[job_id] = (preview, reviewer, now_ms() + HOUR // 4, ids)
                 return {"ids": ids, "previewId": preview}
             elif action == "prune":
                 plan = self.plans.get(job_id)
                 require(
                     plan
                     and plan[0] == body.get("previewId")
-                    and plan[1] == actor
+                    and reviewer is not None
+                    and plan[1] == reviewer
                     and now_ms() < plan[2]
                     and body.get("confirm") == "prune",
                     "b2.previewChanged",

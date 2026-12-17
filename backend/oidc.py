@@ -7,7 +7,7 @@ import re
 import secrets
 from urllib.parse import quote_plus, urlencode, urlsplit
 
-import httpx
+import httpx2
 import jwt
 
 GOOGLE_ISSUER = "https://accounts.google.com"
@@ -20,8 +20,8 @@ class LoginError(Exception):
 
 PROVIDER_ERRORS = (
     LoginError,
-    httpx.HTTPError,
-    httpx.InvalidURL,
+    httpx2.HTTPError,
+    httpx2.InvalidURL,
     jwt.PyJWTError,
     ValueError,
     TypeError,
@@ -57,7 +57,7 @@ def b64(value):
 
 def _read(url, **options):
     with (
-        httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client,
+        httpx2.Client(timeout=5, follow_redirects=False, trust_env=False) as client,
         client.stream("POST" if "data" in options else "GET", url, **options) as response,
     ):
         if response.status_code != 200:
@@ -173,9 +173,9 @@ def exchange(config, discovery, code, login):
     try:
         tokens = _json(discovery["token_endpoint"], data=data, **options)
         return _verify(config, discovery, tokens, login["nonce"])
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         raise LoginError("oidc_provider_timeout") from None
-    except (jwt.ExpiredSignatureError, jwt.ImmatureSignatureError, jwt.InvalidIssuedAtError):
+    except jwt.ExpiredSignatureError, jwt.ImmatureSignatureError, jwt.InvalidIssuedAtError:
         raise LoginError("oidc_token_timestamp_rejected") from None
     except jwt.InvalidSignatureError:
         raise LoginError("oidc_signature_invalid") from None

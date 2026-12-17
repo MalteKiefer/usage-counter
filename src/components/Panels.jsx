@@ -53,7 +53,7 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
       <form className="form" onSubmit={submit}>
         <label>
           {t('object.name')}
-          <input type="text" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} required />
+          <input type="text" maxLength={100} placeholder={t('object.nameExample')} value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
         <label>
           {t('object.timeZone')}
@@ -63,7 +63,7 @@ export function ObjectPanel({ object, onSave, onDelete, onClose, showHeading = t
             <option value="UTC" />
             {Intl.supportedValuesOf('timeZone').map((zone) => <option key={zone} value={zone} />)}
           </datalist>}
-          <span className="muted small">{t(object && !object.time_zone ? 'object.legacyTimeZoneHint' : 'object.timeZoneHint')}</span>
+          {!object?.time_zone && <span className="muted small">{t(object ? 'object.legacyTimeZoneHint' : 'object.timeZoneHint')}</span>}
         </label>
         {error && <div className="banner error" role="alert">{error}</div>}
         <div className="inline">
@@ -187,8 +187,9 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
 
   return (
     <section className="card panel">
-      <h2>{t('meter.manage')}</h2>
-      <ul className="meter-list">
+      <h2>{t(!onAdd ? 'nav.meters' : meters.length ? 'meter.manage' : 'meter.add')}</h2>
+      {!meters.length && !onAdd && <p className="muted">{t('app.askForMeter')}</p>}
+      {meters.length > 0 && <ul className="meter-list">
         {meters.map((m) =>
           editing?.id === m.id ? (
             <li key={m.id}>
@@ -256,15 +257,17 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
                 {m.sub_of != null && <span className="muted small"> · {nameOf(m.sub_of)}</span>}
               </span>
               {(onUpdate || onDelete) && <span className="row-actions">
-                {onUpdate && <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>{t('meter.edit')}</button>}
-                {onDelete && <button className="icon danger" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => remove(m)} disabled={busy}>
-                  ✕
+                {onUpdate && <button className="ghost" onClick={() => startEdit(m)} disabled={busy}>
+                  {t('meter.edit')}<span className="visually-hidden"> {m.name}</span>
+                </button>}
+                {onDelete && <button className="ghost danger-text" onClick={() => remove(m)} disabled={busy}>
+                  {t('common.delete')}<span className="visually-hidden"> {m.name}</span>
                 </button>}
               </span>}
             </li>
           ),
         )}
-      </ul>
+      </ul>}
       {onAdd && <form className="form" onSubmit={submit}>
         <div className="grid-2">
           <label>
@@ -277,7 +280,7 @@ export function MeterPanel({ meters, onAdd, onUpdate, onDelete }) {
           </label>
           <label>
             {t('meter.name')}
-            <input type="text" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} required />
+            <input type="text" maxLength={100} placeholder={t(`kind.${kind}`)} value={name} onChange={(e) => setName(e.target.value)} required />
           </label>
         </div>
         {SERIAL_KINDS.includes(kind) && (

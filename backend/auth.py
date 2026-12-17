@@ -141,7 +141,7 @@ def configure(env):
     if path := env.get("OIDC_CLIENT_SECRET_FILE"):
         try:
             secret = Path(path).read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeError):
+        except OSError, UnicodeError:
             raise ValueError("OIDC_CLIENT_SECRET_FILE must be readable") from None
     scopes = env.get("OIDC_SCOPES", "openid profile email")
     if oidc_enabled:
@@ -287,6 +287,17 @@ def _cookie(request, name):
     return values[0] if len(values) == 1 and values[0] else None
 
 
+def review_principal(request):
+    """Bind confirmations to one credential. Never put this value in logs or responses."""
+    user = request.state.user
+    if not user:
+        return None
+    if request.state.token:
+        return (user["id"], "token", request.state.token["id"])
+    config = request.app.state.config.auth
+    return (user["id"], "session", session_hash(config, _cookie(request, config.cookie_name)))
+
+
 def load_user(request):
     config = request.app.state.config.auth
     token = _cookie(request, config.cookie_name) if config.enabled else None
@@ -321,7 +332,7 @@ def _stored_prefs(raw):
             if stored.get("numbers") == "en":
                 stored.setdefault("locale", "en-US")
             return Preferences.model_validate({**default, **stored}).model_dump()
-    except (ValidationError, TypeError, ValueError, RecursionError):
+    except ValidationError, TypeError, ValueError, RecursionError:
         pass
     return default
 
@@ -456,7 +467,7 @@ def login(request: Request):
                     session_hash(config, previous) if previous else None,
                 ),
             )
-    except (psycopg.Error, ValueError, AttributeError):
+    except psycopg.Error, ValueError, AttributeError:
         return _failure(config, "saml_request_failed" if config.saml else "oidc_request_failed", "start")
     response = RedirectResponse(location, status_code=302, headers={"Cache-Control": "no-store"})
     if config.secure and not config.saml:
@@ -643,7 +654,7 @@ def _finish_saml(request, config, state, response):
         email = saml.email(config.saml, response, record["nonce"])
     except saml.InvalidResponse as error:
         result = _failure(config, str(error))
-    except (ValueError, TypeError, KeyError, OverflowError, AttributeError):
+    except ValueError, TypeError, KeyError, OverflowError, AttributeError:
         result = _failure(config, "saml_assertion_validation_failed")
     else:
         result = _start(request, config, record, sub=email, email=email, name=email)

@@ -123,7 +123,7 @@ class Vault:
             else:
                 cipher.decrypt(probe[0][:12], probe[0][12:], b"usage-counter:b2:key:v1")
             return cipher
-        except (OSError, InvalidTag, ValueError):
+        except OSError, InvalidTag, ValueError:
             raise B2Error("b2.secret") from None
 
     def seal(self, db, purpose, value):
@@ -134,7 +134,7 @@ class Vault:
     def open(self, db, purpose, blob):
         try:
             return json.loads(self._cipher(db).decrypt(blob[:12], blob[12:], ("b2:v1:" + purpose).encode()))
-        except (InvalidTag, ValueError):
+        except InvalidTag, ValueError:
             raise B2Error("b2.secret") from None
 
     def account(self, db, account_id):

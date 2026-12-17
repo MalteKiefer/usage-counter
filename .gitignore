@@ -54,4 +54,8 @@ htmlcov/
 data/
 *.ucarchive
 *.dump
+pgdata/
+*.sql.gz
+*.sql.zst
+.pgpass
 openapi.json

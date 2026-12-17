@@ -256,7 +256,7 @@ def migrate_legacy(db, dsn, source):
         return
     try:
         counts = import_archive(dsn, path, apply=True)
-    except (ValueError, TypeError, KeyError, OSError, psycopg.Error, sqlite3.Error, backup.Problem, ApiError):
+    except ValueError, TypeError, KeyError, OSError, psycopg.Error, sqlite3.Error, backup.Problem, ApiError:
         raise RuntimeError(
             "Legacy import rejected. Stop the old app, provide a standalone 4.3 SQLite snapshot without WAL or journal files and check that PostgreSQL is empty."
         ) from None

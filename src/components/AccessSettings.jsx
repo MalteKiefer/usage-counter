@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { errorText, fetchAccess, revokeSessions, setAccountDisabled, setObjectAccess } from '../api.js';
+import { errorText, fetchAccess, revokeAccountTokens, revokeSessions, setAccountDisabled, setObjectAccess } from '../api.js';
 import { useT } from '../i18n.js';
 import { confirm } from './ConfirmDialog.jsx';
 
@@ -78,6 +78,12 @@ export default function AccessSettings() {
                 await change(() => revokeSessions(account.id));
               }
             }}>{t('access.revoke')}</button>
+            {!access.allAdmins && account.activeTokens > 0 && <button type="button" className="ghost danger"
+              disabled={busy} onClick={async () => {
+                if (await confirm(t('access.tokensQuestion', { name: account.email, count: account.activeTokens }))) {
+                  await change(() => revokeAccountTokens(account.id));
+                }
+              }}>{t('access.tokens', { count: account.activeTokens })}</button>}
             {account.canDisable && <button type="button" className="ghost" disabled={busy} onClick={async () => {
               if (account.disabled || await confirm(t('access.disableQuestion', { name: account.name }))) {
                 await change(() => setAccountDisabled(account.id, !account.disabled));

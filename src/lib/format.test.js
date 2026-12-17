@@ -2,10 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NUMBER_LOCALES } from './locale.js';
 import { fmt, formatDecimalInput, parseDecimalInput, parseQuantity, parseWaterReading, quantityChoices, separators } from './format.js';
-import { fmtDateTime, fmtMonth, fmtShortDate, fmtMoney, nowLocalInput, parseNumber, setFormatPrefs, unitText, weekdayLabel } from './format.js';
+import { previewDate, fmtDateTime, fmtMonth, fmtShortDate, fmtMoney, nowLocalInput, parseNumber, setFormatPrefs, unitText, weekdayLabel } from './format.js';
 
 const german = { locale: 'de-DE', dates: 'dmy', currency: 'EUR' };
 const english = { locale: 'en-US', dates: 'ymd', currency: 'USD' };
+
+test('settings preview follows the property day and the pending date order', () => {
+  const midnight = new Date('2026-12-31T23:30:00Z');
+  assert.equal(previewDate('dmy', 'Europe/Berlin', midnight), '01.01.2027');
+  assert.equal(previewDate('ymd', 'America/New_York', midnight), '2026-12-31');
+  assert.equal(previewDate('mdy', 'America/New_York', midnight), '12/31/2026');
+});
 
 test('meter edits, tank settings and delivery examples round trip without grouping', () => {
   for (const locale of NUMBER_LOCALES) {

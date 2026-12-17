@@ -148,6 +148,53 @@
 
 .ledger {
   min-width: 0;
+  container: ledger / inline-size;
+}
+
+.ledger .tabs {
+  gap: 5px;
+}
+
+.ledger .tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 11px;
+  border-color: transparent;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ledger .tabs button span {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--forest);
+  background: #ecf1eb;
+  padding: 0.1rem 0.4rem;
+  border-radius: 1rem;
+}
+
+.ledger .tabs button.active {
+  background: var(--forest);
+  color: white;
+}
+
+.ledger .tabs button.active span {
+  background: var(--lime);
+}
+
+.ledger .table-tools {
+  margin-block: 0 0.8rem;
+}
+
+.ledger .table-tools summary {
+  padding-block: 0.55rem;
+  font-size: 0.9rem;
 }
 
 .ledger-table {
@@ -156,7 +203,7 @@
 }
 
 .ledger-table th {
-  background: var(--accent-soft);
+  background: #edf4eb;
   color: var(--text);
   font-size: 0.82rem;
   font-weight: 600;
@@ -166,6 +213,11 @@
 
 .ledger-table td {
   font-variant-numeric: tabular-nums;
+}
+
+.ledger-table td:nth-child(2) {
+  color: var(--forest);
+  font-weight: 650;
 }
 
 .ledger-table tbody tr:last-child td {
@@ -217,30 +269,34 @@
 .login {
   display: grid;
   justify-items: start;
-  gap: 16px;
-  max-width: 26rem;
-  margin: 12vh auto 0;
+  gap: 14px;
+  width: min(28rem, calc(100% - 32px));
+  margin: clamp(32px, 12vh, 128px) auto;
+  padding: clamp(22px, 5vw, 36px);
 }
 
 .login .login-brand {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 0 0 4px;
-  color: var(--text);
-  font-weight: 650;
+  margin-block-end: 10px;
+  color: var(--forest);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
 }
 
-.login > h1,
-.login > p {
-  margin: 0;
+.login h1 {
+  font-size: 2rem;
+}
+
+.login .primary {
+  width: 100%;
+  min-height: 46px;
+  margin-block-start: 6px;
 }
 
 @media (max-width: 480px) {
-  .login {
-    margin: 8vh 16px 0;
-  }
-
   .ledger-pagination {
     justify-content: space-between;
   }
@@ -257,36 +313,85 @@
   display: none;
 }
 
-@media (max-width: 680px) {
+@container ledger (max-width: 60rem) {
   .ledger-table {
     display: none;
   }
 
   .ledger-cards {
     display: block;
+    --summary-columns: minmax(0, 1.2fr) minmax(0, 1fr) 0.75rem;
+    font-variant-numeric: tabular-nums;
+    border-block-end: 1px solid var(--border);
   }
 
   .ledger-card + .ledger-card {
     border-block-start: 1px solid var(--border);
   }
 
+  .ledger-card-head,
+  .ledger-card summary {
+    display: grid;
+    grid-template-columns: var(--summary-columns);
+    gap: 0.65rem;
+    align-items: center;
+    text-align: end;
+    padding: 0.85rem 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .ledger-card-head {
+    background: #edf4eb;
+    color: var(--forest);
+    border-radius: 0.45rem;
+    font-size: 0.82rem;
+    font-weight: 650;
+  }
+
+  .ledger-card-head :first-child,
+  .ledger-card time {
+    text-align: start;
+  }
+
   .ledger-card summary {
     color: var(--text);
-    padding-block: 0.85rem;
+    list-style: none;
     cursor: pointer;
   }
 
+  .ledger-card summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ledger-card summary::after {
+    content: "";
+    justify-self: center;
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: translateY(-2px) rotate(45deg);
+  }
+
+  .ledger-card[open] summary::after {
+    transform: translateY(2px) rotate(225deg);
+  }
+
+  .ledger-card[open],
+  .ledger-card summary:hover {
+    background: #f7faf6;
+  }
+
   .ledger-card summary strong {
-    display: block;
-    margin-inline-start: 1.15rem;
-    margin-block-start: 0.25rem;
+    color: var(--forest);
+    font-weight: 650;
   }
 
   .ledger-card-values {
     display: grid;
     gap: 0.4rem;
-    margin: 0;
-    padding-block-end: 0.65rem;
+    font-size: 0.88rem;
+    padding: 0 0.75rem 0.85rem;
   }
 
   .ledger-card-values > div {
@@ -302,8 +407,57 @@
     text-align: end;
   }
 
+  .ledger-card-values dt {
+    color: var(--muted);
+  }
+
   .ledger-card .ledger-entry-actions {
-    margin-block-end: 0.65rem;
+    padding: 0 0.75rem 0.85rem;
+  }
+}
+
+@container ledger (30rem < width <= 60rem) {
+  .ledger-cards.has-extra {
+    --summary-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)) 0.75rem;
+  }
+
+  .ledger-card-values .ledger-extra-detail {
+    display: none;
+  }
+}
+
+@container ledger (max-width: 30rem) {
+  .ledger-extra {
+    display: none;
+  }
+
+  .ledger-card-head,
+  .ledger-card summary {
+    padding-inline: 0.4rem;
+    font-size: 0.85rem;
+  }
+
+  .ledger-head .tabs {
+    width: 100%;
+  }
+
+  .ledger .tabs button {
+    flex: 1 1 4.5rem;
+    min-width: 0;
+    padding-inline: 5px;
+    font-size: 0.82rem;
+  }
+}
+
+@container ledger (max-width: 24rem) {
+  .ledger .tabs button {
+    padding-inline: 1px;
+    font-size: 0.78rem;
+  }
+
+  .ledger .tabs button span {
+    position: absolute;
+    clip-path: inset(50%);
   }
 }
 

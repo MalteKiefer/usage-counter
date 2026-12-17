@@ -4,14 +4,14 @@ Thanks for your interest. Bug reports and pull requests are welcome.
 
 ## Development setup
 
-Use Node.js 24 or later, uv, Python 3.13 and PostgreSQL 16 or later. Give the local application role permission to create tables and functions. Use a separate test database whose role can create temporary schemas. The example uses local socket authentication.
+Use Node.js 26 or later, uv, Python 3.15 and PostgreSQL 16 or later. Give the local application role permission to create tables and functions. Use a separate test database whose role can create temporary schemas. The example uses local socket authentication.
 
 ```bash
 createdb usage_dev
 createdb usage_test
 export DATABASE_URL=postgresql:///usage_dev
 export TEST_DATABASE_URL=postgresql:///usage_test
-uv sync --locked --python 3.13
+uv sync --locked --python 3.15
 npm ci --ignore-scripts
 npm run dev
 ```
@@ -32,6 +32,8 @@ npm run build
 npm audit --omit=dev --audit-level=high
 ```
 
+Keep the seven day release window for direct and transitive dependencies, including major versions. Use `npm update` with the project `.npmrc`, and `uv lock --upgrade` with the cutoff in `pyproject.toml`. Review pinned runtime image indexes and workflow commit hashes separately. Do not copy a personal npm configuration into Docker builds.
+
 Behaviour changes need tests. Server changes are covered in `tests/test_*.py`,
 calculation changes in `src/lib/*.test.js`. For navigation or form changes, also verify the
 affected flow in a browser. Use sample data and mock identity providers for local authentication
@@ -39,7 +41,7 @@ tests. Check every new delegated operation in Swagger and add tests for its scop
 
 For image or storage changes, run `docker build -t usage-counter:ci .` and
 `bash scripts/check-image.sh usage-counter:ci`. The script starts a disposable
-Compose project on a free loopback port and checks OCR and encrypted recovery.
+Compose project on a free loopback port and checks OCR and encrypted recovery. It also builds the database from `postgres/Dockerfile`, tests startup as the postgres user, and verifies that PostgreSQL refuses an old data directory.
 Use synthetic databases and isolated repositories. Keep live storage credentials
 out of tests. Check that a restore preview expires after intervening writes and
 that retention cannot cross job boundaries.

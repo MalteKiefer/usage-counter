@@ -3,7 +3,7 @@
 import json
 import re
 
-import httpx
+import httpx2
 
 from .b2_config import REGION, credentials, require, valid_bucket
 from .b2_restic import B2Error
@@ -14,7 +14,7 @@ def _call(url, *, auth=None, token=None, body=None):
         # Keep server proxy settings, redirects and provider response bodies away
         # from credentials, application logs and browser responses.
         with (
-            httpx.Client(timeout=12, trust_env=False, follow_redirects=False) as client,
+            httpx2.Client(timeout=12, trust_env=False, follow_redirects=False) as client,
             client.stream(
                 "POST" if body is not None else "GET",
                 url,
@@ -33,7 +33,7 @@ def _call(url, *, auth=None, token=None, body=None):
             result = json.loads(data)
             require(isinstance(result, dict), "b2.provider")
             return result
-    except (httpx.HTTPError, ValueError):
+    except httpx2.HTTPError, ValueError:
         raise B2Error("b2.provider") from None
 
 

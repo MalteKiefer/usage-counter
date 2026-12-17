@@ -7,6 +7,7 @@ from hashlib import sha256
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.routing import compile_path
 
 from .core import admin, audit, fail, generation, now_ms, require_access, transaction
 from .rules import ID
@@ -18,43 +19,78 @@ GLOBAL_SCOPES = (*ADMIN_SCOPES, "preferences:write")
 KEY = re.compile(r"Bearer (uc_[a-zA-Z0-9_-]{43})", re.IGNORECASE)
 
 
+# Only explicitly reviewed methods and routes may be delegated. The same table
+# describes Bearer permissions in OpenAPI and authenticates before body parsing.
+OPERATIONS = {
+    "/api/session": {"GET": "identity"},
+    "/api/me/preferences": {"PUT": "preferences:write"},
+    "/api/admin/access": {"GET": "access:manage"},
+    "/api/admin/access/{object_id}/{user_id}": {"PUT": "access:manage", "DELETE": "access:manage"},
+    "/api/admin/users/{user_id}/revoke-sessions": {"POST": "access:manage"},
+    "/api/admin/users/{user_id}/disabled": {"PUT": "access:manage"},
+    "/api/context": {"GET": "identity"},
+    "/api/objects": {"GET": "ledger:read", "POST": "ledger:write"},
+    "/api/objects/{id}": {"PUT": "ledger:write", "DELETE": "ledger:write"},
+    "/api/objects/{id}/meters": {"GET": "ledger:read", "POST": "ledger:write"},
+    "/api/meters/{id}": {"PUT": "ledger:write", "DELETE": "ledger:write"},
+    "/api/meters/{id}/gas-tariff": {"PUT": "ledger:write"},
+    "/api/meters/{id}/utility-tariff": {"PUT": "ledger:write"},
+    "/api/objects/{id}/readings": {"GET": "ledger:read"},
+    "/api/readings": {"POST": "ledger:write"},
+    "/api/readings/{id}": {"PUT": "ledger:write", "DELETE": "ledger:write"},
+    "/api/objects/{id}/tank-levels": {"GET": "ledger:read"},
+    "/api/meters/{id}/tank-levels": {"POST": "ledger:write"},
+    "/api/tank-levels/{id}": {"DELETE": "ledger:write"},
+    "/api/objects/{id}/refills": {"GET": "ledger:read"},
+    "/api/meters/{id}/refills": {"POST": "ledger:write"},
+    "/api/refills/{id}": {"DELETE": "ledger:write"},
+    "/api/objects/{id}/readings/import/preview": {"POST": "ledger:write"},
+    "/api/objects/{id}/readings/import": {"POST": "ledger:write"},
+    "/api/objects/{id}/readings.csv": {"GET": "ledger:read"},
+    "/api/backup": {"GET": "backups:read"},
+    "/api/backup/recovery": {"GET": "backups:read"},
+    "/api/restore/preview": {"POST": "backups:restore"},
+    "/api/restore": {"POST": "backups:restore"},
+    "/api/admin/b2": {"GET": "backups:read"},
+    "/api/admin/b2/accounts": {"POST": "backups:manage"},
+    "/api/admin/b2/accounts/{account_id}": {"PUT": "backups:manage"},
+    "/api/admin/b2/accounts/{account_id}/test": {"POST": "backups:run"},
+    "/api/admin/b2/accounts/{account_id}/buckets": {"GET": "backups:read"},
+    "/api/admin/b2/buckets": {"POST": "backups:manage"},
+    "/api/admin/b2/buckets/{bucket_id}": {"PUT": "backups:manage"},
+    "/api/admin/b2/buckets/{bucket_id}/test": {"POST": "backups:run"},
+    "/api/admin/b2/jobs": {"POST": "backups:manage"},
+    "/api/admin/b2/jobs/{job_id}": {"PUT": "backups:manage"},
+    "/api/admin/b2/{resource}/{identifier}": {"DELETE": "backups:manage"},
+    "/api/admin/b2/{job_id}/init": {"POST": "backups:manage"},
+    "/api/admin/b2/{job_id}/test": {"POST": "backups:run"},
+    "/api/admin/b2/{job_id}/check": {"POST": "backups:run"},
+    "/api/admin/b2/{job_id}/backup": {"POST": "backups:run"},
+    "/api/admin/b2/{job_id}/list": {"POST": "backups:run"},
+    "/api/admin/b2/{job_id}/restore": {"POST": "backups:restore"},
+    "/api/admin/b2/{job_id}/prune-preview": {"POST": "backups:manage"},
+    "/api/admin/b2/{job_id}/prune": {"POST": "backups:manage"},
+    "/api/water-migration": {"GET": "backups:read", "POST": "backups:restore"},
+    "/api/meters/{id}/contract-document/status": {"GET": "documents:read"},
+    "/api/meters/{id}/contract-document": {
+        "GET": "documents:read",
+        "HEAD": "documents:read",
+        "PUT": "documents:write",
+        "DELETE": "documents:write",
+    },
+    "/api/meters/{id}/contract-document/ocr": {"GET": "documents:read", "POST": "documents:write"},
+    "/api/energy-prices": {"GET": "ledger:read"},
+    "/api/admin/users/{user_id}/revoke-tokens": {"POST": "access:manage"},
+}
+_TEMPLATES = [(compile_path(path)[0], methods) for path, methods in OPERATIONS.items() if "{" in path]
+
+
 def action_scope(path, method):
-    """Match concrete paths and path templates. An unknown operation is never delegated."""
-    read = method in {"GET", "HEAD"}
-    if path in ("/api/context", "/api/session"):
-        return "identity"
-    if path == "/api/me/preferences":
-        return "preferences:write"
-    if path == "/api/admin/b2" or path.startswith("/api/admin/b2/"):
-        parts = path.split("/")
-        if read:
-            return "backups:read"
-        if method == "POST" and (
-            (len(parts) == 6 and parts[-1] in {"backup", "check", "test", "list"})
-            or (len(parts) == 7 and parts[-1] == "test")
-        ):
-            return "backups:run"
-        if method == "POST" and len(parts) == 6 and parts[-1] == "restore":
-            return "backups:restore"
-        return "backups:manage"
-    if path.startswith(("/api/admin/access", "/api/admin/users/")):
-        return "access:manage"
-    if path in {"/api/backup", "/api/backup/recovery"}:
-        return "backups:read"
-    if path in {"/api/restore", "/api/restore/preview"}:
-        return "backups:restore"
-    if path == "/api/water-migration":
-        return "backups:read" if read else "backups:restore"
-    if path.startswith("/api/meters/") and "/contract-document" in path:
-        return "documents:read" if read else "documents:write"
-    if path == "/api/energy-prices" or path.split("/")[2:3] in (
-        ["objects"],
-        ["meters"],
-        ["readings"],
-        ["refills"],
-        ["tank-levels"],
-    ):
-        return "ledger:read" if read else "ledger:write"
+    if path in OPERATIONS:
+        return OPERATIONS[path].get(method)
+    for pattern, methods in _TEMPLATES:
+        if method in methods and pattern.fullmatch(path):
+            return methods[method]
     return None
 
 
@@ -110,7 +146,7 @@ def authenticate(request, touch=True):
         and re.fullmatch(r"/api/objects/[^/]+", path)
     ):
         fail(403, "token.forbidden")
-    if required in ADMIN_SCOPES and auth.admin_emails and user["email"].lower() not in auth.admin_emails:
+    if required in ADMIN_SCOPES and user["email"].lower() not in auth.admin_emails:
         fail(403, "token.forbidden")
     if touch and (row["last_used_at"] is None or row["last_used_at"] < at - 60_000):
         db.execute("UPDATE api_tokens SET last_used_at=%s WHERE id=%s", (at, row["id"]))
@@ -164,7 +200,8 @@ class Context(BaseModel):
 
 
 def available(request):
-    return list(USER_SCOPES + (ADMIN_SCOPES if admin(request) else ()))
+    named = request.app.state.config.auth.admin_emails and admin(request)
+    return list(USER_SCOPES + (ADMIN_SCOPES if named else ()))
 
 
 @router.get("/context", response_model=Context)

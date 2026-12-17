@@ -14,6 +14,8 @@ function compose(args, options) {
 if (restart) {
   assert.match(process.env.COMPOSE_PROJECT_NAME ?? '', /^usage-counter-ocr-ci-[0-9a-f]{16}$/, 'Requires a disposable CI project');
   assert.equal(process.env.COMPOSE_DISABLE_ENV_FILE, '1');
+  assert.equal(process.env.COMPOSE_ENV_FILES, undefined);
+  assert.equal(process.env.PGDATA_VOLUME, undefined);
   const bound = compose(['port', 'app', '8081'], { encoding: 'utf8' }).trim();
   assert.equal(origin, 'http://' + bound);
   assert.ok(!process.argv.includes('--native'));

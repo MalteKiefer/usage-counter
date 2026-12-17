@@ -17,8 +17,13 @@
 }
 
 .trend-heading h2 {
-  font-size: clamp(1.12rem, 1.8vw, 1.44rem);
+  color: var(--forest);
+  font-size: clamp(1.12rem, 1.8vw, 1.3rem);
   font-weight: 670;
+}
+
+.trend-description {
+  margin-top: 0.8rem;
 }
 
 .trend-description p {
@@ -26,20 +31,36 @@
 }
 
 .trend-series-control {
-  font-size: 0.875rem;
-  color: var(--muted);
+  border-bottom: 1px solid var(--border);
 }
 
-.trend-series-control select {
-  width: auto;
-  max-width: 100%;
+.trend-series-control button {
+  min-height: 2.6rem;
+  padding: 0.5rem 0.2rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 610;
+  background: none;
+}
+
+.trend-series-control button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+
+.trend-series-control button:hover,
+.trend-display button[aria-pressed='false']:hover {
+  color: var(--forest);
+  background: var(--mint);
 }
 
 .trend-display {
   display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 2px;
+  background: #f0f3ed;
+  border-radius: 0.55rem;
+  padding: 3px;
 }
 
 .trend-display button {
@@ -48,6 +69,7 @@
   border-radius: 0.35rem;
   padding: 0.42rem 0.68rem;
   color: var(--text);
+  min-height: 2.15rem;
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -59,15 +81,19 @@
 
 .trend-unit,
 .trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
   margin: 1.05rem 0 0.35rem;
   font-size: 0.82rem;
   color: var(--muted);
 }
 
+.trend-unit {
+  justify-content: space-between;
+}
+
 .trend-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 1rem;
   padding: 0;
   list-style: none;
 }
@@ -84,10 +110,13 @@
   border-block-start-style: dashed;
 }
 
+.trend-swatch-mean {
+  border-block-start: 2px dashed var(--flame);
+}
+
 .trend-plot {
   min-width: 0;
-  height: clamp(15rem, 27vw, 22rem);
-  overflow: clip;
+  height: clamp(13rem, 31cqi, 19rem);
 }
 
 .trend-details {
@@ -112,21 +141,19 @@
   margin-block-start: 0.75rem;
 }
 
-@media (max-width: 520px) {
-  .trend-details table {
-    table-layout: fixed;
-    font-size: 0.84rem;
-  }
+.trend-details table {
+  font-size: 0.84rem;
+  overflow-wrap: normal;
+}
 
-  .trend-details th,
-  .trend-details td {
-    padding: 0.5rem 0.38rem;
-    white-space: normal;
-  }
+.trend-details th,
+.trend-details td {
+  padding: 0.6rem 0.45rem;
+  white-space: normal;
+}
 
-  .trend-details th:first-child {
-    width: 54%;
-  }
+.trend-details th:first-child {
+  min-width: 9.5rem;
 }
 
 .trend-marker {
@@ -146,10 +173,4 @@
 
 .trend-marker-estimated {
   background: var(--surface);
-}
-
-@media (max-width: 520px) {
-  .trend-details th:first-child {
-    width: auto;
-  }
 }

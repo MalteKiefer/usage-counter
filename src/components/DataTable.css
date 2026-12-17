@@ -41,6 +41,7 @@
   font-size: 0.875rem;
 }
 
+.table-sort-label,
 .table-mobile-sort {
   display: none;
 }
@@ -71,13 +72,27 @@
   color: var(--accent);
 }
 
-@media (max-width: 680px) {
+@container ledger (max-width: 60rem) {
+  .table-filter-label {
+    display: none;
+  }
+
+  .table-sort-label {
+    display: inline;
+  }
+
   .table-mobile-sort {
     display: flex;
   }
 
   .table-mobile-sort select {
-    width: auto;
-    max-width: 100%;
+    flex: 1;
+    max-width: 16rem;
+  }
+}
+
+@container ledger (max-width: 28rem) {
+  .table-mobile-sort label {
+    flex-basis: 100%;
   }
 }

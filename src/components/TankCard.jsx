@@ -32,17 +32,9 @@ export default function TankCard({ tankSize, unit, equivalent, state, projection
         tankSize={tankSize}
         unit={unit}
         timeZone={timeZone}
+        reach={reach}
+        reachDate={reachDate}
       />
-
-      {reach && (
-        <div className="reach">
-          {t('tank.reach', {
-            date: reachDate,
-            days: fmt(Math.round(reach.daysLeft)),
-            rate: `${fmt(rate)} ${unitDay}`,
-          })}
-        </div>
-      )}
 
       {sinceRefill && sinceRefill.days > 0 && (
         <div className="last-refill">

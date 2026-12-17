@@ -67,7 +67,7 @@ def accepts_ocr_revision(db, meter_id, revision):
     try:
         job = job_path(db.request, target(db.request, meter_id))
         return bool(job and job.name[:64] == revision and queue.status(job)["state"] == "ready")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
 
 
@@ -150,7 +150,7 @@ def proposal(request, id, start=False):
         fail(404, "not_found")
     try:
         value = queue.enqueue(job, row["pdf"]) if start else queue.status(job)
-    except (ValueError, OSError):
+    except ValueError, OSError:
         fail(503, "ocr.unavailable")
     if not value:
         fail(429, "ocr.busy")

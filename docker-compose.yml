@@ -2,7 +2,15 @@ name: usage-counter
 
 services:
   db:
-    image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+    build:
+      context: ./postgres
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,noexec,nosuid,nodev
+      - /run/postgresql:uid=70,gid=70,mode=0770,noexec,nosuid,nodev
     restart: unless-stopped
     environment:
       POSTGRES_DB: usage
@@ -10,10 +18,9 @@ services:
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     secrets:
       - postgres_password
-    configs:
-      - source: init_database
-        target: /docker-entrypoint-initdb.d/10-usage.sql
     volumes:
+      # Keep the parent mount so the image detects PostgreSQL 18 data and refuses
+      # to initialize a new cluster. Migrate with pg_upgrade or dump and restore first.
       - pgdata:/var/lib/postgresql
     networks:
       - database
@@ -89,25 +96,11 @@ services:
 volumes:
   data:
   pgdata:
+    name: ${PGDATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}
 
 networks:
   database:
     internal: true
-
-# The image starts with a socket-only server during init. Transfer the SCRAM
-# verifier to a restricted role and disable the bootstrap user's password.
-configs:
-  init_database:
-    content: |
-      BEGIN;
-      CREATE ROLE usage LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-      SELECT format('ALTER ROLE usage PASSWORD %L', rolpassword)
-        FROM pg_authid WHERE rolname = current_user \gexec
-      ALTER ROLE postgres PASSWORD NULL;
-      REVOKE ALL ON DATABASE usage FROM PUBLIC;
-      GRANT CONNECT, TEMP ON DATABASE usage TO usage;
-      GRANT USAGE, CREATE ON SCHEMA public TO usage;
-      COMMIT;
 
 secrets:
   postgres_password:

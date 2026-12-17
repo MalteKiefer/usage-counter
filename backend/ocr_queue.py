@@ -121,7 +121,7 @@ def status(job):
     except FileNotFoundError:
         if time.time() - pending_since(job, info.st_mtime) < PENDING:
             return {"state": "pending"}
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         pass
     return {"state": "failed"}
 

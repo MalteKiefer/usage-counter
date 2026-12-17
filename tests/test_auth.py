@@ -7,7 +7,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -59,7 +59,7 @@ class Provider:
         assert str(request.url).startswith(self.issuer + "/")
         path = request.url.path
         if path == "/.well-known/openid-configuration":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "issuer": self.discovery_issuer or self.issuer,
@@ -74,10 +74,10 @@ class Provider:
             )
         if path == "/keys":
             jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key()))
-            return httpx.Response(200, json={"keys": [{**jwk, "kid": "one"}]})
+            return httpx2.Response(200, json={"keys": [{**jwk, "kid": "one"}]})
         if path == "/picture":
             self.picture_requests += 1
-            return httpx.Response(200, headers={"content-type": "image/png"}, content=b"test")
+            return httpx2.Response(200, headers={"content-type": "image/png"}, content=b"test")
         assert path == "/token" and request.method == "POST"
         self.exchanges += 1
         data = parse_qs(request.content.decode())
@@ -105,7 +105,7 @@ class Provider:
             **self.overrides,
         }
         token = jwt.encode(claims, self.signing_key, algorithm="RS256", headers={"kid": "one"})
-        return httpx.Response(200, json={"id_token": token})
+        return httpx2.Response(200, json={"id_token": token})
 
     def start(self, client, account=ADMIN):
         self.account = account
@@ -130,11 +130,11 @@ def provider(monkeypatch, key):
     fixture = Provider(key)
     monkeypatch.setattr(
         oidc,
-        "httpx",
+        "httpx2",
         SimpleNamespace(
-            Client=lambda **options: httpx.Client(transport=httpx.MockTransport(fixture.serve), **options),
-            HTTPError=httpx.HTTPError,
-            TimeoutException=httpx.TimeoutException,
+            Client=lambda **options: httpx2.Client(transport=httpx2.MockTransport(fixture.serve), **options),
+            HTTPError=httpx2.HTTPError,
+            TimeoutException=httpx2.TimeoutException,
         ),
     )
     return fixture

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import b2_config as config
+from .auth import review_principal
 from .b2_config import require, text
 from .b2_jobs import Service
 from .b2_provider import Provider
@@ -389,6 +390,7 @@ def _operate(request, job_id, action, body=None):
             body.model_dump() if body else {},
             request.state.user["id"],
             lambda: _recheck(request),
+            reviewer=review_principal(request),
         )
         if action == "restore":
             return Response(content=result, media_type="application/json")

@@ -48,7 +48,7 @@ def valid_zone(zone):
         return False
     try:
         ZoneInfo(zone)
-    except (ValueError, ZoneInfoNotFoundError):
+    except ValueError, ZoneInfoNotFoundError:
         return False
     return True
 

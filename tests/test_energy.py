@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from zipfile import ZIP_DEFLATED, ZipFile
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,6 +16,7 @@ NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
 
 def bulletin(serial=46363, price=1592.90, unit="1000 l", prefix="", alternate=False):
+    date_cell = '<c r="A2" t="s"><v>2</v></c>' if isinstance(serial, str) else f'<c r="A2"><v>{serial}</v></c>'
     data = io.BytesIO()
     with ZipFile(data, "w", compression=ZIP_DEFLATED) as book:
         book.writestr(
@@ -24,18 +25,24 @@ def bulletin(serial=46363, price=1592.90, unit="1000 l", prefix="", alternate=Fa
         )
         book.writestr(
             "xl/sharedStrings.xml",
-            f'{prefix}<sst xmlns="{NS}"><si><t>Heating gas oil Heizöl</t></si><si><t>Germany</t></si></sst>',
+            f'{prefix}<sst xmlns="{NS}"><si><t>Heating gas oil Heizöl</t></si><si><t>Germany</t></si><si><t>{serial}</t></si></sst>',
         )
         book.writestr(
             "xl/worksheets/sheet1.xml",
             f"""<worksheet xmlns="{NS}"><sheetData>
             <row r="1"><c r="A1" t="inlineStr"><is><t>in EUR</t></is></c><c r="C1" t="s"><v>0</v></c></row>
-            <row r="2"><c r="A2"><v>{serial}</v></c><c r="C2" t="inlineStr"><is><t>{unit}</t></is></c></row>
+            <row r="2">{date_cell}<c r="C2" t="inlineStr"><is><t>{unit}</t></is></c></row>
             <row r="3"><c r="A3" t="inlineStr"><is><t>Austria</t></is></c><c r="C3"><v>1600</v></c></row>
             <row r="4"><c r="A4" t="s"><v>1</v></c><c r="C4"><v>{price}</v></c><c r="D4"><v>2101</v></c></row>
         </sheetData></worksheet>""",
         )
     return data.getvalue()
+
+
+def test_oil_bulletin_accepts_a_shared_iso_calendar_date():
+    quote, expiry = energy.oil_price(bulletin(serial="2026-12-07"), NOW)
+    assert quote.period == "2026-12-07" and quote.price == 1.5929
+    assert (quote, expiry) == energy.oil_price(bulletin(), NOW)
 
 
 def eurostat():
@@ -64,16 +71,16 @@ class Feeds:
         self.calls = []
         self.oil = bulletin()
         self.gas = eurostat()
-        self.reader = energy.EnergyReader(transport=httpx.MockTransport(self.response), now=lambda: self.time)
+        self.reader = energy.EnergyReader(transport=httpx2.MockTransport(self.response), now=lambda: self.time)
 
     def response(self, request):
         assert request.url.scheme == "https"
         self.calls.append(request.url.host)
         if request.url.host == "energy.ec.europa.eu":
-            return self.oil if isinstance(self.oil, httpx.Response) else httpx.Response(200, content=self.oil)
+            return self.oil if isinstance(self.oil, httpx2.Response) else httpx2.Response(200, content=self.oil)
         assert request.url.host == "ec.europa.eu"
         assert dict(request.url.params) == {**energy.GAS_FILTERS, "lang": "en", "lastTimePeriod": "4"}
-        return httpx.Response(200, content=json.dumps(self.gas).encode())
+        return httpx2.Response(200, content=json.dumps(self.gas).encode())
 
 
 def test_energy_endpoint_uses_german_household_series_and_caches(pg_env):
@@ -110,7 +117,7 @@ def test_independent_refreshes_backoff_and_older_quotes():
         await asyncio.gather(*(feeds.reader.read() for _ in range(3)))
         assert len(feeds.calls) == 2
         feeds.time += energy.REFRESH
-        feeds.oil = httpx.Response(302, headers={"Location": "https://example.org"})
+        feeds.oil = httpx2.Response(302, headers={"Location": "https://example.org"})
         stale = await feeds.reader.read()
         assert stale.oil.stale and stale.oil.price == 1.5929 and not stale.gas.stale
         await feeds.reader.read()
@@ -132,6 +139,11 @@ def test_independent_refreshes_backoff_and_older_quotes():
     [
         bulletin(unit="1 l"),
         bulletin(serial=46390),
+        bulletin(serial="2026-12-17"),
+        bulletin(serial="2026-11-31"),
+        bulletin(serial="07.12.2026"),
+        bulletin(serial="2026-12-07T10:00"),
+        bulletin(price="inf"),
         bulletin(prefix="<!DOCTYPE sst []>"),
         bulletin(price=-1),
         bulletin(prefix=" " * (energy.MAX_XML + 1)),
