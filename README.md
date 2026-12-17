@@ -12,7 +12,7 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 [![Container](https://img.shields.io/badge/ghcr.io-usage--counter-2496ED?logo=docker&logoColor=white)](https://github.com/MalteKiefer/usage-counter/pkgs/container/usage-counter)
 [![Node](https://img.shields.io/badge/node-%3E%3D26-339933?logo=node.js&logoColor=white)](package.json)
 
-[**Quick start**](#-quick-start) · [**Features**](#-features) · [**Configuration**](#%EF%B8%8F-configuration) · [**Security**](#-security) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md)
+[**Quick start**](#-quick-start) · [**Kubernetes**](#kubernetes) · [**Features**](#-features) · [**Configuration**](#%EF%B8%8F-configuration) · [**Security**](#-security) · [**Changelog**](CHANGELOG.md) · [**Contributing**](CONTRIBUTING.md)
 
 </div>
 
@@ -191,7 +191,20 @@ fi
 docker compose up -d --build --wait
 ```
 
-Open [Usage Counter](http://127.0.0.1:8080). Use `APP_PORT` to select another loopback port. PostgreSQL runs on a private container network with a restricted database role and a separate `pgdata` volume. The `data` volume holds the storage vault key, local recovery copies and any legacy import file. Preserve both volumes and the password file. Run one API instance per installation for scheduling and review state.
+Open [Usage Counter](http://127.0.0.1:8080). Use `APP_PORT` to select another loopback port. PostgreSQL runs on a private container network with a restricted database role and a separate `pgdata` volume. The `data` volume holds the storage vault key, local recovery copies and any legacy import file. Preserve both volumes and the password file. Compose keeps one web process with its own scheduler. Existing Compose installations require no additional services.
+
+### Kubernetes
+
+The [Helm chart](charts/usage-counter/README.md) runs multiple API replicas with a shared vault and PostgreSQL coordination. Choose an existing PostgreSQL service or let CloudNativePG manage three instances. The chart supports Google Workspace SAML, OIDC, a TLS Gateway, offline OCR, autoscaling, internal Prometheus metrics, a Grafana dashboard and [encrypted B2 recovery](BACKUPS.md#kubernetes-recovery).
+
+Prepare the namespace, credentials and storage classes as described in the [installation guide](charts/usage-counter/README.md). Adapt the [production example](charts/usage-counter/values-production.yaml) before installing. The default installation binds the unauthenticated API to loopback inside each Pod.
+
+```sh
+helm upgrade --install usage-counter oci://ghcr.io/maltekiefer/charts/usage-counter \
+  --version 6.1.0 --namespace usage-counter --values values.local.yaml --wait --timeout 15m
+```
+
+The [signed release files](https://github.com/MalteKiefer/usage-counter/releases/tag/v6.1.0) also include the same packaged chart for installation without registry access.
 
 ### Upgrade from SQLite
 
@@ -355,6 +368,9 @@ Invalid values stop the server at start-up with a message that names the variabl
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `WEB_HA_ENABLED` | `false` | Share review signatures and request budgets across replicas. Requires the same provisioned `STORAGE_MASTER_KEY_FILE` on all Pods |
+| `SCHEDULER_ENABLED` | `true` outside HA | Run periodic tasks in this web process. HA requires the separate `python -m backend.scheduler` command |
+| `METRICS_PORT` | unset | Enable the dedicated internal Prometheus listener. Keep this port private |
 | `PORT` | `3001` | Port of the API server |
 | `HOST` | `127.0.0.1` | Interface to bind. The container sets `0.0.0.0` |
 | `DATABASE_URL` or `DATABASE_URL_FILE` | unset | PostgreSQL connection string or its file for direct starts |
@@ -376,7 +392,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `6.0.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `6.1.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

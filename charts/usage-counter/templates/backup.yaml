@@ -1,0 +1,68 @@
+{{- $b := .Values.backup }}
+{{- if $b.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-backup
+  labels:
+    {{- include "uc.labels" (dict "root" . "component" "backup") | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  suspend: {{ $b.suspend }}
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3000
+      template:
+        metadata:
+          labels:
+            {{- include "uc.labels" (dict "root" . "component" "backup") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "uc.pod" . | nindent 10 }}
+          {{- include "uc.vaultInit" . | nindent 10 }}
+          containers:
+            - name: backup
+              image: {{ include "uc.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "backend.kube_backup"]
+              securityContext:
+                {{- include "uc.security" . | nindent 16 }}
+              envFrom:
+                - configMapRef: {name: {{ .Release.Name }}-runtime}
+              env:
+                - name: BACKUP_EXTERNAL
+                  value: {{ $b.external | quote }}
+                {{- range $key := list "RESTIC_REPOSITORY" "RESTIC_PASSWORD" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" }}
+                - name: {{ $key }}
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "Set backup.secretName" $b.secretName | quote }}
+                      key: {{ $key }}
+                {{- end }}
+              resources:
+                {{- toYaml $b.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "uc.mounts" . | nindent 16 }}
+                - {name: tmp, mountPath: /tmp}
+                - {name: scratch, mountPath: /data}
+                {{- if $b.localClaim }}
+                - {name: repository, mountPath: /restic}
+                {{- end }}
+          volumes:
+            {{- include "uc.volumes" . | nindent 12 }}
+            - name: tmp
+              emptyDir: {sizeLimit: 1Gi}
+            - name: scratch
+              emptyDir: {sizeLimit: 1Gi}
+            {{- if $b.localClaim }}
+            - name: repository
+              persistentVolumeClaim:
+                claimName: {{ $b.localClaim | quote }}
+            {{- end }}
+{{- end }}

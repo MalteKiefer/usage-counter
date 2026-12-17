@@ -1,0 +1,64 @@
+name: Kubernetes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: kubernetes-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  kind:
+    name: Helm and Kubernetes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - name: Install verified tools and PDF test support
+        run: |
+          bash scripts/kubernetes-ci-tools.sh "$RUNNER_TEMP/usage-tools"
+          echo "$RUNNER_TEMP/usage-tools" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y poppler-utils
+      - name: Build application and database images
+        run: |
+          docker build --pull --tag usage-counter:ci .
+          docker build --pull --tag usage-counter-db:ci ./postgres
+      - name: Exercise replicas, OCR isolation and encrypted recovery on kind
+        run: bash scripts/kubernetes-test.sh usage-counter:ci usage-counter-db:ci
+
+  database:
+    name: CloudNativePG switchover
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Allow enough inotify instances for four isolated kubelets
+        run: |
+          if (( $(sysctl -n fs.inotify.max_user_instances) < 1024 )); then
+            sudo sysctl -w fs.inotify.max_user_instances=1024
+          fi
+      - name: Install verified tools
+        run: |
+          bash scripts/kubernetes-ci-tools.sh "$RUNNER_TEMP/usage-tools"
+          echo "$RUNNER_TEMP/usage-tools" >> "$GITHUB_PATH"
+      - name: Build application
+        run: docker build --pull --tag usage-counter:ci .
+      - name: Verify the application after a change of primary on three workers
+        run: bash scripts/kubernetes-ha.sh usage-counter:ci

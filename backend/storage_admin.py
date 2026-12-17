@@ -1,6 +1,7 @@
 """Storage provisioning and encrypted backup jobs for shared destinations."""
 
 import logging
+import secrets
 from contextlib import closing, contextmanager
 from typing import Literal
 
@@ -13,8 +14,8 @@ from .auth import review_principal
 from .b2_provider import Provider as Backblaze
 from .backup import Archive
 from .backup_jobs import Service
-from .core import ApiError, audit, fail, reauthorize, require_admin, transaction
-from .db import connect
+from .core import ApiError, audit, fail, now_ms, reauthorize, require_admin, transaction
+from .db import RECOVERY_LOCK, acquire, connect, recovery_owner
 from .storage_config import StorageError, require, text
 from .storage_targets import Done, Identifier, TargetInfo, storage_operation
 from .storage_targets import Provider as StorageProvider
@@ -27,8 +28,11 @@ OPERATION_ERRORS = (KeyError, IndexError, ValueError, TypeError, OSError, psycop
 def setup(app, db, env):
     settings = app.state.config
     vault = config.Vault(config.vault_path(env, settings.data_dir))
+    if settings.web_ha and not env.get("STORAGE_MASTER_KEY_FILE"):
+        raise ValueError("WEB_HA_ENABLED requires a shared STORAGE_MASTER_KEY_FILE")
     try:
         with transaction(db):
+            app.state.review_key = vault.review_key(db) if settings.web_ha else secrets.token_bytes(32)
             config.migrate_jobs(db, vault)
             config.import_legacy(db, vault, env.get("B2_JOBS_FILE"))
     except OPERATION_ERRORS:
@@ -38,15 +42,17 @@ def setup(app, db, env):
 
 def tick(app):
     service = app.state.storage
-    if service is None or not app.state.recovery_lock.acquire(blocking=False):
+    if service is None:
         return
     try:
         with closing(connect(service.dsn)) as db:
-            service.tick(db)
+            db.execute("DELETE FROM backup_prune_previews WHERE expires_at<=%s", (now_ms(),))
+            if app.state.config.web_ha:
+                db.execute("DELETE FROM request_limits WHERE expires_at<=now()")
+            if acquire(db, RECOVERY_LOCK):
+                service.tick(db)
     except OPERATION_ERRORS + (ApiError,):
         logger.warning("backup.schedule_failed")
-    finally:
-        app.state.recovery_lock.release()
 
 
 class Input(BaseModel):
@@ -185,9 +191,9 @@ def _operation(request):
         fail(502, "storage.failed")
 
 
-def _changed(request, service, action):
+def _changed(request, action):
     require_admin(request, named=True)
-    service.plans.clear()
+    request.state.db.execute("DELETE FROM backup_prune_previews")
     audit(request, "storage." + action)
     return {"ok": True}
 
@@ -213,15 +219,16 @@ def list_backup_jobs(request: Request):
     require_admin(request, named=True)
     service = request.app.state.storage
     db = request.state.db
+    owner = recovery_owner(db)
     return {
-        "busy": request.app.state.recovery_lock.locked(),
+        "busy": owner is not None,
         "targets": [
             dict(row)
             for row in db.execute(
                 "SELECT id,name,provider,enabled,prefix FROM storage_targets ORDER BY lower(name)"
             )
         ],
-        "jobs": service.status(db),
+        "jobs": service.status(db, owner=owner or ""),
     }
 
 
@@ -234,7 +241,7 @@ def add_account(request: Request, body: AccountCreate):
         provider = Backblaze(*keys)
         with transaction(db):
             account_id = config.add_account(db, service.vault, name, provider.region, keys, provider.account_id)
-            return {**_changed(request, service, "account.create"), "id": account_id}
+            return {**_changed(request, "account.create"), "id": account_id}
 
 
 @router.put("/accounts/{account_id}", response_model=Done)
@@ -255,7 +262,7 @@ def edit_account(request: Request, account_id: Identifier, body: AccountEdit):
                 blob = service.vault.seal(db, "account:" + account_id, [*keys, provider.account_id])
                 db.execute("UPDATE b2_accounts SET credentials=%s WHERE id=%s", (blob, account_id))
             db.execute("UPDATE b2_accounts SET name=%s WHERE id=%s", (text(body.name), account_id))
-            return _changed(request, service, "account.update")
+            return _changed(request, "account.update")
 
 
 @router.post("/accounts/{account_id}/test", response_model=Done)
@@ -298,15 +305,15 @@ def add_bucket(request: Request, body: BucketCreate):
             provider.verify(body.name)
         with transaction(db):
             bucket_id = config.add_bucket(db, body.accountId, body.name, label)
-            return {**_changed(request, service, "bucket.create"), "id": bucket_id}
+            return {**_changed(request, "bucket.create"), "id": bucket_id}
 
 
 @router.put("/buckets/{bucket_id}", response_model=Done)
 def edit_bucket(request: Request, bucket_id: Identifier, body: BucketEdit):
     """Edit a local display label. The provider bucket name is permanent."""
-    with _operation(request) as (db, service), transaction(db):
+    with _operation(request) as (db, _), transaction(db):
         require(db.execute("UPDATE b2_buckets SET label=%s WHERE id=%s", (text(body.label), bucket_id)).rowcount)
-        return _changed(request, service, "bucket.update")
+        return _changed(request, "bucket.update")
 
 
 @router.post("/buckets/{bucket_id}/test", response_model=Done)
@@ -326,7 +333,7 @@ def _save(request, body, job_id=None):
             values["password"] = body.password.get_secret_value()
         current = _job(db, job_id) if job_id is not None else None
         identifier = config.save_job(db, service.vault, values, current)
-        return {**_changed(request, service, "job.update" if current else "job.create"), "id": identifier}
+        return {**_changed(request, "job.update" if current else "job.create"), "id": identifier}
 
 
 @router.post("/jobs", response_model=Created)
@@ -342,12 +349,12 @@ def edit_job(request: Request, job_id: str, body: JobEdit):
 
 
 def _unregister(request, resource, identifier):
-    with _operation(request) as (db, service), transaction(db):
+    with _operation(request) as (db, _), transaction(db):
         if resource == "jobs":
             db.execute("DELETE FROM b2_status WHERE target=%s", (config.target(_job(db, identifier)),))
         table = {"accounts": "b2_accounts", "buckets": "b2_buckets", "jobs": "b2_jobs"}[resource]
         require(db.execute(f"DELETE FROM {table} WHERE id=%s", (identifier,)).rowcount)
-        return _changed(request, service, resource + ".remove")
+        return _changed(request, resource + ".remove")
 
 
 @router.delete("/accounts/{account_id}", response_model=Done)

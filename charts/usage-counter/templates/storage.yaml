@@ -1,0 +1,48 @@
+{{- if .Values.database.cluster.enabled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Release.Name }}-pg
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ .Values.database.cluster.instances }}
+  imageName: {{ .Values.database.cluster.image | quote }}
+  enableSuperuserAccess: false
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+  bootstrap:
+    initdb:
+      database: {{ .Values.database.name | quote }}
+      owner: {{ .Values.database.user | quote }}
+  storage:
+    size: {{ .Values.database.cluster.size }}
+    {{- with .Values.database.cluster.storageClass }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+{{- end }}
+{{- range $name, $s := dict "data" .Values.storage "spool" .Values.ocr }}
+{{- if and (not $s.existingClaim) (or (eq $name "data") $s.enabled) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: {{ $s.accessModes | toJson }}
+  {{- with $s.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $s.size | quote }}
+{{- end }}
+{{- end }}

@@ -1,6 +1,7 @@
 """Persistent backup jobs and destinations. No secret fields are selected for the status API."""
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -109,6 +110,14 @@ class Vault:
         self.path = path
 
     def cipher(self, db):
+        return self._unlock(db, create_file=True)[0]
+
+    def review_key(self, db):
+        # A missing or mismatched key must prevent HA readiness, never create a pod-local one.
+        _, key = self._unlock(db, create_file=False)
+        return hmac.digest(key, b"usage-counter:review:v1", "sha256")
+
+    def _unlock(self, db, *, create_file):
         probe = db.execute("SELECT value FROM b2_meta WHERE name='key'").fetchone()
         try:
             if probe is None:
@@ -118,7 +127,7 @@ class Vault:
                     ).fetchone(),
                     "storage.secret",
                 )
-            if probe is None and not os.path.lexists(self.path):
+            if create_file and probe is None and not os.path.lexists(self.path):
                 # O_EXCL prevents replacing a key, including a dangling symbolic link.
                 with open(self.path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
                     file.write(secrets.token_bytes(32))
@@ -133,7 +142,7 @@ class Vault:
                 db.execute("INSERT INTO b2_meta VALUES ('key',%s)", (marker,))
             else:
                 cipher.decrypt(probe[0][:12], probe[0][12:], b"usage-counter:b2:key:v1")
-            return cipher
+            return cipher, key
         except OSError, InvalidTag, ValueError:
             raise StorageError("storage.secret") from None
 

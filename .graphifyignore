@@ -51,3 +51,13 @@ usage-external.json
 usage-external-restore/
 job-*.tar
 docs-*.tar
+
+# Kubernetes packaging and private recovery material
+/charts/*.tgz
+/charts/*/charts/
+usage-counter-*.tgz
+values.local*.yaml
+values.secret*.yaml
+kubeconfig*
+usage-config.tar
+vault-key

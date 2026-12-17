@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from . import rules
 from .core import fail, now_ms, reauthorize, require_admin, rotate_generation, transaction
-from .db import connect, database_url
+from .db import RECOVERY_LOCK, acquire, connect, database_url
 from .rules import ID, Problem
 
 router = APIRouter(prefix="/api/water-migration", tags=["Water review"])
@@ -260,8 +260,7 @@ def apply_water(request: Request, body: Plan):
     """Apply at most 500 explicitly reviewed suggestions after a private, verified database snapshot."""
     require_admin(request)
     config = request.app.state.config
-    lock = request.app.state.recovery_lock
-    if not lock.acquire(blocking=False):
+    if not acquire(request.state.db, RECOVERY_LOCK):
         fail(503, "waterMigration.unavailable")
     try:
         folder = Path(config.data_dir) / "water-migrations"
@@ -273,8 +272,6 @@ def apply_water(request: Request, body: Plan):
         return {"corrected": len(body.plan), "backup": name}
     except OSError, psycopg.Error, ValueError:
         fail(503, "waterMigration.unavailable")
-    finally:
-        lock.release()
 
 
 def main():

@@ -1,0 +1,75 @@
+# Temporary database using the same restricted role as the Compose integration test.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uc-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: uc-db
+  template:
+    metadata:
+      labels:
+        app: uc-db
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: usage-counter-db:ci
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: POSTGRES_DB
+              value: usage
+            - name: POSTGRES_PASSWORD_FILE
+              value: /bootstrap/password
+            - name: POSTGRES_INITDB_ARGS
+              value: --auth-host=scram-sha-256
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, "127.0.0.1", -U, usage, -d, usage]
+            periodSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: run, mountPath: /run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: bootstrap, mountPath: /bootstrap, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - name: bootstrap
+          secret:
+            secretName: uc-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: uc-db
+spec:
+  selector:
+    app: uc-db
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uc-restic
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

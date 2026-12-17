@@ -1,0 +1,57 @@
+{{- $v := .Values -}}
+{{- $db := $v.database -}}
+{{- $a := $v.auth -}}
+{{- if gt (len .Release.Name) 40 }}{{ fail "Use a release name of at most 40 characters" }}{{ end -}}
+{{- if not (has $a.mode (list "disabled" "saml" "oidc")) }}{{ fail "Invalid auth.mode" }}{{ end -}}
+{{- if and $v.gateway.enabled (eq $a.mode "disabled") }}{{ fail "Gateway requires SSO, set auth.mode" }}{{ end -}}
+{{- if and $v.gateway.enabled (not $v.trustedProxyCIDRs) }}{{ fail "Set trustedProxyCIDRs for the Gateway" }}{{ end -}}
+{{- if and $v.gateway.enabled $v.networkPolicy.enabled (not $v.networkPolicy.gatewayNamespace) }}{{ fail "Set networkPolicy.gatewayNamespace" }}{{ end -}}
+{{- if and $db.cluster.enabled (or $db.host $db.secretName (ne (int $db.port) 5432) (lt (int $db.cluster.instances) 3)) }}{{ fail "CloudNativePG requires at least three instances, port 5432, and no external host or password reference" }}{{ end -}}
+{{- if not (has $db.sslMode (list "require" "verify-ca" "verify-full" "disable")) }}{{ fail "Invalid database.sslMode" }}{{ end -}}
+{{- if and (hasPrefix "verify-" $db.sslMode) (not $db.cluster.enabled) (not $db.caSecretName) }}{{ fail "Provide database.caSecretName to verify PostgreSQL" }}{{ end -}}
+{{- if or (lt (int $v.scheduler.replicas) 0) (lt (int $v.web.replicas) 1) }}{{ fail "Invalid web or scheduler replica count" }}{{ end -}}
+{{- if and (eq (int $v.scheduler.replicas) 0) (or $v.gateway.enabled $v.backup.enabled) }}{{ fail "Disable public routing and backup jobs during recovery" }}{{ end -}}
+{{- if and $v.web.autoscaling.enabled (or (lt (int $v.web.autoscaling.min) 2) (lt (int $v.web.autoscaling.max) (int $v.web.autoscaling.min))) }}{{ fail "Autoscaling requires 2 <= min <= max" }}{{ end -}}
+{{- if and $v.image.digest (not (regexMatch "^sha256:[a-f0-9]{64}$" $v.image.digest)) }}{{ fail "Invalid image.digest" }}{{ end -}}
+{{- $host := default (printf "%s-db" .Release.Name) $db.host -}}
+{{- if $db.cluster.enabled }}{{ $host = printf "%s-pg-rw" .Release.Name }}{{ end -}}
+{{- $env := dict "POSTGRES_HOST" $host "POSTGRES_PORT" ($db.port | toString) "POSTGRES_DB" $db.name "POSTGRES_USER" $db.user "PGSSLMODE" $db.sslMode "POSTGRES_PASSWORD_FILE" "/recovery/password" "STORAGE_MASTER_KEY_FILE" "/vault/vault-key" "DATA_DIR" "/data" "SCHEDULER_ENABLED" "false" "WEB_HA_ENABLED" "true" -}}
+{{- if hasPrefix "verify-" $db.sslMode }}{{ $_ := set $env "PGSSLROOTCERT" "/recovery/ca.crt" }}{{ end -}}
+{{- $hosts := $v.allowedHosts -}}
+{{- if ne $a.mode "disabled" -}}
+  {{- $domain := required "Set auth.publicHost for SSO" $a.publicHost -}}
+  {{- $hosts = append $hosts $domain -}}
+  {{- if not $a.allowedEmails }}{{ fail "SSO requires auth.allowedEmails" }}{{ end -}}
+  {{- $_ := set $env "OIDC_ALLOWED_EMAILS" (join "," $a.allowedEmails) -}}
+  {{- $_ := set $env "AUTH_ADMIN_EMAILS" (join "," $a.adminEmails) -}}
+  {{- $_ := set $env "AUTH_ACCESS_MODE" $a.accessMode -}}
+  {{- if eq $a.mode "saml" -}}
+    {{- $_ := set $env "SAML_ENABLED" "true" -}}
+    {{- $_ := set $env "SAML_IDP_METADATA_FILE" "/recovery/metadata.xml" -}}
+    {{- $_ := set $env "SAML_ACS_URL" (printf "https://%s/auth/saml/callback" $domain) -}}
+    {{- if $a.samlRotation }}{{ $_ := set $env "SAML_IDP_ROTATION_METADATA_FILE" "/recovery/rotation.xml" }}{{ end -}}
+  {{- else -}}
+    {{- $_ := set $env "OIDC_ENABLED" "true" -}}
+    {{- $_ := set $env "OIDC_PROVIDER" $a.oidc.provider -}}
+    {{- $_ := set $env "OIDC_ISSUER_URL" $a.oidc.issuer -}}
+    {{- $_ := set $env "OIDC_GOOGLE_WORKSPACE_DOMAIN" $a.oidc.googleDomain -}}
+    {{- $_ := set $env "OIDC_REDIRECT_URL" (printf "https://%s/auth/callback" $domain) -}}
+    {{- $_ := set $env "OIDC_CLIENT_ID" (required "Set auth.oidc.clientID" $a.oidc.clientID) -}}
+    {{- $_ := set $env "OIDC_CLIENT_SECRET_FILE" "/recovery/client-secret" -}}
+  {{- end -}}
+{{- end -}}
+{{- $_ := set $env "ALLOWED_HOSTS" (join "," $hosts) -}}
+{{- $_ := set $env "TRUSTED_PROXY_CIDRS" (join "," $v.trustedProxyCIDRs) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-runtime
+data:
+  {{- toYaml $env | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-recovery
+data:
+  runtime.json: {{ $env | toJson | quote }}

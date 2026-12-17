@@ -289,6 +289,16 @@ END
 $$;
 CREATE INDEX IF NOT EXISTS backup_job_storage ON b2_jobs(storage_id);
 
+-- Ephemeral state for web replicas. Neither requests nor previews belong in ledger exports.
+CREATE UNLOGGED TABLE IF NOT EXISTS backup_prune_previews (
+    job_id TEXT PRIMARY KEY, preview_hash BYTEA NOT NULL, reviewer_hash BYTEA NOT NULL,
+    expires_at BIGINT NOT NULL, snapshots TEXT[] NOT NULL
+);
+CREATE UNLOGGED TABLE IF NOT EXISTS request_limits (
+    key BYTEA PRIMARY KEY, attempts INTEGER NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS request_limit_expiry ON request_limits(expires_at);
+
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     meter_id BIGINT NOT NULL REFERENCES meters(id) ON DELETE CASCADE,

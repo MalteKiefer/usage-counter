@@ -11,6 +11,9 @@
 backend/**
 !backend/*.py
 !backend/schema.sql
+!scripts
+scripts/**
+!scripts/external_backup.py
 
 !src
 src/**

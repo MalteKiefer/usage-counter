@@ -6,10 +6,54 @@ Ledger exports, application archives and PostgreSQL dumps cover **all properties
 | --- | --- | --- |
 | **Settings → Backups → Export a backup** | Properties, meters, observations, refills, gauges, tariffs, contract PDFs, document originals and reviews | Replace the ledger in the running app after reviewing the preview |
 | **Backup jobs** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from a snapshot in Settings, or import the entire archive offline into an empty PostgreSQL installation |
+| **[Kubernetes recovery](#kubernetes-recovery)** | Verified native PostgreSQL dump and a private configuration archive, optionally external copies and repository histories | A fresh database and a separate namespace |
 | **Native PostgreSQL dump** | Database tables including shared storage targets, object links, job configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
 | **[External storage recovery](#external-storage-recovery)** | One encrypted snapshot per linked document destination or job repository, plus a separate run index | Extract the selected source into a new private directory. Recover the matching database and vault key separately. |
 
 Keep a separate, protected copy of the PostgreSQL password, SSO configuration, provider credentials, repository passwords, job IDs and locations, and the local storage vault key. **Application archives exclude sessions, pending logins, API tokens, storage account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
+
+## Kubernetes recovery
+
+The [Helm chart](charts/usage-counter/README.md) runs `python -m backend.kube_backup` in a CronJob without Docker access. This is a separate disaster recovery copy of the installation. Application jobs continue to support all configured storage providers.
+
+1. Reserve a dedicated Backblaze B2 bucket or prefix outside application job repositories. Provision a bucket scoped key. Store the recovery credentials independently of the cluster and the storage vault.
+2. In a protected administration environment, set `RESTIC_REPOSITORY` to `s3:https://s3.<region>.backblazeb2.com/<bucket>/<prefix>`. Supply `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and a strong `RESTIC_PASSWORD` through the secret manager. Initialize only a confirmed new repository once using `restic --no-cache init`. For an existing repository, verify access with `restic --no-cache snapshots`. The CronJob never initializes or prunes the repository.
+3. Create the Kubernetes Secret with the four keys listed in the chart guide. Set `backup.secretName` and `backup.enabled=true`. The CronJob derives the region from the destination. The default schedule runs hourly at minute 17 UTC. Set `backup.external=true` to include linked external documents and complete application job repositories. Verify source provider permissions and egress. Leave `backup.localClaim` empty in production.
+4. Trigger a first run outside the hourly window. Inspect the Job result and the run identifier. CronJob concurrency protection applies to scheduled executions. Avoid starting overlapping manual Jobs.
+
+```sh
+job=usage-check-$(date -u +%Y%m%d%H%M%S)
+kubectl -n usage-counter create job "$job" --from=cronjob/usage-counter-backup
+kubectl -n usage-counter wait --for=condition=complete "job/$job" --timeout=50m
+```
+
+All snapshots from one run carry a `run-<uuid>` tag. The worker streams a PostgreSQL custom dump and reads it back through `pg_restore` without executing SQL. It compares the decrypted configuration archive with the original bytes. When external mirroring is requested, inspect the index for failures, disabled sources and stability. A failed transfer leaves the verified database and configuration snapshots available. A busy application repository defers external backup and fails the Job. Monitor failures and backup age.
+
+| Tag | Contents |
+| --- | --- |
+| `usage-postgresql` | `/usage-postgresql.dump`, including documents, identities, audit records, storage accounts, targets, encrypted credentials and job configuration. Temporary request counters and prune confirmations have empty tables after restore |
+| `usage-config` | `/usage-config.tar`, containing `vault-key`, `config/runtime.json`, the application database password and the configured SSO and CA files |
+| `usage-external-index`, `usage-external` | Optional [external recovery data](#external-storage-recovery) including a per run inventory and separate source archives |
+
+Keep the chart, release values, repository credentials, TLS issuer configuration and cluster infrastructure definitions independently. The CronJob does not archive Kubernetes resources, unrelated Secrets, temporary OCR queues or historical water correction files on the data volume. Snapshot that volume separately if these historical files are needed. Synchronous replication alone does not provide point in time recovery. Add operator managed WAL archiving if that is required.
+
+### Rehearse a restore
+
+Use a private encrypted filesystem, a new empty database, and an isolated namespace with no access to production providers. Keep all schedulers and CronJobs offline. Use the same verified run for both snapshots. The following commands assume the destination role, database and recovery credentials are already supplied by a protected environment.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+restic --no-cache snapshots --tag "${RUN_TAG:?select one verified run}"
+restic --no-cache dump "${DATABASE_SNAPSHOT:?select database}" /usage-postgresql.dump > "$work/usage.dump"
+restic --no-cache dump "${CONFIG_SNAPSHOT:?select configuration}" /usage-config.tar > "$work/usage-config.tar"
+pg_restore --exit-on-error --no-owner --no-acl --single-transaction --dbname="${NEW_DATABASE:?fresh isolated database}" "$work/usage.dump"
+mkdir "$work/configuration"
+tar -xf "$work/usage-config.tar" -C "$work/configuration"
+```
+
+Transfer the recovered vault key and identity files to the new secret manager without printing their contents. Configure the destination database credentials and host for the restored cluster. Do not copy the source connection details blindly. Verify counts, sequences, checksums, provider links and credentials before allowing egress. Run the chart against the isolated database with `scheduler.replicas=0`, `backup.enabled=false`, `auth.mode=disabled` and `gateway.enabled=false`. The chart disables the embedded scheduler. Test external recovery into separate directories. Do not point a rehearsal at production storage for writes. Enable scheduling only after the previous writer has been quiesced and the restored installation has been approved for cutover.
 
 ## Electricity and heat registers
 
@@ -70,7 +114,7 @@ Use the [storage API](README.md#storage-api) for automation. A job always requir
 
 ## Set up encrypted backup jobs
 
-Enable SSO and list the responsible administrators in `AUTH_ADMIN_EMAILS`. Allow those identities through your sign in policy. Use a secure browser session. Run one scheduling instance per database and reserve each repository for a single job. The published image includes restic.
+Enable SSO and list the responsible administrators in `AUTH_ADMIN_EMAILS`. Allow those identities through your sign in policy. Use a secure browser session. Use one embedded scheduler per Compose database or the elected scheduler group in Kubernetes and reserve each repository for a single job. The published image includes restic.
 
 1. In **Settings → Storage targets**, save and test a destination from the table above. Use restricted credentials and review any provider charges before provisioning a bucket. For Backblaze, see [application key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
 2. Grant list, read, create and delete access within the dedicated repository folder. Restic creates temporary locks and must be able to release them even when cleanup is disabled. S3 requires bucket listing and object access. Dropbox requires `files.metadata.read`, `files.content.read` and `files.content.write`. For WebDAV allow `PROPFIND` at depths 0 and 1, `MKCOL`, `HEAD`, conditional `PUT`, `GET` and `DELETE`. SFTP needs permission to list and create directories and manage files in them.
@@ -181,7 +225,7 @@ The native PostgreSQL dump preserves originals, references and encrypted setting
 
 ### Server installation
 
-The [6.0.0 release](https://github.com/MalteKiefer/usage-counter/releases/tag/v6.0.0) includes a signed bundle of the five host files from `scripts/`. Verify the detached signature with the release signing key before installation. Updating the container image alone leaves host services unchanged. The 6.0 reader requires the 6.0 application modules. If a rollback to 5.4 is planned, retain the installed 5.4 reader and its original vault key path until the rollback window closes. The templates expect Docker Compose project `usage5` and one healthy service named `web` or `web` followed by digits. For the default Compose service `app`, adjust the project and service selector in `external_service.py` and the installation paths first. The host needs systemd, Python 3.13 or later, Docker and restic. The destination must be a dedicated, initialized server repository. Keep it separate from every application job. Configure the existing restic environment file `/etc/restic/b2.env` and password file `/etc/restic/password` through the server secret manager. Do not copy these files into the app.
+The [6.1.0 release](https://github.com/MalteKiefer/usage-counter/releases/tag/v6.1.0) includes a signed bundle of the five host files from `scripts/`. Verify the detached signature with the release signing key before installation. Updating the container image alone leaves host services unchanged. The 6.0 reader requires the 6.0 application modules. If a rollback to 5.4 is planned, retain the installed 5.4 reader and its original vault key path until the rollback window closes. The templates expect Docker Compose project `usage5` and one healthy service named `web` or `web` followed by digits. For the default Compose service `app`, adjust the project and service selector in `external_service.py` and the installation paths first. The host needs systemd, Python 3.13 or later, Docker and restic. The destination must be a dedicated, initialized server repository. Keep it separate from every application job. Configure the existing restic environment file `/etc/restic/b2.env` and password file `/etc/restic/password` through the server secret manager. Do not copy these files into the app.
 
 1. Install `external_backup.py`, `external_service.py`, `external_restore.py` and `usage-external-backup.service` in the protected, root owned directory `/srv/usage-v5/backup-external/`. Keep its contents in the configuration backup.
 2. Install the service unit in `/etc/systemd/system/` and `30-external.conf` in `/etc/systemd/system/usage-postgres-backup.service.d/`. Reload systemd, verify the dependency and start `usage-external-backup.service` once. The existing PostgreSQL and configuration service triggers a separate external run on success. A failure in a provider cannot invalidate the native dump. The external reader needs a healthy web service. After a maintenance window, verify a new run with the web service online.

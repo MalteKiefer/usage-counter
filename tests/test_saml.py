@@ -279,3 +279,17 @@ def test_saml_diagnostics_use_references_without_protocol_data(client, identity,
     state, request_id = login(client)
     response = submit(client, state, signed(identity, request_id, email="unknown@example.test"))
     assert "login=denied" in response.headers["location"]
+
+
+def test_saml_login_across_web_replicas(env, client, identity):
+    from backend.main import create_app
+
+    state, request_id = login(client)
+    body = signed(identity, request_id)
+    with TestClient(create_app(env), base_url=APP, follow_redirects=False) as replica:
+        replica.cookies.update(client.cookies)
+        response = submit(replica, state, body)
+        assert response.status_code == 303 and response.headers["location"] == "/"
+        client.cookies.update(response.cookies)
+        assert client.get("/api/session").json()["user"]["email"] == ACCOUNT
+        assert "login=failed" in submit(client, state, body).headers["location"]

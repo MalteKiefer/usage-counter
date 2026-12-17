@@ -1,0 +1,59 @@
+{{- $m := .Values.monitoring }}
+{{- if and $m.enabled $m.podMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Release.Name }}-web
+  {{- with $m.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "uc.match" (dict "root" . "component" "web") | nindent 6 }}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+{{- end }}
+{{- if and $m.enabled $m.dashboard }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  labels:
+    grafana_dashboard: "1"
+data:
+  usage-{{ .Release.Namespace }}-{{ .Release.Name }}.json: |
+    {
+      "title": "Usage Counter · {{ .Release.Namespace }} / {{ .Release.Name }}",
+      "uid": "uc-{{ printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 24 }}",
+      "schemaVersion": 39,
+      "refresh": "30s",
+      "panels": [
+        {
+          "type": "timeseries", "title": "Requests per second", "id": 1,
+          "gridPos": {"x":0,"y":0,"w":16,"h":8},
+          "targets": [{"refId":"A","expr":"sum by (status) (rate(usage_http_requests_total{namespace=\"{{ .Release.Namespace }}\",pod=~\"{{ .Release.Name }}-web-.*\"}[5m]))","legendFormat":"{{ "{{status}}" }}"}]
+        },
+        {
+          "type": "stat", "title": "Ready web replicas", "id": 2,
+          "gridPos": {"x":16,"y":0,"w":8,"h":8},
+          "targets": [{"refId":"A","expr":"kube_deployment_status_replicas_ready{namespace=\"{{ .Release.Namespace }}\",deployment=\"{{ .Release.Name }}-web\"}"}]
+        },
+        {
+          "type": "stat", "title": "Time since last successful recovery backup", "id": 3,
+          "gridPos": {"x":0,"y":8,"w":12,"h":6},
+          "fieldConfig":{"defaults":{"unit":"s"}},
+          "targets": [{"refId":"A","expr":"time() - kube_cronjob_status_last_successful_time{namespace=\"{{ .Release.Namespace }}\",cronjob=\"{{ .Release.Name }}-backup\"}"}]
+        },
+        {
+          "type": "stat", "title": "Ready scheduler replicas", "id": 4,
+          "gridPos": {"x":12,"y":8,"w":12,"h":6},
+          "targets": [{"refId":"A","expr":"kube_deployment_status_replicas_ready{namespace=\"{{ .Release.Namespace }}\",deployment=\"{{ .Release.Name }}-scheduler\"}"}]
+        }
+      ]
+    }
+{{- end }}

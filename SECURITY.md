@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 6.0.0   | yes       |
+| 6.1.0   | yes       |
+| 6.0.x   | no        |
 | 5.4.x   | no        |
 | 5.3.x   | no        |
 | 5.2.x   | no        |
@@ -15,6 +16,14 @@ Only the latest release receives security fixes.
 | 4.x     | no        |
 
 Before upgrading from SQLite, follow the [migration and recovery guide](BACKUPS.md#upgrade-from-sqlite-43). Keep the original data volume and the credentials needed for recovery in independent secure storage.
+
+## Kubernetes
+
+Use the [Helm installation guide](charts/usage-counter/README.md). The web service binds to loopback without SSO. A public Gateway requires SSO, a named HTTPS listener and explicit trusted proxy CIDRs. Use a dedicated namespace, encryption at rest for Kubernetes Secrets, narrow RBAC and a CNI that enforces NetworkPolicy. Do not mount the Kubernetes API token in workloads. The OCR Pod receives only the private queue and scratch space. Deny its ingress and egress, and test the policy on the actual CNI. Additional allow policies are additive.
+
+The web Pods, elected scheduler and recovery worker must share the original 32 byte vault key. The chart copies the mounted file into a private memory volume with owner permissions. Rotating this key without migrating encrypted data would make existing credentials unreadable. Keep backup destination credentials independent of the encrypted recovery archive. Configure TLS verification on external PostgreSQL and use a direct primary connection. Transaction pooling cannot retain session locks.
+
+Only the internal metrics port exposes aggregate HTTP counters. Do not route that port publicly. In HA mode a database promotion resets short lived rate counters and outstanding prune previews. Request a fresh preview before pruning. The [recovery runbook](BACKUPS.md#kubernetes-recovery) describes what to verify before enabling jobs.
 
 ## Reporting a vulnerability
 
