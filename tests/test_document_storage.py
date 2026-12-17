@@ -1,13 +1,14 @@
 """Private loopback fixtures, no provider accounts, cloud storage or host credentials."""
 
-import asyncio
 import base64
 import json
+import os
 import socket
 import ssl
 import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 from cryptography import x509
@@ -127,7 +128,7 @@ def test_s3_b2_verified_put_and_test(monkeypatch):
         calls.append((method, url))
         if method == "PUT":
             assert body == DATA
-            if "backblazeb2.com" in url:
+            if urlsplit(url).hostname == "s3.us-west-004.backblazeb2.com":
                 assert "if-none-match" not in headers
             else:
                 assert headers["if-none-match"] == "*"
@@ -214,7 +215,8 @@ def https_server(tmp_path, monkeypatch):
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
         )
     )
-    server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server_tls.minimum_version = ssl.TLSVersion.TLSv1_2
     server_tls.load_cert_chain(server_pem)
     calls = []
 
@@ -242,7 +244,9 @@ def https_server(tmp_path, monkeypatch):
         worker.start()
         monkeypatch.setattr(storage, "_resolve", lambda host, port: "127.0.0.1")
         monkeypatch.setattr(
-            ssl.SSLContext, "load_default_certs", lambda ctx: ctx.load_verify_locations(cadata=pem.decode())
+            ssl.SSLContext,
+            "load_default_certs",
+            lambda ctx, purpose: ctx.load_verify_locations(cadata=pem.decode()),
         )
         try:
             yield (
@@ -281,39 +285,91 @@ def test_webdav_pinned_tls_and_auth(https_server):
 
 
 def test_sftp_host_key_pin_before_authentication_and_exclusive_write(tmp_path, monkeypatch):
-    import asyncssh
+    import paramiko
 
     logins = []
+    server_key = paramiko.ECDSAKey.generate()
+    directory = tmp_path / "usage-documents"
+    file = directory / KEY
 
-    class Server(asyncssh.SSHServer):
-        def password_auth_supported(self):
-            return True
-
-        def validate_password(self, username, password):
+    class Server(paramiko.ServerInterface):
+        def check_auth_password(self, username, password):
             logins.append(username)
-            return username == SFTP["username"] and password == SFTP["password"]
+            if username == SFTP["username"] and password == SFTP["password"]:
+                return paramiko.AUTH_SUCCESSFUL
+            return paramiko.AUTH_FAILED
 
-    async def run():
-        server_key = asyncssh.generate_private_key("ssh-ed25519")
-        async with asyncssh.listen(
-            "127.0.0.1",
-            0,
-            server_factory=Server,
-            server_host_keys=[server_key],
-            sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=bytes(tmp_path)),
-        ) as server:
-            config = {**SFTP, "port": server.get_port()}
+        def check_channel_request(self, kind, chanid):
+            return (
+                paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+            )
+
+    class Files(paramiko.SFTPServerInterface):
+        def stat(self, path):
+            return (
+                paramiko.SFTPAttributes.from_stat(tmp_path.stat()) if path == "." else paramiko.SFTP_NO_SUCH_FILE
+            )
+
+        def lstat(self, path):
+            assert path == "./usage-documents"
+            if not directory.exists():
+                return paramiko.SFTP_NO_SUCH_FILE
+            return paramiko.SFTPAttributes.from_stat(directory.stat())
+
+        def mkdir(self, path, attr):
+            assert path == "./usage-documents" and attr.st_mode == 0o700
+            directory.mkdir(mode=attr.st_mode)
+            return paramiko.SFTP_OK
+
+        def open(self, path, flags, attr):
+            assert path == "./usage-documents/" + KEY
+            handle = paramiko.SFTPHandle(flags)
+            if flags & os.O_CREAT:
+                if not flags & os.O_EXCL or flags & os.O_TRUNC or file.exists():
+                    return paramiko.SFTP_FAILURE
+                handle.writefile = file.open("xb")
+            else:
+                handle.readfile = file.open("rb")
+            return handle
+
+    stop = threading.Event()
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(0.1)
+
+        def serve():
+            while not stop.is_set():
+                try:
+                    peer, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                with peer, paramiko.Transport(peer) as server:
+                    server.add_server_key(server_key)
+                    server.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
+                    server.start_server(server=Server())
+                    while server.is_active() and not stop.wait(0.01):
+                        pass
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        monkeypatch.setattr(storage, "_resolve", lambda host, port: "127.0.0.1")
+        config = {**SFTP, "port": listener.getsockname()[1]}
+        try:
             with pytest.raises(ApiError, match="storage.auth"):
-                await asyncio.to_thread(storage.test_storage, config)
+                storage.test_storage(config)
             assert not logins
-            config["hostKey"] = server_key.get_fingerprint("sha256")
-            await asyncio.to_thread(storage.test_storage, config)
+            config["hostKey"] = server_key.fingerprint
+            with pytest.raises(ApiError, match="storage.auth"):
+                storage.test_storage({**config, "password": "wrong"})
+            storage.test_storage(config)
             assert not list(tmp_path.iterdir())
-            await asyncio.to_thread(storage.put, config, KEY, DATA)
-            assert (tmp_path / "usage-documents" / KEY).read_bytes() == DATA
+            storage.put(config, KEY, DATA)
+            assert file.read_bytes() == DATA
             with pytest.raises(ApiError):
-                await asyncio.to_thread(storage.put, config, KEY, b"different ciphertext")
-            assert await asyncio.to_thread(storage.get, config, KEY, len(DATA)) == DATA
-
-    monkeypatch.setattr(storage, "_resolve", lambda host, port: "127.0.0.1")
-    asyncio.run(run())
+                storage.put(config, KEY, b"different ciphertext")
+            assert storage.get(config, KEY, len(DATA)) == DATA
+        finally:
+            stop.set()
+            worker.join(timeout=3)
+            assert not worker.is_alive()

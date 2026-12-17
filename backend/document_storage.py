@@ -1,16 +1,18 @@
 """Write encrypted documents under random object names. No delete, overwrite or list API."""
 
-import asyncio
 import base64
 import hashlib
 import hmac
 import http.client
 import ipaddress
 import json
+import logging
 import posixpath
 import re
 import socket
 import ssl
+import stat
+import threading
 from datetime import UTC, datetime
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
@@ -28,6 +30,11 @@ _FIELDS = {
     "webdav": ({"endpoint", "username", "password"}, set()),
 }
 _META_LIMIT = 128 * 1024
+
+# Never forward remote SSH banners or library diagnostics into the application log.
+_ssh_log = logging.getLogger("usage.storage.ssh")
+_ssh_log.addHandler(logging.NullHandler())
+_ssh_log.propagate = False
 
 
 def _require(condition):
@@ -163,8 +170,8 @@ def _http(method, url, headers, body=None, *, limit=_META_LIMIT, accepted=(200,)
     target = urlsplit(url)
     port = target.port or 443
     ip = _resolve(target.hostname, port)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_default_certs()
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     client = http.client.HTTPSConnection(target.hostname, port, timeout=12, context=context)
     client.auto_open = False
     try:
@@ -270,54 +277,62 @@ def _dropbox(cfg, path, body, limit):
     return _http("POST", f"https://content.dropboxapi.com/2/files/{route}", headers, body, limit=limit)
 
 
-async def _sftp(cfg, path, body, limit):
-    import asyncssh
+def _sftp_files(client, cfg, path, body, limit):
+    base = cfg.get("directory", ".")
+    if not path:
+        if not stat.S_ISDIR(client.stat(base).st_mode):
+            fail(502, "storage.unavailable")
+        return
+    target = posixpath.join(base, path)
+    if body is None:
+        with client.open(target, "rb") as stream:
+            return stream.read(limit + 1)
+    directory = base
+    for component in cfg["prefix"].split("/"):
+        directory = posixpath.join(directory, component)
+        try:
+            attributes = client.lstat(directory)
+        except FileNotFoundError:
+            client.mkdir(directory, mode=0o700)
+            attributes = client.lstat(directory)
+        if not stat.S_ISDIR(attributes.st_mode):
+            fail(502, "storage.unavailable")
+    # x+ requests exclusive creation and write access without truncation.
+    with client.open(target, "x+b") as stream:
+        stream.write(body)
 
-    class PinnedHost(asyncssh.SSHClient):
-        def validate_host_public_key(self, host, addr, port, key):
-            return hmac.compare_digest(cfg["hostKey"], key.get_fingerprint("sha256"))
+
+def _sftp(cfg, path, body, limit):
+    import paramiko
 
     ip = _resolve(cfg["host"], cfg["port"])
+    # Use a raw transport to avoid local agent identities, SSH configuration and key files.
     try:
-        async with (
-            asyncio.timeout(30),
-            asyncssh.connect(
-                ip,
-                cfg["port"],
-                client_factory=PinnedHost,
-                config=None,
-                known_hosts=([], [], []),
-                x509_trusted_certs=None,
-                x509_trusted_cert_paths=[],
-                agent_identities=None,
-                username=cfg["username"],
-                password=cfg["password"],
-                preferred_auth="password",
-                client_keys=None,
-                agent_path=None,
-                public_key_auth=False,
-                kbdint_auth=False,
-                gss_auth=False,
-                gss_kex=False,
-                disable_trivial_auth=True,
-            ) as connection,
-            connection.start_sftp_client() as client,
-        ):
-            base = cfg.get("directory", ".")
-            if not path:
-                if not await client.isdir(base):
-                    fail(502, "storage.unavailable")
-                return
-            target = posixpath.join(base, path)
-            if body is None:
-                async with client.open(target, "rb") as stream:
-                    return await stream.read(limit + 1)
-            await client.makedirs(posixpath.dirname(target), exist_ok=True)
-            async with client.open(target, "xb", attrs=asyncssh.SFTPAttrs(permissions=0o600)) as stream:
-                await stream.write(body)
-    except asyncssh.PermissionDenied, asyncssh.HostKeyNotVerifiable:
+        with socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(12)
+            sock.connect((ip, cfg["port"]))
+            with paramiko.Transport(sock) as connection:
+                connection.set_log_channel("usage.storage.ssh")
+                connection.banner_timeout = connection.auth_timeout = connection.channel_timeout = 12
+                deadline = threading.Timer(30, connection.close)
+                deadline.daemon = True
+                deadline.start()
+                try:
+                    connection.start_client(timeout=12)
+                    fingerprint = connection.get_remote_server_key().fingerprint
+                    if not hmac.compare_digest(cfg["hostKey"], fingerprint):
+                        fail(502, "storage.auth")
+                    connection.auth_password(cfg["username"], cfg["password"], fallback=False)
+                    if not connection.is_authenticated():
+                        fail(502, "storage.auth")
+                    with connection.open_sftp_client() as client:
+                        client.get_channel().settimeout(12)
+                        return _sftp_files(client, cfg, path, body, limit)
+                finally:
+                    deadline.cancel()
+    except paramiko.AuthenticationException:
         fail(502, "storage.auth")
-    except asyncssh.Error:
+    except paramiko.SSHException, paramiko.SFTPError, EOFError:
         fail(502, "storage.unavailable")
 
 
@@ -329,7 +344,7 @@ def _transfer(config, key=None, data=None, limit=_META_LIMIT):
     path = cfg["prefix"] + "/" + key if key else None
     try:
         if provider == "sftp":
-            return asyncio.run(_sftp(cfg, path, data, limit))
+            return _sftp(cfg, path, data, limit)
         handler = {"s3": _s3, "b2": _s3, "webdav": _webdav, "dropbox": _dropbox}[provider]
         return handler(cfg, path, data, limit)
     except OSError, http.client.HTTPException, ValueError, TypeError, KeyError, RecursionError:

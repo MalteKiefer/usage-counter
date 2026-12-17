@@ -12,7 +12,7 @@ dependencies = [
   "pyjwt[crypto]>=2.10,<3",
   "python-multipart>=0.0.20",
   "psycopg[binary]>=3.2,<4",
-  "asyncssh>=2.23,<3",
+  "paramiko>=4,<6",
 ]
 
 [dependency-groups]
