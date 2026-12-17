@@ -248,13 +248,6 @@ CREATE TABLE IF NOT EXISTS b2_buckets (
     id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES b2_accounts(id), name TEXT NOT NULL,
     label TEXT NOT NULL, UNIQUE (account_id, name)
 );
-CREATE TABLE IF NOT EXISTS b2_jobs (
-    id TEXT PRIMARY KEY, bucket_id TEXT NOT NULL REFERENCES b2_buckets(id), prefix TEXT NOT NULL,
-    password BYTEA NOT NULL, interval_hours INTEGER NOT NULL, keep_last INTEGER NOT NULL,
-    keep_daily INTEGER NOT NULL, keep_weekly INTEGER NOT NULL, keep_monthly INTEGER NOT NULL,
-    auto_prune BOOLEAN NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS storage_targets (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -267,6 +260,16 @@ CREATE TABLE IF NOT EXISTS storage_targets (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS storage_target_names ON storage_targets(lower(name));
 
+-- Retain the table name and empty bucket column for installed external backup readers.
+CREATE TABLE IF NOT EXISTS b2_jobs (
+    id TEXT PRIMARY KEY, storage_id TEXT NOT NULL REFERENCES storage_targets(id), prefix TEXT NOT NULL,
+    password BYTEA NOT NULL, interval_hours INTEGER NOT NULL, keep_last INTEGER NOT NULL,
+    keep_daily INTEGER NOT NULL, keep_weekly INTEGER NOT NULL, keep_monthly INTEGER NOT NULL,
+    auto_prune BOOLEAN NOT NULL, legacy_target BOOLEAN NOT NULL DEFAULT false,
+    bucket_id TEXT REFERENCES b2_buckets(id),
+    CONSTRAINT backup_job_destination CHECK (num_nonnulls(bucket_id,storage_id)=1)
+);
+
 -- Keep existing B2 repository IDs and schedules when adding shared storage destinations.
 DO $$
 BEGIN
@@ -276,6 +279,11 @@ BEGIN
             ALTER COLUMN bucket_id DROP NOT NULL,
             ADD COLUMN storage_id TEXT REFERENCES storage_targets(id),
             ADD CONSTRAINT backup_job_destination CHECK (num_nonnulls(bucket_id,storage_id)=1);
+    END IF;
+    -- Older jobs have a stable status and external backup identity without the storage ID.
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='b2_jobs'::regclass
+                   AND attname='legacy_target' AND NOT attisdropped) THEN
+        ALTER TABLE b2_jobs ADD COLUMN legacy_target BOOLEAN NOT NULL DEFAULT false;
     END IF;
 END
 $$;

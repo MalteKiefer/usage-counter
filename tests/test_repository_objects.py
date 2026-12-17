@@ -9,10 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from backend import document_storage, repository_objects
-from backend.b2_restic import Restic
 from backend.repository_objects import Objects
+from backend.restic import Restic
 from tests import test_document_storage as fixtures
-from tests.test_b2_restic import JOB
+from tests.test_restic import JOB
 
 S3 = fixtures.S3
 sftp_server = fixtures.sftp_server

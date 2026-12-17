@@ -10,11 +10,10 @@ import sys
 import tarfile
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import quote, urlencode
 
-from backend import b2_config, document_storage, storage_targets
-from backend.b2_jobs import Service
+from backend import document_storage, storage_config, storage_targets
+from backend.backup_jobs import Service
 from backend.db import connect, database_url
 from backend.repository_objects import _S3, MAX_ENTRIES, _errors, _length, _require, _xml
 
@@ -27,9 +26,9 @@ class NativeB2:
     def __init__(self, job, vault, db):
         with _errors():
             prefix = job["prefix"]
-            _require(job["provider"] == "b2" and b2_config.valid_bucket(job["bucket"]))
-            _require(b2_config.REGION.fullmatch(job["region"]))
-            _require(isinstance(prefix, str) and len(prefix) <= 256 and b2_config.valid_prefix(prefix))
+            _require(job["provider"] == "b2" and storage_config.valid_bucket(job["bucket"]))
+            _require(storage_config.REGION.fullmatch(job["region"]))
+            _require(isinstance(prefix, str) and len(prefix) <= 256 and storage_config.valid_prefix(prefix))
             key_id, key, _ = vault.account(db, job["accountId"])
             cfg = document_storage.validate_config(
                 {
@@ -141,10 +140,7 @@ def repository(bundle, reader, repo):
 
 
 def documents(bundle, db, vault, target):
-    request = SimpleNamespace(
-        state=SimpleNamespace(db=db), app=SimpleNamespace(state=SimpleNamespace(b2=SimpleNamespace(vault=vault)))
-    )
-    row, settings = storage_targets._destination(request, target)
+    row, settings = storage_targets.resolve_target(db, vault, target)
     cipher = vault.cipher(db)
 
     def listed():
@@ -164,7 +160,7 @@ def documents(bundle, db, vault, target):
         plain = cipher.decrypt(body[:12], body[12:], storage_targets._aad(doc, target))
         _require(hashlib.sha256(plain).hexdigest() == digest)
         bundle.add(f"documents/{target}/{doc}/{key}", body)
-    storage_targets.check_target(request, target, row["config"])
+    storage_targets.check_unchanged(db, target, row["config"])
     _require(initial == listed())
 
 
@@ -176,19 +172,19 @@ def sources(db):
     ):
         _require(re.fullmatch("[a-f0-9]{32}", target))
         result["docs-" + target] = {"enabled": enabled, "provider": provider}
-    for job in b2_config.jobs(db):
-        result["job-" + b2_config.target(job)] = {"enabled": job["enabled"], "provider": job["provider"]}
+    for job in storage_config.jobs(db):
+        result["job-" + storage_config.target(job)] = {"enabled": job["enabled"], "provider": job["provider"]}
     return result
 
 
 def job_info(db, token):
-    (job,) = (job for job in b2_config.jobs(db) if b2_config.target(job) == token)
+    (job,) = (job for job in storage_config.jobs(db) if storage_config.target(job) == token)
     _require(job["enabled"])
     # PostgreSQL row revisions detect edits to the job or its credentials during transfer.
     version = db.execute(
         """SELECT j.xmin::text,t.xmin::text,a.xmin::text,b.xmin::text FROM b2_jobs j
-           LEFT JOIN storage_targets t ON j.storage_id=t.id
-           LEFT JOIN b2_buckets b ON b.id=coalesce(j.bucket_id,t.bucket_id)
+           JOIN storage_targets t ON j.storage_id=t.id
+           LEFT JOIN b2_buckets b ON b.id=t.bucket_id
            LEFT JOIN b2_accounts a ON b.account_id=a.id WHERE j.id=%s""",
         (job["id"],),
     ).fetchone()
@@ -221,10 +217,10 @@ def export(db, vault, source, out):
 
 
 def main():
-    key = os.environ.get("B2_MASTER_KEY_FILE") or str(Path(os.environ["DATA_DIR"]) / "usage.b2.key")
+    key = storage_config.vault_path(os.environ, os.environ["DATA_DIR"])
     with closing(connect(database_url(os.environ))) as db:
         db.execute("SET default_transaction_read_only TO on")
-        export(db, b2_config.Vault(key), sys.argv[1], sys.stdout.buffer)
+        export(db, storage_config.Vault(key), sys.argv[1], sys.stdout.buffer)
 
 
 if __name__ == "__main__":

@@ -86,7 +86,7 @@ const PATHS = {
   settings: '/settings',
   'settings-meters': '/settings/meters',
   'settings-objects': '/settings/objects',
-  'settings-b2': '/settings/b2',
+  'settings-jobs': '/settings/jobs',
   'settings-account': '/settings/account',
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
@@ -98,7 +98,7 @@ const PATHS = {
 };
 
 const SETTINGS_PAGES = {
-  objects: 'settings-objects', b2: 'settings-b2', account: 'settings-account',
+  objects: 'settings-objects', jobs: 'settings-jobs', account: 'settings-account',
   appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access',
   documents: 'settings-documents', storage: 'settings-storage',
   water: 'settings-water', energy: 'settings-energy', api: 'settings-api',
@@ -106,6 +106,7 @@ const SETTINGS_PAGES = {
 
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
+  if (path === '/settings/b2') return 'settings-jobs';
   return Object.keys(PATHS).find((page) => PATHS[page] === path) ?? 'overview';
 }
 

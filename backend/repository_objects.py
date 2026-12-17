@@ -14,8 +14,8 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from lxml import etree
 
 from . import document_storage as transport
-from .b2_config import valid_prefix
 from .core import ApiError
+from .storage_config import valid_prefix
 
 MAX_BLOB = 64 * 1024**2
 MAX_LIST = 8 * 1024**2

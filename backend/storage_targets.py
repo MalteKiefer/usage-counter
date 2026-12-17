@@ -9,12 +9,12 @@ from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import b2_config
 from . import document_storage as transport
-from .b2_restic import B2Error
+from . import storage_config
 from .core import audit, fail, reauthorize, require_admin, transaction
+from .storage_config import StorageError
 
-router = APIRouter(prefix="/api/admin/storage", tags=["Storage destinations"])
+router = APIRouter(prefix="/api/admin/storage", tags=["Storage"])
 Identifier = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 Provider = Literal["b2", "s3", "sftp", "webdav", "dropbox"]
 SECRETS = {
@@ -29,6 +29,10 @@ SECRETS = {
 }
 TARGETS = """SELECT t.*, (EXISTS(SELECT 1 FROM documents d WHERE d.storage_id=t.id)
                    OR EXISTS(SELECT 1 FROM b2_jobs j WHERE j.storage_id=t.id)) AS linked FROM storage_targets t"""
+
+
+class Done(BaseModel):
+    ok: bool
 
 
 class TargetInfo(BaseModel):
@@ -60,15 +64,22 @@ class Target(TargetInfo):
     dropboxAuth: Literal["refresh", "access"] | None = None
 
 
-class Bucket(BaseModel):
-    id: str
+class Account(BaseModel):
+    id: Identifier
     name: str
-    accountId: str
+    region: str
+
+
+class Bucket(BaseModel):
+    id: Identifier
+    name: str
+    accountId: Identifier
     label: str
 
 
 class Overview(BaseModel):
     targets: list[Target]
+    accounts: list[Account]
     buckets: list[Bucket]
 
 
@@ -76,17 +87,23 @@ class Overview(BaseModel):
 def vault_errors():
     try:
         yield
-    except B2Error:
-        fail(503, "b2.secret")
+    except StorageError:
+        fail(503, "storage.secret")
 
 
 def _purpose(id, provider):
     return f"document-target:{id}:{provider}"
 
 
+def _vault(request):
+    state = request.app.state
+    # The separately installed reader through 5.4 passes a small namespace named b2.
+    return state.storage.vault if hasattr(state, "storage") else state.b2.vault
+
+
 def _open(request, row):
     with vault_errors():
-        return request.app.state.b2.vault.storage(request.state.db, row)
+        return _vault(request).storage(request.state.db, row)
 
 
 def _redact(config):
@@ -123,14 +140,13 @@ def _row(request, id):
     return row
 
 
-def _resolve(request, provider, config):
+def _resolve(db, vault, provider, config):
     if "provider" in config:
         fail(422, "storage.invalid")
     if provider != "b2":
         return transport.validate_config({"provider": provider, **config})
     if set(config) - {"bucketId", "prefix"} or not isinstance(config.get("bucketId"), str):
         fail(422, "storage.invalid")
-    db = request.state.db
     bucket = db.execute(
         """SELECT b.name, b.account_id, a.region FROM b2_buckets b
                     JOIN b2_accounts a ON b.account_id=a.id WHERE b.id=%s""",
@@ -138,9 +154,8 @@ def _resolve(request, provider, config):
     ).fetchone()
     if not bucket:
         fail(422, "storage.invalid")
-    with vault_errors():
-        key, secret, _ = request.app.state.b2.vault.account(db, bucket["account_id"])
-    resolved = transport.validate_config(
+    key, secret, _ = vault.account(db, bucket["account_id"])
+    return transport.validate_config(
         {
             "provider": "b2",
             "bucket": bucket["name"],
@@ -150,7 +165,6 @@ def _resolve(request, provider, config):
             "prefix": config.get("prefix", "usage-documents"),
         }
     )
-    return resolved
 
 
 def _merge(previous, new, provider):
@@ -169,23 +183,24 @@ def _merge(previous, new, provider):
     return {**{k: v for k, v in previous.items() if k in SECRETS}, **new}
 
 
-def _save(request, body, current_id=None):
+@contextmanager
+def storage_operation(request):
     require_admin(request, named=True)
     lock = request.app.state.recovery_lock
     if not lock.acquire(blocking=False):
-        fail(429, "b2.busy")
+        fail(429, "storage.busy")
     try:
-        return _save_locked(request, body, current_id)
+        yield request.app.state.storage
     finally:
         lock.release()
 
 
-def _save_locked(request, body, current_id):
-    name = body.name.strip()
-    if not name or not name.isprintable():
-        fail(422, "storage.invalid")
-    with transaction(request.state.db) as db, vault_errors():
+def _save(request, body, current_id=None):
+    with storage_operation(request) as service, transaction(request.state.db) as db, vault_errors():
         require_admin(request, named=True)
+        name = body.name.strip()
+        if not name or not name.isprintable():
+            fail(422, "storage.invalid")
         id = current_id or uuid4().hex
         if db.execute(
             "SELECT 1 FROM storage_targets WHERE lower(name)=lower(%s) AND id<>%s", (name, id)
@@ -200,12 +215,12 @@ def _save_locked(request, body, current_id):
             config = _merge(previous, config, body.provider)
         elif db.execute("SELECT count(*) FROM storage_targets").fetchone()[0] >= 64:
             fail(422, "storage.invalid")
-        validated = _resolve(request, body.provider, config)
+        validated = _resolve(db, _vault(request), body.provider, config)
         try:
-            b2_config.check_document_location(db, request.app.state.b2.vault, body.provider, validated)
-        except B2Error as exc:
-            if str(exc) == "b2.overlap":
-                fail(409, "b2.overlap")
+            storage_config.check_document_location(db, _vault(request), body.provider, validated)
+        except StorageError as exc:
+            if str(exc) == "storage.overlap":
+                fail(409, "storage.overlap")
             raise
         if body.provider == "b2":
             config = {"bucketId": config["bucketId"], "prefix": validated["prefix"]}
@@ -213,7 +228,7 @@ def _save_locked(request, body, current_id):
             config = {k: v for k, v in validated.items() if k != "provider"}
         if current_id and row["linked"] and _redact(config) != _redact(previous):
             fail(409, "storage.inUse")
-        sealed = request.app.state.b2.vault.seal(db, _purpose(id, body.provider), config)
+        sealed = _vault(request).seal(db, _purpose(id, body.provider), config)
         db.execute(
             """INSERT INTO storage_targets(id,name,provider,bucket_id,prefix,config,enabled)
                         VALUES (%s,%s,%s,%s,%s,%s,%s)
@@ -221,17 +236,19 @@ def _save_locked(request, body, current_id):
                           prefix=excluded.prefix,config=excluded.config,enabled=excluded.enabled""",
             (id, name, body.provider, config.get("bucketId"), config["prefix"], sealed, body.enabled),
         )
-        request.app.state.b2.plans.clear()
+        service.plans.clear()
         audit(request, "storage.update" if current_id else "storage.create")
         return _public(request, _row(request, id))
 
 
 @router.get("", response_model=Overview)
-def overview(request: Request):
+def list_storage_targets(request: Request):
+    """Manage storage for document copies and encrypted backup jobs. Credentials are never returned."""
     require_admin(request, named=True)
     db = request.state.db
     return {
         "targets": [_public(request, r) for r in db.execute(TARGETS + " ORDER BY lower(t.name)")],
+        "accounts": [dict(row) for row in db.execute("SELECT id,name,region FROM b2_accounts ORDER BY name,id")],
         "buckets": [
             dict(r)
             for r in db.execute('SELECT id,name,label,account_id AS "accountId" FROM b2_buckets ORDER BY label,id')
@@ -240,21 +257,37 @@ def overview(request: Request):
 
 
 @router.post("", response_model=Target, status_code=201)
-def create(request: Request, body: Destination):
+def create_storage_target(request: Request, body: Destination):
+    """Connect a storage destination. Use the returned ID for both document copies and backup jobs."""
     return _save(request, body)
 
 
 @router.put("/{id}", response_model=Target)
-def update(request: Request, id: Identifier, body: Destination):
+def update_storage_target(request: Request, id: Identifier, body: Destination):
+    """Change credentials or availability. Disabling a target suspends all its transfers."""
     return _save(request, body, id)
 
 
-@router.post("/{id}/test")
+@router.delete("/{id}", response_model=Done)
+def unregister_target(request: Request, id: Identifier):
+    """Unregister an unused target locally. Files, repositories and provider accounts stay in place."""
+    with storage_operation(request) as service, transaction(request.state.db) as db:
+        require_admin(request, named=True)
+        if _row(request, id)["linked"]:
+            fail(409, "storage.inUse")
+        db.execute("DELETE FROM storage_targets WHERE id=%s", (id,))
+        service.plans.clear()
+        audit(request, "storage.remove")
+        return {"ok": True}
+
+
+@router.post("/{id}/test", response_model=Done)
 def test_connection(request: Request, id: Identifier):
     """Check access without uploading, changing or deleting provider objects."""
     require_admin(request, named=True)
     row = _row(request, id)
-    transport.test_storage(_resolve(request, row["provider"], _open(request, row)))
+    with vault_errors():
+        transport.test_storage(_resolve(request.state.db, _vault(request), row["provider"], _open(request, row)))
     reauthorize(request)
     require_admin(request, named=True)
     if _row(request, id)["config"] != row["config"]:
@@ -262,15 +295,26 @@ def test_connection(request: Request, id: Identifier):
     return {"ok": True}
 
 
-def _destination(request, id):
-    row = _row(request, id)
+def resolve_target(db, vault, storage_id):
+    """Use the same enabled target and authenticated location for documents and repositories."""
+    row = db.execute("SELECT * FROM storage_targets WHERE id=%s", (storage_id,)).fetchone()
+    if not row:
+        fail(404, "not_found")
     if not row["enabled"]:
         fail(409, "storage.disabled")
-    return row, _resolve(request, row["provider"], _open(request, row))
+    with vault_errors():
+        config = vault.storage(db, row)
+        if config["prefix"] != row["prefix"] or config.get("bucketId") != row["bucket_id"]:
+            fail(409, "storage.integrity")
+        return row, _resolve(db, vault, row["provider"], config)
+
+
+def _destination(request, id):
+    return resolve_target(request.state.db, _vault(request), id)
 
 
 def _cipher(request):
-    return request.app.state.b2.vault.cipher(request.state.db)
+    return _vault(request).cipher(request.state.db)
 
 
 def _aad(id, storage_id):
@@ -287,10 +331,14 @@ def upload(request, id, storage_id, pdf):
     return key, row["config"]
 
 
-def check_target(request, id, previous):
-    row = _row(request, id)
-    if not row["enabled"] or row["config"] != previous:
+def check_unchanged(db, id, previous):
+    row = db.execute("SELECT config FROM storage_targets WHERE id=%s AND enabled", (id,)).fetchone()
+    if not row or row["config"] != previous:
         fail(409, "data.stale")
+
+
+def check_target(request, id, previous):
+    check_unchanged(request.state.db, id, previous)
 
 
 def remote_pdf(request, doc):

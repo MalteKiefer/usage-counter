@@ -12,10 +12,10 @@ from unittest.mock import Mock
 import pytest
 from cryptography.exceptions import InvalidTag
 
-from backend import b2_config, b2_jobs, b2_restic, db, document_storage, storage_targets
+from backend import backup_jobs, db, document_storage, restic, storage_config, storage_targets
 from scripts import external_backup as mirror
 from scripts import external_restore, external_service
-from tests.test_b2_restic import JOB
+from tests.test_restic import JOB
 from tests.test_restic_bridge import Memory
 
 TARGET = "a" * 32
@@ -25,7 +25,7 @@ PDF = b"%PDF-1.6\nsynthetic external test document\n%%EOF"
 
 
 def test_vault_readonly_and_remote_copy(pg_env, tmp_path, monkeypatch):
-    vault = b2_config.Vault(str(tmp_path / "vault"))
+    vault = storage_config.Vault(str(tmp_path / "vault"))
     with db.connect(pg_env["DATABASE_URL"]) as conn:
         db.initialize(conn)
         stream = io.BytesIO()
@@ -75,16 +75,16 @@ def test_vault_readonly_and_remote_copy(pg_env, tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("restic"), reason="requires native restic")
 def test_export_whole_repository_without_writes(pg_env, tmp_path, monkeypatch):
-    vault = b2_config.Vault(str(tmp_path / "vault"))
+    vault = storage_config.Vault(str(tmp_path / "vault"))
     store = Memory()
-    monkeypatch.setattr(b2_jobs, "Objects", lambda *_: store)
-    execute = b2_restic._execute
+    monkeypatch.setattr(backup_jobs, "Objects", lambda *_: store)
+    execute = restic._execute
 
     def offline(args, env, *other):
         assert env["RESTIC_REPOSITORY"].startswith("rest:http://127.0.0.1:")
         return execute(args, env | {"PATH": os.environ["PATH"]}, *other)
 
-    monkeypatch.setattr(b2_restic, "_execute", offline)
+    monkeypatch.setattr(restic, "_execute", offline)
     with db.connect(pg_env["DATABASE_URL"]) as conn:
         db.initialize(conn)
         sealed = vault.seal(
@@ -93,7 +93,7 @@ def test_export_whole_repository_without_writes(pg_env, tmp_path, monkeypatch):
         conn.execute(
             "INSERT INTO storage_targets VALUES(%s,'archive','dropbox',null,'doc',%s,true)", (TARGET, sealed)
         )
-        b2_config.save_job(
+        storage_config.save_job(
             conn,
             vault,
             {
@@ -103,9 +103,9 @@ def test_export_whole_repository_without_writes(pg_env, tmp_path, monkeypatch):
                 "prefix": "archives",
             },
         )
-        (job,) = b2_config.jobs(conn)
-        source = "job-" + b2_config.target(job)
-        repo = b2_jobs.Service(None, None, 0, vault)._repository(conn, job)
+        (job,) = storage_config.jobs(conn)
+        source = "job-" + storage_config.target(job)
+        repo = backup_jobs.Service(None, None, 0, vault)._repository(conn, job)
         repo.init()
         snapshots = {}
         for n in range(2):
@@ -132,13 +132,13 @@ def test_export_whole_repository_without_writes(pg_env, tmp_path, monkeypatch):
             "RESTIC_PASSWORD": vault.password(conn, job["id"]),
         }
 
-        def restic(*args):
+        def offline_restic(*args):
             return subprocess.check_output(["restic", "--no-lock", "--no-cache", *args], env=local)
 
-        restic("check", "--read-data")
-        assert {v["id"] for v in json.loads(restic("snapshots", "--json"))} == set(snapshots)
+        offline_restic("check", "--read-data")
+        assert {v["id"] for v in json.loads(offline_restic("snapshots", "--json"))} == set(snapshots)
         for id, data in snapshots.items():
-            assert restic("dump", id, "/usage.db") == data
+            assert offline_restic("dump", id, "/usage.db") == data
 
 
 def test_reject_lock_damage_and_change():

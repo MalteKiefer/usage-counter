@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.0.0] 2026-12-17
+
+### Changed
+
+* Documents and encrypted backup jobs now share one list of storage targets for Backblaze B2, S3, Dropbox, WebDAV and SFTP. Backblaze account and bucket setup is available inside the target editor.
+* Existing direct bucket jobs migrate on startup. Job history, schedules, paths, passwords and external backup identities are preserved. Unused targets can be unregistered locally.
+* API clients must use [the storage routes](README.md#storage-api) and submit a `storageId` for every job. The previous `/api/admin/b2` routes have been removed. Backup events now use `backup.job` and include the provider.
+* New administrator scopes `storage:read` and `storage:manage` control connection settings for all providers. Backup scopes now cover jobs and recovery only. Existing keys do not gain permissions.
+
 ## [5.4.0] 2026-12-17
 
 ### Added

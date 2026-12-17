@@ -5,8 +5,7 @@ import re
 
 import httpx2
 
-from .b2_config import REGION, credentials, require, valid_bucket
-from .b2_restic import B2Error
+from .storage_config import REGION, StorageError, credentials, require, valid_bucket
 
 
 def _call(url, *, auth=None, token=None, body=None):
@@ -24,7 +23,7 @@ def _call(url, *, auth=None, token=None, body=None):
             ) as response,
         ):
             if response.status_code in (401, 403):
-                raise B2Error("b2.providerAuth")
+                raise StorageError("b2.providerAuth")
             require(response.status_code == 200, "b2.provider")
             data = bytearray()
             for chunk in response.iter_bytes():
@@ -34,7 +33,7 @@ def _call(url, *, auth=None, token=None, body=None):
             require(isinstance(result, dict), "b2.provider")
             return result
     except httpx2.HTTPError, ValueError:
-        raise B2Error("b2.provider") from None
+        raise StorageError("b2.provider") from None
 
 
 class Provider:

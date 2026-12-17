@@ -14,7 +14,15 @@ from .rules import ID
 
 router = APIRouter(prefix="/api", tags=["API access"])
 USER_SCOPES = ("ledger:read", "ledger:write", "documents:read", "documents:write", "preferences:write")
-ADMIN_SCOPES = ("backups:read", "backups:run", "backups:manage", "backups:restore", "access:manage")
+ADMIN_SCOPES = (
+    "storage:read",
+    "storage:manage",
+    "backups:read",
+    "backups:run",
+    "backups:manage",
+    "backups:restore",
+    "access:manage",
+)
 GLOBAL_SCOPES = (*ADMIN_SCOPES, "preferences:write")
 KEY = re.compile(r"Bearer (uc_[a-zA-Z0-9_-]{43})", re.IGNORECASE)
 
@@ -51,25 +59,26 @@ OPERATIONS = {
     "/api/backup/recovery": {"GET": "backups:read"},
     "/api/restore/preview": {"POST": "backups:restore"},
     "/api/restore": {"POST": "backups:restore"},
-    "/api/admin/b2": {"GET": "backups:read"},
-    "/api/admin/b2/accounts": {"POST": "backups:manage"},
-    "/api/admin/b2/accounts/{account_id}": {"PUT": "backups:manage"},
-    "/api/admin/b2/accounts/{account_id}/test": {"POST": "backups:run"},
-    "/api/admin/b2/accounts/{account_id}/buckets": {"GET": "backups:read"},
-    "/api/admin/b2/buckets": {"POST": "backups:manage"},
-    "/api/admin/b2/buckets/{bucket_id}": {"PUT": "backups:manage"},
-    "/api/admin/b2/buckets/{bucket_id}/test": {"POST": "backups:run"},
-    "/api/admin/b2/jobs": {"POST": "backups:manage"},
-    "/api/admin/b2/jobs/{job_id}": {"PUT": "backups:manage"},
-    "/api/admin/b2/{resource}/{identifier}": {"DELETE": "backups:manage"},
-    "/api/admin/b2/{job_id}/init": {"POST": "backups:manage"},
-    "/api/admin/b2/{job_id}/test": {"POST": "backups:run"},
-    "/api/admin/b2/{job_id}/check": {"POST": "backups:run"},
-    "/api/admin/b2/{job_id}/backup": {"POST": "backups:run"},
-    "/api/admin/b2/{job_id}/list": {"POST": "backups:run"},
-    "/api/admin/b2/{job_id}/restore": {"POST": "backups:restore"},
-    "/api/admin/b2/{job_id}/prune-preview": {"POST": "backups:manage"},
-    "/api/admin/b2/{job_id}/prune": {"POST": "backups:manage"},
+    "/api/admin/storage": {"GET": "storage:read", "POST": "storage:manage"},
+    "/api/admin/storage/{id}": {"PUT": "storage:manage", "DELETE": "storage:manage"},
+    "/api/admin/storage/{id}/test": {"POST": "storage:manage"},
+    "/api/admin/storage/accounts": {"POST": "storage:manage"},
+    "/api/admin/storage/accounts/{account_id}": {"PUT": "storage:manage", "DELETE": "storage:manage"},
+    "/api/admin/storage/accounts/{account_id}/test": {"POST": "storage:manage"},
+    "/api/admin/storage/accounts/{account_id}/buckets": {"GET": "storage:read"},
+    "/api/admin/storage/buckets": {"POST": "storage:manage"},
+    "/api/admin/storage/buckets/{bucket_id}": {"PUT": "storage:manage", "DELETE": "storage:manage"},
+    "/api/admin/storage/buckets/{bucket_id}/test": {"POST": "storage:manage"},
+    "/api/admin/storage/jobs": {"GET": "backups:read", "POST": "backups:manage"},
+    "/api/admin/storage/jobs/{job_id}": {"PUT": "backups:manage", "DELETE": "backups:manage"},
+    "/api/admin/storage/jobs/{job_id}/init": {"POST": "backups:manage"},
+    "/api/admin/storage/jobs/{job_id}/test": {"POST": "backups:run"},
+    "/api/admin/storage/jobs/{job_id}/check": {"POST": "backups:run"},
+    "/api/admin/storage/jobs/{job_id}/backup": {"POST": "backups:run"},
+    "/api/admin/storage/jobs/{job_id}/list": {"POST": "backups:run"},
+    "/api/admin/storage/jobs/{job_id}/restore": {"POST": "backups:restore"},
+    "/api/admin/storage/jobs/{job_id}/prune-preview": {"POST": "backups:manage"},
+    "/api/admin/storage/jobs/{job_id}/prune": {"POST": "backups:manage"},
     "/api/water-migration": {"GET": "backups:read", "POST": "backups:restore"},
     "/api/meters/{id}/contract-document/status": {"GET": "documents:read"},
     "/api/meters/{id}/contract-document": {
@@ -166,7 +175,7 @@ class TokenSpec(BaseModel):
     name: str = Field(min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$")
     scopes: list[str] = Field(
         min_length=1,
-        max_length=10,
+        max_length=len(USER_SCOPES) + len(ADMIN_SCOPES),
         json_schema_extra={
             "uniqueItems": True,
             "items": {"type": "string", "enum": list(USER_SCOPES + ADMIN_SCOPES)},

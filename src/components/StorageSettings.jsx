@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { errorText, fetchStorage, saveStorage, testStorage } from '../api.js';
+import { errorText, fetchStorage, removeStorage, saveStorage, testStorage } from '../api.js';
 import { useT } from '../i18n.js';
 import { useSubmit } from '../lib/useSubmit.js';
 import { useSettingsDetail } from './SettingsDetail.jsx';
-import B2Backups from './B2Backups.jsx';
+import { confirm } from './ConfirmDialog.jsx';
+import StorageEntries from './StorageEntries.jsx';
 import BackupRow from './BackupRow.jsx';
 import Icon from './Icon.jsx';
 
@@ -19,7 +20,7 @@ const credentials = {
 function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
   const t = useT();
   const editing = Boolean(item.id);
-  const [provider, setProvider] = useState(item.provider ?? (buckets.length ? 'b2' : 's3'));
+  const [provider, setProvider] = useState(item.provider ?? '');
   const [auth, setAuth] = useState(item.dropboxAuth ?? 'refresh');
   const [changedHost, setChangedHost] = useState(false);
   const config = item.config ?? {};
@@ -51,7 +52,7 @@ function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
     }));
   }
 
-  return <form className="b2-editor" autoComplete="off" aria-busy={saving}
+  return <form className="storage-editor" autoComplete="off" aria-busy={saving}
     onChange={(event) => checkHost(event.currentTarget)}
     onSubmit={(event) => {
       event.preventDefault();
@@ -65,50 +66,51 @@ function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
         <input required name="name" maxLength={80} defaultValue={item.name} placeholder={t('storage.nameExample')} />
       </label>
       <label>{t('storage.provider')}
-        <select disabled={editing} value={provider} onChange={(event) => setProvider(event.target.value)}>
+        <select required disabled={editing} value={provider} onChange={(event) => setProvider(event.target.value)}>
+          <option value="">{t('storage.chooseProvider')}</option>
           {providers.map((id) => <option key={id} value={id}>{t('storage.' + id)}</option>)}
         </select>
       </label>
-      {linked && <p className="muted small b2-wide">{t('storage.linked')}</p>}
+      {linked && <p className="muted small storage-wide">{t('storage.linked')}</p>}
       {provider === 'b2' && <>
-        <label className="b2-wide">{t('b2.bucket')}
-          <select required name="bucketId" disabled={linked} defaultValue={config.bucketId ?? (buckets.length === 1 ? buckets[0].id : '')}>
-            <option value="">{t('b2.selectBucket')}</option>
+        <label className="storage-wide">{t('storage.bucket')}
+          <select required name="bucketId" disabled={linked} defaultValue={config.bucketId || (buckets.length === 1 ? buckets[0].id : '')}>
+            <option value="">{t('storage.selectBucket')}</option>
             {buckets.map(({ id, name, label }) => <option value={id} key={id}>{label && label !== name ? label + ' · ' : ''}{name}</option>)}
           </select>
         </label>
-        <div className="inline b2-wide">
-          <button type="button" className="settings-link" onClick={(event) => onBuckets(Object.fromEntries(new FormData(event.currentTarget.form)))}>{t('storage.buckets')}</button>
+        <div className="inline storage-wide">
+          <button type="button" className="settings-link" onClick={(event) => onBuckets(Object.fromEntries(new FormData(event.currentTarget.form)))}>{t('storage.manageBuckets')}</button>
         </div>
       </>}
       {provider === 's3' && <>
-        <label>{t('b2.bucket')}<input name="bucket" disabled={linked} defaultValue={config.bucket} required autoCapitalize="none" /></label>
+        <label>{t('storage.bucket')}<input name="bucket" disabled={linked} defaultValue={config.bucket} required autoCapitalize="none" /></label>
         <label>{t('storage.region')}
           <input name="region" disabled={linked} defaultValue={config.region} required placeholder="eu-central-1" autoCapitalize="none" />
         </label>
-        <label className="b2-wide">{t('storage.s3Endpoint')}
+        <label className="storage-wide">{t('storage.s3Endpoint')}
           <input name="endpoint" disabled={linked} type="url" pattern="https://.+" defaultValue={config.endpoint} placeholder="https://s3.example.org" />
         </label>
-        <p className="muted small b2-wide">{t('storage.s3Hint')}</p>
+        <p className="muted small storage-wide">{t('storage.s3Hint')}</p>
       </>}
-      {provider === 'webdav' && <label className="b2-wide">{t('storage.url')}
+      {provider === 'webdav' && <label className="storage-wide">{t('storage.url')}
         <input name="endpoint" disabled={linked} type="url" pattern="https://.+" defaultValue={config.endpoint} required
           placeholder="https://cloud.example.org/remote.php/dav/files/user/" />
       </label>}
       {provider === 'sftp' && <>
         <label>{t('storage.host')}<input name="host" disabled={linked} defaultValue={config.host} required autoCapitalize="none" /></label>
         <label>{t('storage.port')}<input name="port" disabled={linked} type="number" min={1} max={65535} defaultValue={config.port ?? 22} required /></label>
-        <label className="b2-wide">{t('storage.hostKey')}
+        <label className="storage-wide">{t('storage.hostKey')}
           <input name="hostKey" disabled={linked} defaultValue={config.hostKey} required placeholder="SHA256:…" autoCapitalize="none" />
         </label>
-        <label className="b2-wide">{t('storage.directory')}
+        <label className="storage-wide">{t('storage.directory')}
           <input name="directory" disabled={linked} defaultValue={config.directory} placeholder="/documents" autoCapitalize="none" />
         </label>
       </>}
       {['sftp', 'webdav'].includes(provider) && <label>{t('storage.username')}
         <input name="username" disabled={linked} required defaultValue={config.username} autoCapitalize="none" />
       </label>}
-      {provider === 'dropbox' && <label className="b2-wide">{t('storage.auth')}
+      {provider === 'dropbox' && <label className="storage-wide">{t('storage.auth')}
         <select value={auth} onChange={(event) => setAuth(event.target.value)}>
           <option value="refresh">{t('storage.refresh')}</option>
           <option value="access">{t('storage.access')}</option>
@@ -118,19 +120,19 @@ function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
         <input type="password" autoComplete="new-password" name={key} maxLength={4096}
           required={replaceKeys && key !== 'sessionToken'} />
       </label>)}
-      {fields.length > 0 && editing && <p className="muted small b2-wide">{t(replaceKeys ? 'storage.reenter' : 'storage.retain')}</p>}
-      <label className="b2-wide">{t('storage.prefix')}
+      {fields.length > 0 && editing && <p className="muted small storage-wide">{t(replaceKeys ? 'storage.reenter' : 'storage.retain')}</p>}
+      <label className="storage-wide">{t('storage.prefix')}
         <input name="prefix" maxLength={200} disabled={linked} defaultValue={config.prefix ?? 'usage-documents'} required autoCapitalize="none" />
       </label>
-      <p className="muted small b2-wide">{t('storage.prefixHint')}</p>
-      <label className="b2-check b2-wide">
+      <p className="muted small storage-wide">{t('storage.prefixHint')}</p>
+      <label className="storage-check storage-wide">
         <input type="checkbox" name="enabled" defaultChecked={item.enabled ?? true} />{t('storage.enabled')}
       </label>
     </fieldset>
     {error && <p className="banner error" role="alert">{error}</p>}
-    <div className="inline b2-form-actions">
+    <div className="inline storage-form-actions">
       <button type="button" className="ghost" disabled={saving} onClick={onCancel}>{t('common.cancel')}</button>
-      <button type="submit" className="primary" disabled={stale || saving || (provider === 'b2' && !buckets.length)}>
+      <button type="submit" className="primary" disabled={stale || saving || !provider || (provider === 'b2' && !buckets.length)}>
         {t(saving ? 'common.saving' : 'common.save')}
       </button>
     </div>
@@ -147,8 +149,17 @@ export default function StorageSettings({ stale, onCreateJob }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const refresh = () => setRevision((value) => value + 1);
-  const { error, submit, saving, clearError } = useSubmit(async (item) => {
+  const { error, submit, saving, clearError } = useSubmit(async ({ item, remove }) => {
     setMessage('');
+    if (remove) {
+      if (item.linked || !await confirm(t('storage.confirmRemoval', { name: item.name }), {
+        title: t('storage.removeTarget'), confirmLabel: t('storage.remove'), destructive: true,
+      })) return;
+      await removeStorage(item.id);
+      setMessage(t('storage.targetRemoved', { name: item.name }));
+      refresh();
+      return;
+    }
     await testStorage(item.id);
     setMessage(t('storage.tested', { name: item.name }));
   });
@@ -174,10 +185,11 @@ export default function StorageSettings({ stale, onCreateJob }) {
   }
   useSettingsDetail(editor && !buckets ? t(editor.id ? 'storage.edit' : 'storage.add') : null, () => edit(null));
   const locked = stale || saving || Boolean(failure);
-  if (buckets) return <B2Backups busy={busy} setBusy={setBusy} onStorageBack={() => {
-    setBuckets(false);
-    refresh();
-  }} />;
+  if (buckets) return <section className="storage-entries">
+    {failure && <p role="alert" className="banner error">{errorText(failure, t)}</p>}
+    <StorageEntries status={state} busy={busy} setBusy={setBusy} refresh={refresh}
+      disabled={locked || busy} onStorageBack={() => setBuckets(false)} />
+  </section>;
 
   if (editor) return <StorageForm buckets={state.buckets} item={editor} stale={locked} onCancel={() => edit(null)}
     onBuckets={({ name, enabled, prefix, bucketId }) => {
@@ -199,7 +211,7 @@ export default function StorageSettings({ stale, onCreateJob }) {
     <p className="muted">{t('storage.hint')}</p>
     {!state && !failure && !stale && <p role="status">{t('app.loading')}</p>}
     {failure && <div role="alert" className="banner error">{errorText(failure, t)}{' '}
-      <button type="button" className="ghost" onClick={refresh}>{t('b2.refresh')}</button>
+      <button type="button" className="ghost" onClick={refresh}>{t('storage.reload')}</button>
     </div>}
     {message && <p className="settings-success" role="status">{message}</p>}
     {error && <p role="alert" className="banner error">{error}</p>}
@@ -209,18 +221,15 @@ export default function StorageSettings({ stale, onCreateJob }) {
           item.config.prefix && t('storage.documentFolder', { prefix: item.config.prefix })].filter(Boolean).join(' · ')}>
           {!item.enabled && <small>{t('storage.inactive')}</small>}
         </BackupRow>
-        <div className="inline b2-actions">
+        <div className="inline storage-actions">
           {item.enabled && <button className="ghost" type="button" disabled={locked}
-            onClick={() => onCreateJob(item.id)}>{t('b2.add.jobs')}</button>}
-          <button className="ghost" type="button" disabled={locked} onClick={() => submit(item)}>{t('b2.test')}</button>
-          <button className="ghost" type="button" disabled={locked} onClick={() => edit(item)}>{t('b2.edit')}</button>
+            onClick={() => onCreateJob(item.id)}>{t('storage.add.jobs')}</button>}
+          <button className="ghost" type="button" disabled={locked} onClick={() => submit({ item })}>{t('storage.test')}</button>
+          <button className="ghost" type="button" disabled={locked} onClick={() => edit(item)}>{t('storage.editEntry')}</button>
+          {item.linked === false && <button className="ghost danger-text" type="button" disabled={locked}
+            onClick={() => submit({ item, remove: true })}>{t('storage.removeTarget')}</button>}
         </div>
       </details>
     ))}
-    <section className="backup-other">
-      <h3>{t('storage.b2')}</h3>
-      <BackupRow icon="HardDrive" title={t('storage.buckets')} description={t('storage.bucketHint')}
-        disabled={saving || stale} onClick={() => { edit(null); setBuckets(true); }} />
-    </section>
   </section>;
 }

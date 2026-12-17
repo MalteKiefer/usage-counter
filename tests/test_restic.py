@@ -1,4 +1,4 @@
-"""PYTHONPATH=/app python tests/test_b2_restic.py runs the offline image smoke check."""
+"""PYTHONPATH=/app python tests/test_restic.py runs the offline image smoke check."""
 
 import os
 import secrets
@@ -10,8 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from backend import b2_restic
-from backend.b2_restic import B2Error, Restic
+from backend import restic
+from backend.restic import Restic
+from backend.storage_config import StorageError
 
 JOB = {
     "id": "offline",
@@ -63,11 +64,11 @@ class ResticTests(unittest.TestCase):
     def test_snapshot_identity(self):
         client = Restic(JOB, "id", "key", "password")
         for value in ("latest", "a" * 8, "b" * 63, "C" * 64):
-            with self.assertRaisesRegex(B2Error, "B2_SNAPSHOT"):
+            with self.assertRaisesRegex(StorageError, "repository.snapshot"):
                 client.restore(value, "/unused")
-        with patch.object(b2_restic, "_execute", return_value=b'[{"hostname":"foreign"}]'):
+        with patch.object(restic, "_execute", return_value=b'[{"hostname":"foreign"}]'):
             self.assertEqual(client.list(), [])
-            with self.assertRaisesRegex(B2Error, "B2_SNAPSHOT"):
+            with self.assertRaisesRegex(StorageError, "repository.snapshot"):
                 client.restore("a" * 64, "/unused")
 
     @unittest.skipUnless(shutil.which("restic"), "native restic is checked in the runtime image")
@@ -97,20 +98,20 @@ class ResticTests(unittest.TestCase):
             client.check(full=True)
             restored = directory / "restore"
             restored.mkdir(mode=0o700)
-            with self.assertRaisesRegex(B2Error, "B2_SNAPSHOT"):
+            with self.assertRaisesRegex(StorageError, "repository.snapshot"):
                 client.restore(foreign, restored)
             client.restore(second, restored)
             self.assertEqual(list(restored.iterdir()), [restored / "usage.db"])
             self.assertEqual((restored / "usage.db").stat().st_mode & 0o777, 0o600)
             self.assertEqual((restored / "usage.db").read_bytes(), (source / "usage.db").read_bytes())
             self.assertEqual(client.prune(), [first])
-            with self.assertRaisesRegex(B2Error, "b2.previewChanged"):
+            with self.assertRaisesRegex(StorageError, "storage.previewChanged"):
                 client.prune([second])
             self.assertEqual(client.prune([first]), [first])
             self.assertEqual([row["id"] for row in client.list()], [second])
             self.assertEqual([row["id"] for row in other.list()], [foreign])
             client.check()
-            with self.assertRaisesRegex(B2Error, "B2_PASSWORD"):
+            with self.assertRaisesRegex(StorageError, "repository.password"):
                 local("offline", secrets.token_hex(32)).list()
 
 

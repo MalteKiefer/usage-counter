@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { errorText, fetchB2Buckets, removeB2Entry, saveB2Entry, testB2Entry } from '../api.js';
+import { errorText, fetchPrivateBuckets, removeStorage, saveStorage, testStorage } from '../api.js';
 import { useT } from '../i18n.js';
-import { backupDestinations, defaultDestination, jobDestination, jobLocation } from '../lib/backupJobs.js';
+import { defaultDestination, destinationError, jobLocation } from '../lib/backupJobs.js';
 import { confirm } from './ConfirmDialog.jsx';
+import StorageOptions from './StorageOptions.jsx';
 import BackupRow from './BackupRow.jsx';
 import Icon from './Icon.jsx';
 import { useSettingsDetail } from './SettingsDetail.jsx';
@@ -12,14 +13,14 @@ const retention = { keepLast: 7, keepDaily: 7, keepWeekly: 4, keepMonthly: 12 };
 function AccountFields({ item }) {
   const t = useT();
   return <>
-    <label className="b2-wide">{t('b2.accountName')}
+    <label className="storage-wide">{t('storage.accountName')}
       <input name="name" required maxLength={80} defaultValue={item.name} />
     </label>
-    <p className="b2-wide muted small">{t(item.id ? 'b2.replaceKeys' : 'b2.keysHint')}</p>
-    <label>{t('b2.keyId')}
+    <p className="storage-wide muted small">{t(item.id ? 'storage.replaceKeys' : 'storage.keysHint')}</p>
+    <label>{t('storage.keyId')}
       <input type="password" autoComplete="new-password" name="keyId" required={!item.id} maxLength={4096} />
     </label>
-    <label>{t('b2.applicationKey')}
+    <label>{t('storage.applicationKey')}
       <input type="password" autoComplete="new-password" name="applicationKey" required={!item.id} maxLength={4096} />
     </label>
   </>;
@@ -30,12 +31,12 @@ function BucketFields({ item, accounts, run }) {
   const [names, setNames] = useState(null);
   const [account, setAccount] = useState(accounts[0]?.id ?? '');
   const [mode, setMode] = useState('register');
-  const label = <label>{t('b2.bucketLabel')}
+  const label = <label>{t('storage.bucketLabel')}
     <input name="label" required={Boolean(item.id)} maxLength={80} defaultValue={item.label} placeholder={item.name} />
   </label>;
-  if (item.id) return <><p className="b2-wide">{item.name}</p>{label}</>;
+  if (item.id) return <><p className="storage-wide">{item.name}</p>{label}</>;
   return <>
-    <label>{t('b2.account')}
+    <label>{t('storage.account')}
       <select required name="accountId" value={account} onChange={(event) => {
         setAccount(event.target.value);
         setNames(null);
@@ -43,92 +44,83 @@ function BucketFields({ item, accounts, run }) {
         {accounts.map(({ id, name, region }) => <option key={id} value={id}>{name} · {region}</option>)}
       </select>
     </label>
-    <label>{t('b2.bucketMode')}
+    <label>{t('storage.bucketMode')}
       <select name="mode" value={mode} onChange={(event) => setMode(event.target.value)}>
-        <option value="register">{t('b2.register')}</option>
-        <option value="create">{t('b2.createPrivate')}</option>
+        <option value="register">{t('storage.register')}</option>
+        <option value="create">{t('storage.createPrivate')}</option>
       </select>
     </label>
-    <label>{t('b2.bucketName')}
+    <label>{t('storage.bucketName')}
       {mode === 'register' && names?.length ? <select required name="name" defaultValue={names.length === 1 ? names[0] : ''}>
-        <option value="">{t('b2.selectBucket')}</option>
+        <option value="">{t('storage.selectBucket')}</option>
         {names.map((name) => <option key={name}>{name}</option>)}
       </select> : <input key={account + mode} name="name" required minLength={6} maxLength={63}
         autoCapitalize="none" placeholder="usage-counter-private" />}
     </label>
     {label}
-    <p className="muted small b2-wide">{t(mode === 'create' ? 'b2.privateHint' : 'b2.registerHint')}</p>
-    {mode === 'register' && <div className="inline b2-wide">
+    <p className="muted small storage-wide">{t(mode === 'create' ? 'storage.privateHint' : 'storage.registerHint')}</p>
+    {mode === 'register' && <div className="inline storage-wide">
       <button type="button" className="ghost" onClick={() => run(async () => {
-        setNames((await fetchB2Buckets(account)).buckets);
-      })}>{t('b2.discover')}</button>
-      {names && <span role="status">{t('b2.discovered', { count: names.length })}</span>}
+        setNames((await fetchPrivateBuckets(account)).buckets);
+      })}>{t('storage.discover')}</button>
+      {names && <span role="status">{t('storage.discovered', { count: names.length })}</span>}
       {names?.length > 0 && <button type="button" className="ghost"
-        onClick={() => setNames(null)}>{t('b2.enterName')}</button>}
+        onClick={() => setNames(null)}>{t('storage.enterName')}</button>}
     </div>}
   </>;
 }
 
-function JobFields({ item, destinations }) {
+function JobFields({ item, targets }) {
   const t = useT();
-  const [selected, setSelected] = useState(() => defaultDestination(destinations, item.storageId));
+  const [selected, setSelected] = useState(() => defaultDestination(targets, item.storageId));
   const [jobId, setJobId] = useState('');
   const [prefix, setPrefix] = useState(null);
-  const target = destinations.find(({ key, enabled }) => enabled && key === selected);
-  const options = (field, label) => {
-    const choices = destinations.filter((entry) => entry[field]);
-    return choices.length > 0 && <optgroup label={label}>
-      {choices.map(({ key, label, enabled }) => <option key={key} value={key} disabled={!enabled}>
-        {label}{!enabled && ' · ' + t('storage.inactive')}
-      </option>)}
-    </optgroup>;
-  };
+  const target = targets.find(({ id, enabled }) => enabled && id === selected);
   return <>
-    {item.id ? <p className="b2-wide">{item.id} · {jobLocation(item, t)}</p> : <>
-      <label className="b2-wide">{t('b2.destination')}
-        <select required name="destination" value={target ? selected : ''} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">{t('b2.selectDestination')}</option>
-          {options('storageId', t('settingsPage.storage'))}
-          {options('bucketId', t('b2.directBuckets'))}
+    {item.id ? <p className="storage-wide">{item.id} · {jobLocation(item, t)}</p> : <>
+      <label className="storage-wide">{t('backupJob.destination')}
+        <select required name="storageId" value={target ? selected : ''} onChange={(event) => setSelected(event.target.value)}>
+          <option value="">{t('backupJob.selectDestination')}</option>
+          <StorageOptions targets={targets} />
         </select>
       </label>
-      <label>{t('b2.jobId')}
+      <label>{t('backupJob.jobId')}
         <input required name="id" maxLength={64} pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]*" autoCapitalize="none"
           placeholder="daily" value={jobId} onChange={(event) => setJobId(event.target.value)} />
       </label>
-      <label>{t('b2.prefix')}
+      <label>{t('backupJob.prefix')}
         <input required name="prefix" maxLength={256} placeholder="usage-backups/daily" autoCapitalize="none"
           value={prefix ?? (jobId && 'usage-backups/' + jobId)} onChange={(event) => setPrefix(event.target.value)} />
       </label>
-      <p className="muted small b2-wide">{t('b2.prefixHint')}
-        {target?.prefix && ' ' + t('b2.separate', { prefix: target.prefix })}
+      <p className="muted small storage-wide">{t('backupJob.prefixHint')}
+        {target?.prefix && ' ' + t('backupJob.separate', { prefix: target.prefix })}
       </p>
     </>}
-    <label>{t('b2.password')}
+    <label>{t('backupJob.password')}
       <input type="password" autoComplete="new-password" name="password" required={!item.id} minLength={16} maxLength={4096} />
     </label>
-    <label>{t('b2.repeat')}
+    <label>{t('backupJob.repeat')}
       <input type="password" autoComplete="new-password" name="repeat" required={!item.id} minLength={16} maxLength={4096} />
     </label>
-    <p className="b2-wide muted small">{item.id && t('b2.leavePassword') + ' '}{t('b2.passwordHint')}</p>
-    <label>{t('b2.interval')}
+    <p className="storage-wide muted small">{item.id && t('backupJob.leavePassword') + ' '}{t('backupJob.passwordHint')}</p>
+    <label>{t('backupJob.interval')}
       <input type="number" name="intervalHours" min={0} max={8760} required defaultValue={item.intervalHours ?? 0} />
     </label>
-    <p className="muted small">{t('b2.intervalHint')}</p>
-    {Object.entries(retention).map(([field, initial]) => <label key={field}>{t('b2.' + field)}
+    <p className="muted small">{t('backupJob.intervalHint')}</p>
+    {Object.entries(retention).map(([field, initial]) => <label key={field}>{t('backupJob.' + field)}
       <input name={field} type="number" min={field === 'keepLast' ? 1 : 0} max={10000} required defaultValue={item[field] ?? initial} />
     </label>)}
-    <label className="b2-wide b2-check">
+    <label className="storage-wide storage-check">
       <input type="checkbox" name="autoPrune" defaultChecked={item.autoPrune ?? false} />
-      {t('b2.autoPrune')}
+      {t('backupJob.autoPrune')}
     </label>
   </>;
 }
 
-export default function B2Settings({ status, disabled, busy, setBusy, refresh, renderJob, onStorageBack, onStorage, initialStorageId }) {
+export default function StorageEntries({ status, disabled, busy, setBusy, refresh, renderJob, onStorageBack, onStorage, initialStorageId }) {
   const t = useT();
-  const destinations = backupDestinations(status, t);
-  const hasDestination = destinations.some((entry) => entry.enabled);
+  const { targets } = status;
+  const hasDestination = targets.some((entry) => entry.enabled);
   const [editor, setEditor] = useState(() => initialStorageId && hasDestination
     ? { resource: 'jobs', item: { storageId: initialStorageId } } : null);
   const [dirty, setDirty] = useState(false);
@@ -144,8 +136,8 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
     setError('');
   }
 
-  useSettingsDetail(editing ? t((editing.id ? 'b2.edit.' : 'b2.add.') + resource)
-    : onStorageBack ? t('storage.buckets') : null, () => {
+  useSettingsDetail(editing ? t((editing.id ? 'storage.edit.' : 'storage.add.') + resource)
+    : onStorageBack ? t('storage.manageBuckets') : null, () => {
     if (!busy) {
       if (editing) change(null);
       else onStorageBack?.();
@@ -182,49 +174,47 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
       if (!values.keyId && !values.applicationKey) {
         delete values.keyId;
         delete values.applicationKey;
-      } else if (!values.keyId || !values.applicationKey) return setError(t('b2.bothKeys'));
+      } else if (!values.keyId || !values.applicationKey) return setError(t('storage.bothKeys'));
     } else if (resource === 'buckets') {
       if (!values.label) delete values.label;
       if (values.mode === 'create') {
-        if (!await confirm(t('b2.confirm.create', { name: values.name }), {
-          title: t('b2.createPrivate'), confirmLabel: t('b2.createPrivate'),
+        if (!await confirm(t('storage.confirm.create', { name: values.name }), {
+          title: t('storage.createPrivate'), confirmLabel: t('storage.createPrivate'),
         })) return;
         values.confirm = 'create';
       }
     } else {
       if (!editing.id) {
-        const destination = jobDestination(destinations, values.destination, values.prefix);
-        if (destination.error) return setError(t(destination.error));
-        delete values.destination;
-        Object.assign(values, destination);
+        const message = destinationError(targets, values.storageId, values.prefix);
+        if (message) return setError(t(message));
       }
-      if (values.password !== values.repeat) return setError(t('b2.mismatch'));
+      if (values.password !== values.repeat) return setError(t('backupJob.mismatch'));
       delete values.repeat;
       if (!values.password) delete values.password;
       for (const key of ['intervalHours', ...Object.keys(retention)]) values[key] = Number(values[key]);
       values.autoPrune = values.autoPrune === 'on';
-      if (values.autoPrune && !await confirm(t('b2.confirm.automatic'), { destructive: true })) return;
+      if (values.autoPrune && !await confirm(t('backupJob.confirm.automatic'), { destructive: true })) return;
     }
     await run(async () => {
       try {
-        await saveB2Entry(resource, editing.id, values);
+        await saveStorage(editing.id, values, resource);
       } finally {
         for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
         if (editing.id) checkChanges(form);
       }
       change(null);
-      setNotice(t(!editing.id && resource === 'jobs' ? 'b2.jobSaved' : 'b2.saved'));
+      setNotice(t(!editing.id && resource === 'jobs' ? 'backupJob.jobSaved' : 'storage.entrySaved'));
     });
   }
 
   async function remove(kind, item) {
     const name = item.name ?? item.id;
-    if (!await confirm(t('b2.confirm.remove', { name }), {
-      title: t('b2.remove'), confirmLabel: t('b2.remove'), destructive: true,
+    if (!await confirm(t('storage.confirm.remove', { name }), {
+      title: t('storage.remove'), confirmLabel: t('storage.remove'), destructive: true,
     })) return;
     await run(async () => {
-      await removeB2Entry(kind, item.id);
-      setNotice(t('b2.removed'));
+      await removeStorage(item.id, kind);
+      setNotice(t('storage.removed'));
     });
   }
 
@@ -232,12 +222,12 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
     return <>
       {kind !== 'jobs' && <button className="ghost" type="button" disabled={disabled}
         onClick={() => run(async () => {
-          await testB2Entry(kind, item.id);
-          setNotice(t('b2.verified', { name: item.name }));
-        })}>{t('b2.test')}</button>}
-      <button className="ghost" type="button" disabled={disabled} onClick={() => change({ resource: kind, item })}>{t('b2.edit')}</button>
+          await testStorage(item.id, kind);
+          setNotice(t('storage.verified', { name: item.name }));
+        })}>{t('storage.test')}</button>}
+      <button className="ghost" type="button" disabled={disabled} onClick={() => change({ resource: kind, item })}>{t('storage.editEntry')}</button>
       <button className="ghost danger-text" type="button" disabled={disabled}
-        onClick={() => remove(kind, item)}>{t('b2.remove')}</button>
+        onClick={() => remove(kind, item)}>{t('storage.remove')}</button>
     </>;
   }
 
@@ -247,59 +237,55 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
     if (kind === 'buckets' && !status.accounts.length) return null;
     const entries = status[kind];
     const first = entries.length === 0;
-    return <section className="b2-group" key={kind}>
+    return <section className="storage-group" key={kind}>
       <div className="settings-heading">
-        <h3>{t('b2.' + kind)}</h3>
+        <h3>{t('storage.' + kind)}</h3>
         {(kind !== 'jobs' || hasDestination) && <button className={first || kind === 'jobs' ? 'primary' : 'ghost'}
           type="button" disabled={disabled} onClick={() => change({ resource: kind, item: {} })}>
-          <Icon name="Plus" size={14} />{t('b2.add.' + kind)}
+          <Icon name="Plus" size={14} />{t('storage.add.' + kind)}
         </button>}
       </div>
-      {first && <p className="muted">{t('b2.intro.' + kind)}</p>}
+      {first && <p className="muted">{t('storage.intro.' + kind)}</p>}
       {entries.map((item) => kind === 'jobs' ? renderJob(item, controls(kind, item))
         : <details key={item.id} className="backup-choice">
           <BackupRow icon={kind === 'accounts' ? 'KeyRound' : 'HardDrive'} title={item.label ?? item.name}
             description={item.region ?? [status.accounts.find((account) => account.id === item.accountId)?.name,
               item.name].filter(Boolean).join(' · ')} />
-          <div className="inline b2-actions">{controls(kind, item)}</div>
+          <div className="inline storage-actions">{controls(kind, item)}</div>
         </details>)}
     </section>;
   }
 
   return <>
     {notice && <p role="status" className="banner">{notice}</p>}
-    {editing ? <form className="b2-editor" onSubmit={submit} autoComplete="off"
+    {editing ? <form className="storage-editor" onSubmit={submit} autoComplete="off"
       onChange={(event) => { if (editing.id) checkChanges(event.currentTarget); }}>
       <fieldset disabled={disabled}>
         {resource === 'accounts' ? <AccountFields item={editing} />
           : resource === 'buckets' ? <BucketFields item={editing} accounts={status.accounts} run={run} />
-            : <JobFields item={editing} destinations={destinations} />}
+            : <JobFields item={editing} targets={targets} />}
       </fieldset>
-      <div className="inline b2-form-actions">
+      <div className="inline storage-form-actions">
         <button type="button" className="ghost" disabled={busy} onClick={() => change(null)}>{t('common.cancel')}</button>
         {(!editing.id || dirty) && <button type="submit" className="primary" disabled={disabled}>{t('common.save')}</button>}
       </div>
     </form> : <>
-      <div className="b2-heading">
-        <p className="muted">{t(onStorageBack ? 'storage.bucketHint' : 'b2.overview')}</p>
-        <button type="button" aria-label={t('b2.refresh')} title={t('b2.refresh')}
+      <div className="storage-heading">
+        <p className="muted">{t(onStorageBack ? 'storage.bucketHint' : 'backupJob.overview')}</p>
+        <button type="button" aria-label={t('storage.reload')} title={t('storage.reload')}
           className="icon" disabled={busy} onClick={refresh}><Icon name="RefreshCw" /></button>
       </div>
       {onStorageBack ? ['accounts', 'buckets'].map(group) : <>
         {group('jobs')}
         <section className="backup-other">
           <BackupRow icon="HardDrive" title={t('settingsPage.storage')}
-            description={t(hasDestination ? 'b2.manageTargets' : 'b2.addTarget')}
+            description={t(hasDestination ? 'storage.manageTargets' : 'storage.addTarget')}
             onClick={onStorage} disabled={disabled} />
-          <details className="backup-choice">
-            <BackupRow icon="Cloud" title={t('storage.b2')} description={t('storage.buckets')} />
-            {['accounts', 'buckets'].map(group)}
-          </details>
         </section>
       </>}
-      {!onStorageBack && <details className="b2-scope">
-        <summary>{t('b2.contents')}</summary>
-        <p className="muted">{t('b2.scope')}</p>
+      {!onStorageBack && <details className="storage-scope">
+        <summary>{t('backupJob.contents')}</summary>
+        <p className="muted">{t('backupJob.scope')}</p>
       </details>}
     </>}
     {error && <p role="alert" className="banner error">{error}</p>}

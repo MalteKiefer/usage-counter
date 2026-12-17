@@ -191,7 +191,7 @@ fi
 docker compose up -d --build --wait
 ```
 
-Open [Usage Counter](http://127.0.0.1:8080). Use `APP_PORT` to select another loopback port. PostgreSQL runs on a private container network with a restricted database role and a separate `pgdata` volume. The `data` volume holds the B2 encryption key, local recovery copies and any legacy import file. Preserve both volumes and the password file. Run one API instance per installation for scheduling and review state.
+Open [Usage Counter](http://127.0.0.1:8080). Use `APP_PORT` to select another loopback port. PostgreSQL runs on a private container network with a restricted database role and a separate `pgdata` volume. The `data` volume holds the storage vault key, local recovery copies and any legacy import file. Preserve both volumes and the password file. Run one API instance per installation for scheduling and review state.
 
 ### Upgrade from SQLite
 
@@ -213,15 +213,17 @@ The browser and automation clients share the FastAPI endpoints. Open **Settings 
 | `ledger:read` and `ledger:write` | Properties, meters, tariffs, readings, CSV, refills and tank levels. Public price data uses the read scope. |
 | `documents:read` and `documents:write` | Meter documents, copies and local OCR. Applying a review also requires `ledger:write`. Property manager access is required. |
 | `preferences:write` | The owner's display preferences. |
-| `backups:read` | Full ledger exports, including PDFs, water review and backup status. |
-| `backups:run` | Test accounts and repositories, create and check backups, list snapshots. |
-| `backups:manage` | Manage direct B2 accounts, buckets and jobs, initialize repositories, manage schedules and prune after review. |
+| `storage:read` | List targets, connection metadata, registered accounts and private buckets. Credentials are omitted. |
+| `storage:manage` | Configure, test and unregister storage targets, accounts and buckets. Creating a remote private bucket requires separate confirmation. |
+| `backups:read` | Full ledger exports, including PDFs, water review, job status and target selection without connection details. |
+| `backups:run` | Test repositories, create and check backups, list snapshots. |
+| `backups:manage` | Create and edit jobs for any storage target, initialize repositories, manage schedules and prune after review. |
 | `backups:restore` | Extract a ledger, preview and confirm replacement, apply reviewed water corrections. |
 | `access:manage` | Roles, account state, account wide token and session revocation, and access audit. |
 
-Use `GET /api/meters/{id}/documents` to list documents and enabled destinations. POST multipart fields `file`, `kind` and optional `storageId` to the same route. Under `/api/documents/{id}`, POST `/ocr` to queue a proposal and GET `/ocr` to poll. POST the operator reviewed data with `confirmed: true` to `/apply`. Include `ocrRevision` when using a proposal. POST `/store` with a storage ID to copy a local file. GET `/file` for the original or `/file?source=remote` to verify the external copy. Managing destinations at `/api/admin/storage` requires a named administrator's interactive session.
+Use `GET /api/meters/{id}/documents` to list documents and enabled destinations. POST multipart fields `file`, `kind` and optional `storageId` to the same route. Under `/api/documents/{id}`, POST `/ocr` to queue a proposal and GET `/ocr` to poll. POST the operator reviewed data with `confirmed: true` to `/apply`. Include `ocrRevision` when using a proposal. POST `/store` with a storage ID to copy a local file. GET `/file` for the original or `/file?source=remote` to verify the external copy. Use the same `storageId` for documents and scheduled backups.
 
-Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Delegating backup and access permissions requires a named administrator in `AUTH_ADMIN_EMAILS`. Review and confirm imports, restores and pruning with the same session or API key. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
+Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Delegating storage, backup and access permissions requires a named administrator in `AUTH_ADMIN_EMAILS`. Review and confirm imports, restores and pruning with the same session or API key. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
 
 This example reads the accessible properties using an injected secret. Use your actual origin.
 
@@ -245,11 +247,25 @@ with httpx2.Client(
 
 **Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
-[Backup setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. In **Settings → Storage targets**, connect and test B2, S3, Dropbox, WebDAV or SFTP. In **Backup jobs**, pick the target or a registered private B2 bucket. Reserve a separate folder and password for each job. Existing B2 jobs continue with their original schedules. New targets have no schedule until you create a job and set an interval.
+In **Settings → Storage targets**, connect and test Backblaze B2, S3, Dropbox, WebDAV or SFTP. A single target can hold encrypted document copies and multiple encrypted backup repositories in separate folders. In **Backup jobs**, select the saved target, choose a dedicated folder and keep the repository password separately. A job stays manual until you set an interval. See [backup setup and recovery](BACKUPS.md).
 
-The `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations.
+### Storage API
 
-Managing shared storage targets at `/api/admin/storage` requires an interactive session as a named administrator. For direct B2 accounts, a named administrator can use a key with `backups:manage` and no property restriction to create an account with `POST /api/admin/b2/accounts` or rotate credentials with `PUT /api/admin/b2/accounts/{account_id}`.
+Swagger groups destinations, provider setup and encrypted jobs under **Storage**. Start with `GET /api/context` and send `X-Data-Generation` on writes. A named administrator can use an interactive session or explicitly scoped tokens.
+
+| Operation | Endpoint |
+| --- | --- |
+| List or add targets | `GET` or `POST /api/admin/storage` |
+| Edit or unregister an unused target | `PUT` or `DELETE /api/admin/storage/{id}` |
+| Check a target | `POST /api/admin/storage/{id}/test` |
+| Configure a Backblaze connection | `/api/admin/storage/accounts` and `/api/admin/storage/buckets` |
+| List jobs and target choices, or add a job | `GET` or `POST /api/admin/storage/jobs` |
+| Edit or unregister a job | `PUT` or `DELETE /api/admin/storage/jobs/{job_id}` |
+| Run a job operation | `POST /api/admin/storage/jobs/{job_id}/{action}` |
+
+For a new job, submit `id`, `storageId`, `prefix` and `password`. Use a target ID from the jobs response. A bucket ID only identifies a provider setting inside a Backblaze target. Actions are `init`, `test`, `check`, `backup`, `list`, `restore`, `prune-preview` and `prune`. Restore extracts a preview for separate review.
+
+**Upgrading clients from 5.4.0** requires switching from `/api/admin/b2` to the routes above and using the new token permissions for connection management. Existing jobs migrate on startup. See [upgrading storage](BACKUPS.md#upgrading-storage).
 
 The optional [external backup service](BACKUPS.md#external-storage-recovery) saves linked document copies and job repository histories to a separate B2 repository. Install the host tools separately from the container. A PostgreSQL dump preserves the links and settings needed to use those copies.
 
@@ -257,7 +273,7 @@ Review the full counts and grants before replacing the ledger. Format 6 requires
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
 the next restore. Keep separate recovery copies off the server.
 
-Restoring a ledger clears its property grants. Review the restored properties before granting access again. Keep a separate PostgreSQL dump and a protected copy of the B2 encryption key for full installation recovery. A replacement stops if the current data cannot be saved as a valid recovery ledger within the configured JSON limit.
+Restoring a ledger clears its property grants. Review the restored properties before granting access again. Keep a separate PostgreSQL dump and a protected copy of the storage vault key for full installation recovery. A replacement stops if the current data cannot be saved as a valid recovery ledger within the configured JSON limit.
 
 Both a ledger replacement and an applied water migration rotate the data generation and revoke every API key restricted to a property. Check permissions before issuing replacements. Clients with keys that have no property restriction must refresh their generation through `GET /api/context`.
 
@@ -356,11 +372,11 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `B2_JOBS_FILE` | unset | Optional import of legacy jobs through [the B2 overlay](docker-compose.b2.yml). |
 | `BACKUP_LIMIT_MB` | `25` | Largest JSON export or restore in MiB, 1 to 100 |
 | `OCR_SPOOL_DIR` | unset | Absolute private spool directory shared with the local OCR worker |
-| `B2_MASTER_KEY_FILE` | `DATA_DIR/usage.b2.key` | Absolute path to a private 32 byte encryption key |
+| `STORAGE_MASTER_KEY_FILE` | `DATA_DIR/usage.b2.key` | Absolute path to the shared private 32 byte vault key. The previous `B2_MASTER_KEY_FILE` setting remains supported. |
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.4.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `6.0.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

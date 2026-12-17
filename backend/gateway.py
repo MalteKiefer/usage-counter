@@ -77,8 +77,8 @@ def _bucket(path, method):
         return path, 30, 60
     if path.startswith("/api/me/tokens") and method == "POST":
         return "tokens", 10, 60
-    if path.startswith(("/api/admin/b2", "/api/admin/storage")) and method != "GET":
-        return "b2", 30, 60
+    if path.startswith("/api/admin/storage") and method != "GET":
+        return "storage", 30, 60
     if path.startswith("/api/restore"):
         return "restore", 30, 900
     if path == "/api/water-migration":
