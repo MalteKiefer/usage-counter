@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 * Record wood deliveries and stocktakes in kilograms for pellets or stacked cubic metres for firewood. Derive consumption from stocktakes where a cumulative counter is unavailable. Keep earlier counter values and include inventories in backup validation.
 * Manage multiple Backblaze B2 accounts, private buckets and encrypted jobs from Settings. Check connections, configure retention, review pruning and preview restores. Migrate existing job files once if needed.
 * Issue expiring personal API keys in Settings with individual permissions and optional property restrictions. Display each secret once and allow immediate revocation. Include local Swagger UI, OpenAPI JSON and an automation context endpoint.
-* Test PostgreSQL migration, recovery, authorization, encrypted backups and document processing. Include Python in CI, dependency checks and CodeQL.
+* Test PostgreSQL migration, recovery, authorization, encrypted backups and document processing. Include Python in CI, dependency checks and CodeQL. Require both language scans for the existing branch protection check.
 
 ## [4.3.0] 2026-12-16
 
