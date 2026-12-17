@@ -5,10 +5,10 @@ Choose the recovery scope before restoring. Every option covers **all properties
 | Method | Contents | Recovery target |
 | --- | --- | --- |
 | **Settings → Backups → Export a backup** | Properties, meters, observations, refills, gauges, tariffs, contract PDFs, document originals and reviews | Replace the ledger in the running app after reviewing the preview |
-| **Backblaze B2** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from B2 in Settings, or import the entire archive offline into an empty PostgreSQL installation |
+| **Backup jobs** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from a snapshot in Settings, or import the entire archive offline into an empty PostgreSQL installation |
 | **Native PostgreSQL dump** | Database tables including document destinations, object links, B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
 
-Keep a separate, protected copy of the PostgreSQL password, SSO configuration, B2 application keys, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
+Keep a separate, protected copy of the PostgreSQL password, SSO configuration, provider credentials, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
 
 ## Upgrade from SQLite 4.3
 
@@ -33,7 +33,7 @@ Check representative readings, tariffs, PDFs, grants and disabled accounts. Look
 
 ## Document storage and recovery
 
-**Settings → Document storage** is available to signed in administrators listed in `AUTH_ADMIN_EMAILS`. Add a destination, enter its connection details, save, then test access. Use separate restricted accounts for different purposes. A test checks metadata access without writing a probe. Each document transfer performs a separate write and readback check.
+**Settings → Storage targets** is available to signed in administrators listed in `AUTH_ADMIN_EMAILS`. Add a destination, enter its connection details, save, then test access. Use separate restricted accounts for different purposes. A test checks metadata access without writing a probe. Each document transfer performs a separate write and readback check.
 
 | Destination | Setup |
 | --- | --- |
@@ -43,22 +43,22 @@ Check representative readings, tariffs, PDFs, grants and disabled accounts. Look
 | WebDAV and Nextcloud | Supply the existing HTTPS directory URL, username and application password. Use the actual WebDAV endpoint. The server must allow collection creation, conditional writes and reads. |
 | SFTP over SSH | Supply the host, port, username, password and the server's SHA256 host key fingerprint obtained independently. Choose an existing absolute base directory or leave it blank for the login directory. |
 
-Use a relative prefix of up to eight components containing letters, digits, underscores or hyphens. The default is `usage-documents`. Keep document and restic prefixes separate. Registered B2 jobs and document destinations reject nested or identical prefixes within the same bucket. Use the B2 connector for Backblaze. Document storage has no prune or delete operation. The backup scheduler and retention policies cover restic repositories only.
+Use a relative prefix of up to eight components containing letters, digits, underscores or hyphens. The default is `usage-documents`. Keep document and restic prefixes separate. The app checks for overlapping job and document paths on the same target. Use distinct paths across accounts, aliases and mounts as well. Dropbox paths are compared across all configured Dropbox accounts. Use the B2 connector for Backblaze. Document storage has no prune or delete operation. The backup scheduler and retention policies cover restic repositories only.
 
-Storage locations must resolve to public addresses. The app does not follow redirects. An administrator may rename a linked destination, rotate credentials or disable it. Disabling it blocks both external reads and uploads. The local PDF stays available. To change the destination path for future documents, add a new destination. Keep the old account, object names and encryption key available.
+Storage locations must resolve to public addresses. The app does not follow redirects. An administrator may rename a linked destination, rotate credentials or disable it. Disabling it blocks external reads and uploads and pauses all linked jobs. An overdue job may run as soon as the target is enabled again. The local PDF stays available. To change the destination path for future documents, add a new destination. Keep the old account, object names and encryption key available.
 
 Application backups include local originals and confirmed reviews. Restoring one recreates the library locally without replaying transactions, reconnecting destinations or changing provider files. A backup from before format 6 may replace a populated library with an empty one. Review the counts and keep an independent current export. After restoring, make new external copies if required. To preserve exact provider links and credentials, retain a native PostgreSQL dump and the matching `B2_MASTER_KEY_FILE` or `usage.b2.key`, protected separately. Existing remote copies alone cannot rebuild the ledger.
 
 If a provider accepts bytes but verification or the final database transaction fails, the provider may retain an unlinked encrypted object. The application never deletes it. A failed transfer does not report a saved link. Keep the source PDF until the upload succeeds.
 
-## Set up encrypted Backblaze B2 jobs
+## Set up encrypted backup jobs
 
-Enable SSO and list the responsible administrators in both `AUTH_ADMIN_EMAILS` and `OIDC_ALLOWED_EMAILS`. Use a secure browser session. Run one scheduling instance per database and reserve each repository for a single job. The published image includes restic.
+Enable SSO and list the responsible administrators in `AUTH_ADMIN_EMAILS`. Allow those identities through your sign in policy. Use a secure browser session. Run one scheduling instance per database and reserve each repository for a single job. The published image includes restic.
 
-1. Under **Settings → Backblaze B2 → Accounts**, choose **Connect account**. Enter a label, application key ID and application key. Saving verifies the credentials and detects the region. Use a restricted key with access to the intended destination. Allow listing the bucket and listing, reading, writing and deleting repository objects, including locks. See the [Backblaze key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
-2. Under **Buckets**, choose **Add bucket**. Link an existing private bucket by exact name or load accessible private buckets. A key restricted to a single bucket may require the exact name. Creating a private bucket on Backblaze requires `writeBuckets` and explicit confirmation. Review provider charges before creating one.
-3. Under **Jobs**, choose **Add job**. Select the bucket, a permanent job ID and a dedicated prefix such as `usage-counter/daily`. Prefixes in a bucket must be distinct and cannot contain one another. Set a unique random repository password with at least 16 characters, including four distinct characters. Keep an independent password vault copy. Start with interval `0` and automatic cleanup disabled.
-4. Under **Retention and maintenance**, initialize a new empty repository once. For an existing repository, retain its original ID, bucket, prefix and password, then use **Test repository access**. Run **Back up now**, **Run full check**, **List snapshots** and **Preview restore**. Cancel the preview and rehearse offline recovery before enabling cleanup.
+1. In **Settings → Storage targets**, save and test a destination from the table above. For direct B2 jobs, connect an account under **Accounts** and register or create a private bucket under **Buckets**. Review provider charges before creating buckets. Use a restricted key with access to the intended destination. See [Backblaze key capabilities](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
+2. Grant list, read, create and delete access within the dedicated repository folder. Restic creates temporary locks and must be able to release them even when cleanup is disabled. S3 requires bucket listing and object access. Dropbox requires `files.metadata.read`, `files.content.read` and `files.content.write`. For WebDAV allow `PROPFIND` at depths 0 and 1, `MKCOL`, `HEAD`, conditional `PUT`, `GET` and `DELETE`. SFTP needs permission to list and create directories and manage files in them.
+3. In **Backup jobs → Jobs**, choose **Add job**. Select the storage target or direct B2 bucket, a permanent job ID and a dedicated folder such as `usage-counter/daily`. This folder starts at the destination base, alongside the document folder. Never use document storage or another repository as its parent or child. Set a unique random repository password with at least 16 characters, including four distinct characters. Keep an independent password vault copy. Start with interval `0` and automatic cleanup disabled.
+4. Under **Retention and maintenance**, initialize a new empty repository once. For an existing repository, retain its original ID, destination, prefix and password, then use **Test repository access**. Run **Back up now**, **Run full check**, **List snapshots** and **Preview restore**. Cancel the preview and rehearse offline recovery before enabling cleanup.
 
 The app encrypts saved credentials and repository passwords with AES GCM using a separate 32 byte key. On first use it can create `/data/usage.b2.key` or the absolute path configured by `B2_MASTER_KEY_FILE`. Keep this regular file owned by the service user, accessible only to that user, with no symbolic or hard links. A database dump containing B2 settings needs its matching key. The local key and a restic repository password serve different purposes.
 
@@ -78,7 +78,7 @@ Review [restic's Backblaze guidance](https://restic.readthedocs.io/en/stable/030
 
 For a browser export, use **Encrypt and download** over HTTPS or localhost and save the password separately. The browser handles encryption and decryption locally. An unencrypted JSON download exposes all ledger data and PDFs to anyone with the file.
 
-Use **Restore backup** to select a browser file. For B2, select a job, choose **List snapshots**, check the date and ID, then choose **Preview restore**. The app verifies the downloaded archive in private staging and extracts its ledger. Review record counts, tariffs, contract documents and the number of grants that will be removed. Save a separate copy of the current ledger first.
+Use **Restore backup** to select a browser file. For a remote backup, select a job, choose **List snapshots**, check the date and ID, then choose **Preview restore**. The app verifies the downloaded archive in private staging and extracts its ledger. Review record counts, tariffs, contract documents and the number of grants that will be removed. Save a separate copy of the current ledger first.
 
 Confirmation replaces the whole ledger, **clears property grants** and keeps existing users, sessions and preferences. Reassign grants afterwards. One previous ledger remains available for download until the next replacement. A changed file, changed records or grants, or a preview older than 15 minutes requires a new review. The default JSON limit is 25 MiB, configurable with `BACKUP_LIMIT_MB`. Use offline recovery for larger ledgers or to recover accounts and grants.
 
@@ -121,6 +121,12 @@ private="$(mktemp -d)"
 restic --no-cache dump "$SNAPSHOT" /usage.db > "$private/usage.ucarchive"
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY RESTIC_PASSWORD_FILE RESTIC_REPOSITORY AWS_DEFAULT_REGION
 ```
+
+### Extract a snapshot from S3, Dropbox, WebDAV or SFTP
+
+The most direct recovery uses **Backup jobs** with the same destination, job ID, folder and repository password. B2 uses the native layout above even when selected as a storage target.
+
+For offline extraction from other targets, copy the complete dedicated repository folder into a fresh private directory on an isolated machine. Keep the provider copy unchanged. These connectors use the flat restic REST layout. In a separate local working copy, keep `config`, `index`, `keys`, `locks` and `snapshots` in place. Copy each pack from `data/<64 hex digits>` to `data/<first two digits>/<64 hex digits>`, starting with an empty local data directory. Reject symlinks, duplicate names and unexpected files. Set `RESTIC_REPOSITORY` to the working copy and `RESTIC_PASSWORD_FILE` to the independent password file. Run the full check, snapshot listing and dump commands above with your job ID. Stop if the integrity check fails.
 
 ### Import into an empty PostgreSQL target
 
@@ -182,4 +188,4 @@ When reviewing an import, restore or manual prune operation, keep the same sessi
 
 Monitor `backup.b2`, `backup.schedule_failed`, `backup.operation_failed` and `backup.operation`. Alert on missing or overdue successes. A cleanup failure can coexist with a successful upload. Full repository checks read the encrypted data and can incur transfer charges.
 
-Application snapshots are limited to 1 GiB with a 128 MiB ledger limit. The restic adapter caps command metadata at 16 MiB and each process at 30 minutes. Reserve encrypted disk space for temporary plaintext archives in `DATA_DIR`. After an abrupt shutdown, inspect any `.b2-stage-*` remnants with the service stopped and remove only confirmed abandoned copies. Record the date, owner, snapshot ID, data age and recovery duration for each rehearsal.
+Application snapshots are limited to 1 GiB with a 128 MiB ledger limit. For destinations other than B2, each encrypted object is limited to 64 MiB and each repository directory to 100,000 entries. The restic adapter caps command metadata at 16 MiB and each process at 30 minutes. Reserve encrypted disk space for temporary plaintext archives in `DATA_DIR`. After an abrupt shutdown, inspect any `.b2-stage-*` remnants with the service stopped and remove only confirmed abandoned copies. Record the date, owner, snapshot ID, data age and recovery duration for each rehearsal.

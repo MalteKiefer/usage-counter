@@ -122,6 +122,7 @@ function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
       <label className="b2-wide">{t('storage.prefix')}
         <input name="prefix" maxLength={200} disabled={linked} defaultValue={config.prefix ?? 'usage-documents'} required autoCapitalize="none" />
       </label>
+      <p className="muted small b2-wide">{t('storage.prefixHint')}</p>
       <label className="b2-check b2-wide">
         <input type="checkbox" name="enabled" defaultChecked={item.enabled ?? true} />{t('storage.enabled')}
       </label>
@@ -136,7 +137,7 @@ function StorageForm({ item, buckets, stale, onSaved, onCancel, onBuckets }) {
   </form>;
 }
 
-export default function StorageSettings({ stale }) {
+export default function StorageSettings({ stale, onCreateJob }) {
   const t = useT();
   const [state, setState] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -204,10 +205,13 @@ export default function StorageSettings({ stale }) {
     {error && <p role="alert" className="banner error">{error}</p>}
     {state?.targets.map((item) => (
       <details className="backup-choice" key={item.id}>
-        <BackupRow icon="Cloud" title={item.name} description={[t('storage.' + item.provider), item.config.prefix].filter(Boolean).join(' · ')}>
+        <BackupRow icon="Cloud" title={item.name} description={[t('storage.' + item.provider),
+          item.config.prefix && t('storage.documentFolder', { prefix: item.config.prefix })].filter(Boolean).join(' · ')}>
           {!item.enabled && <small>{t('storage.inactive')}</small>}
         </BackupRow>
         <div className="inline b2-actions">
+          {item.enabled && <button className="ghost" type="button" disabled={locked}
+            onClick={() => onCreateJob(item.id)}>{t('b2.add.jobs')}</button>}
           <button className="ghost" type="button" disabled={locked} onClick={() => submit(item)}>{t('b2.test')}</button>
           <button className="ghost" type="button" disabled={locked} onClick={() => edit(item)}>{t('b2.edit')}</button>
         </div>

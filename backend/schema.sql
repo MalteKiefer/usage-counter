@@ -248,6 +248,20 @@ CREATE TABLE IF NOT EXISTS storage_targets (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS storage_target_names ON storage_targets(lower(name));
 
+-- Keep existing B2 repository IDs and schedules when adding shared storage destinations.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='b2_jobs'::regclass
+                   AND attname='storage_id' AND NOT attisdropped) THEN
+        ALTER TABLE b2_jobs
+            ALTER COLUMN bucket_id DROP NOT NULL,
+            ADD COLUMN storage_id TEXT REFERENCES storage_targets(id),
+            ADD CONSTRAINT backup_job_destination CHECK (num_nonnulls(bucket_id,storage_id)=1);
+    END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS backup_job_storage ON b2_jobs(storage_id);
+
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     meter_id BIGINT NOT NULL REFERENCES meters(id) ON DELETE CASCADE,

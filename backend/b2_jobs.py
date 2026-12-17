@@ -9,6 +9,7 @@ from . import b2_config as config
 from .b2_config import require
 from .b2_restic import SNAPSHOT, B2Error, Restic, staging_file
 from .core import now_ms
+from .repository_objects import Objects
 
 HOUR = 3600_000
 ACTIONS = ("init", "list", "test", "check", "backup", "restore", "prune-preview", "prune")
@@ -41,7 +42,7 @@ class Service:
             previous = states.get(config.target(job), {})
             last = previous.get("last_success")
             attempt = previous.get("last_attempt")
-            interval = job["intervalHours"]
+            interval = job["intervalHours"] if job["enabled"] else 0
             due = last + interval * HOUR if last is not None else 0
             next_run = max(due, (attempt if attempt is not None else -HOUR) + HOUR)
             job.update(
@@ -63,6 +64,22 @@ class Service:
             job = min(due, key=lambda j: j["nextRun"])
             self.run(db, job, "backup", {})
 
+    def _repository(self, db, job):
+        require(config.valid_prefix(job["prefix"]) and config.JOB_ID.fullmatch(job["id"]), "B2_CONFIG")
+        require(job["enabled"], "storage.disabled")
+        password = self.vault.password(db, job["id"])
+        if job["provider"] == "b2":
+            require(config.REGION.fullmatch(job["region"]) and config.valid_bucket(job["bucket"]), "B2_CONFIG")
+            key_id, key, _ = self.vault.account(db, job["accountId"])
+            return Restic(job, key_id, key, password)
+        row = db.execute(
+            "SELECT id,provider,config FROM storage_targets WHERE id=%s AND enabled", (job["storageId"],)
+        ).fetchone()
+        require(row and row["provider"] == job["provider"], "storage.disabled")
+        settings = self.vault.storage(db, row)
+        objects = Objects({"provider": row["provider"], **settings}, job["prefix"])
+        return Restic(job, None, None, password, objects=objects)
+
     def run(self, db, job, action, body, actor=None, authorize=lambda: None, *, reviewer=None):
         require(action in ACTIONS)
         job_id = job["id"]
@@ -71,16 +88,7 @@ class Service:
         self.active = (job_id, action)
         error = None
         try:
-            require(
-                config.REGION.fullmatch(job["region"])
-                and config.valid_bucket(job["bucket"])
-                and config.valid_prefix(job["prefix"])
-                and config.JOB_ID.fullmatch(job_id),
-                "B2_CONFIG",
-            )
-            key_id, key, _ = self.vault.account(db, job["accountId"])
-            password = self.vault.password(db, job_id)
-            repository = Restic(job, key_id, key, password)
+            repository = self._repository(db, job)
             if action == "init":
                 authorize()
                 repository.init()

@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 5.1.0   | yes       |
+| 5.2.0   | yes       |
+| 5.1.x   | no        |
 | 5.0.x   | no        |
 | 4.x     | no        |
 
@@ -57,7 +58,7 @@ Personal keys require interactive sign in. The server stores a SHA 256 digest of
 
 Only explicitly listed path and method combinations can use Bearer authentication. Backup and account administration scopes require a named administrator at issuance and on every use. Removing the last administrator from `AUTH_ADMIN_EMAILS` in shared mode disables those delegated actions. Interactive shared access still treats everyone as an administrator. To revoke unattended access immediately, use **Settings → Access → Revoke API keys** for that account. Revoke browser sessions separately when appropriate. Review the audit history after either action.
 
-CSV imports, ledger replacement and manual B2 pruning require the same session or token for preview and confirmation. A changed credential requires a fresh preview. The gateway checks credentials and permissions before buffering large document and restore requests. It releases the database connection while the body arrives and checks access again before writing.
+CSV imports, ledger replacement and manual repository pruning require the same session or token for preview and confirmation. A changed credential requires a fresh preview. The gateway checks credentials and permissions before buffering large document and restore requests. It releases the database connection while the body arrives and checks access again before writing.
 
 A property token remains bound to its original ledger generation. An unrestricted key can reach properties newly granted to its owner. Backup privileges can expose the entire ledger including contracts. Managing backup destinations can also send copies to another account. Reserve these permissions for trusted operators. Treat imported data, document text and names as untrusted input. Require review before a client executes a destructive or costly action.
 
@@ -103,7 +104,9 @@ A failed sign-in produces a random reference that appears in the application and
 
 Browser exports default to AES 256 GCM with a fresh salt and IV. The browser derives a key using PBKDF2 with SHA 256 and 600000 iterations. The password stays in the browser. The API transfers plaintext ledger JSON and requires a protected transport. Use HTTPS. Anyone with an unencrypted export can read its PDFs and tariffs. A restore preview binds the current ledger and grants, submitted bytes, user and expiry. Confirm only after reviewing all affected data. One preceding ledger remains in PostgreSQL.
 
-[Backblaze B2 jobs](BACKUPS.md) use client side restic encryption. Every repository contains all properties, accounts and access history. Application archives exclude active sessions, pending logins, API tokens and B2 configuration. Saved provider keys and repository passwords are encrypted individually with AES GCM and a private key outside PostgreSQL. Protect this key separately from the database, and retain repository passwords independently. Use independent credentials and passwords, restrict the secret mount, and protect the plaintext staging volume. Require named administrators for interactive cloud operations. Keep an independent copy beyond the reach of the application. Assign a recovery owner, maximum acceptable data age and recovery time. Rehearse restores in isolation and record the results.
+[Remote backup jobs](BACKUPS.md) use client side restic encryption. Every repository contains all properties, accounts and access history. Application archives exclude active sessions, pending logins, API tokens, storage credentials and job configuration. Saved provider keys and repository passwords are encrypted individually with AES GCM and a private key outside PostgreSQL. Protect this key separately from the database, and retain repository passwords independently. Use independent credentials and passwords, restrict the secret mount, and protect the plaintext staging volume. Require named administrators for interactive cloud operations. Keep an independent copy beyond the reach of the application. Assign a recovery owner, maximum acceptable data age and recovery time. Rehearse restores in isolation and record the results.
+
+B2 uses the native restic S3 backend. Other targets expose a single repository to restic through a temporary loopback listener. A random capability authorizes one operation. Cloud credentials stay in the application. The listener restricts names, object sizes and paths. Only locks created in that operation can be released outside cleanup. Snapshot, pack and index removal requires a confirmed cleanup plan or an explicitly enabled automatic policy. Reserve a separate folder for every repository, including across provider aliases that resolve to the same storage. Disabling a target suspends its scheduled jobs and blocks manual transfers. Monitor overdue backups independently.
 
 ## Operational checks
 

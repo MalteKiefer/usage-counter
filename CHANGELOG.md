@@ -6,11 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.2.0] 2026-12-17
+
 ### Added
 
 * Added searchable PDF libraries per main meter for invoices, contracts and delivery receipts. Local recognition suggests providers, quantities, units, totals, dates and tariff components. Reviewed changes require explicit confirmation.
 * Added encrypted document copies with readback verification for B2, S3 and compatible endpoints, Dropbox, WebDAV and SFTP. Administrators can manage private B2 buckets independently of backup jobs.
 * Added document management and review endpoints to OpenAPI. Portable format 6 restores original PDFs and review history locally and accepts formats 1 through 5.
+* Added encrypted jobs for every configured storage target. B2, S3, Dropbox, WebDAV and SFTP support schedules, integrity checks, snapshot previews, recovery and retention. Existing B2 jobs retain their settings.
 
 ### Fixed
 
@@ -18,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-* Restricted destination configuration to interactive named administrators. Added credential sealing, address checks, SSH host verification and separate B2 prefixes for documents and scheduled backups.
+* Restricted destination configuration to interactive named administrators. Added credential sealing, address checks, SSH host verification and separate prefixes for documents and scheduled backups. Linked paths are protected against edits and disabled targets pause their jobs.
 
 ## [5.1.0] 2026-12-17
 

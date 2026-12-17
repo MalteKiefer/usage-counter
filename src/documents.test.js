@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  applyDocument, fetchDocument, fetchDocumentOcr, fetchDocuments, fetchObjects, fetchStorage, saveStorage,
-  startDocumentOcr, storeDocument, testStorage, uploadDocument,
+  applyDocument, fetchDocument, fetchDocumentOcr, fetchDocuments, fetchObjects, fetchStorage,
+  runB2Job, saveB2Entry, saveStorage, startDocumentOcr, storeDocument, testStorage, uploadDocument,
 } from './api.js';
 
 function capture(t) {
@@ -63,4 +63,17 @@ test('storage targets use admin endpoints independently of backup jobs', async (
   ]);
   assert.deepEqual(JSON.parse(calls[1].body), target);
   assert.equal(JSON.parse(calls[2].body).enabled, false);
+});
+
+test('jobs can reference existing storage targets or direct buckets without copying their configuration', async (t) => {
+  const calls = capture(t);
+  const shared = { id: 'nightly', storageId: 'home', prefix: 'usage-backups/nightly' };
+  const direct = { id: 'weekly', bucketId: 'home', prefix: 'usage-backups/weekly' };
+  await saveB2Entry('jobs', null, shared);
+  await saveB2Entry('jobs', null, direct);
+  await runB2Job(shared.id, 'list');
+  assert.deepEqual(calls.map(({ method, url, body }) => [method, url, JSON.parse(body)]), [
+    ['POST', '/api/admin/b2/jobs', shared], ['POST', '/api/admin/b2/jobs', direct],
+    ['POST', '/api/admin/b2/nightly/list', {}],
+  ]);
 });

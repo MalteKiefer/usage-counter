@@ -34,7 +34,7 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
 | 🗓️ | **Periods** | Calendar months, 30, 90 or 120 days, one year or all data |
-| 💾 | **Backup** | Encrypted ledger exports and optional [Backblaze B2 jobs](BACKUPS.md) with separate accounts, retention and recovery |
+| 💾 | **Backup** | Encrypted ledger exports and optional [scheduled backups](BACKUPS.md) to B2, S3, Dropbox, WebDAV or SFTP with independent retention and recovery |
 | | **API** | Scoped personal tokens, Swagger UI and OpenAPI JSON for browser and automation clients |
 | 🌍 | **Languages** | German and English, number and date formats per account or browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
@@ -60,8 +60,8 @@ history or house view. On a phone, the gear opens the section list first. Within
 
 * **Appearance** previews the date, meter reading and cost before saving. Choose compact or normal spacing for this browser.
 * **Properties** manages names and time zones. **Meters** groups garden meters under the corresponding main meter.
-* **Documents** opens the selected meter's library. **Document storage** lets named administrators set up and test external destinations independently of backup jobs.
-* **Backups** handles local exports, recovery and CSV transfers. Administrators can manage remote jobs in **Backblaze B2**.
+* **Documents** opens the selected meter's library. **Storage targets** lets named administrators set up and test external destinations independently of backup jobs.
+* **Backups** handles local exports, recovery and CSV transfers. Administrators can manage remote jobs in **Backup jobs**.
 * Select your initials to see the account, sign in method and sign out action.
 
 The JSON
@@ -219,7 +219,9 @@ with httpx2.Client(
 
 **Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
-[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. Add, edit and test accounts, private buckets and jobs in **Settings → Backblaze B2**. New installations do not require a JSON configuration file.
+[Backup setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. In **Settings → Storage targets**, connect and test B2, S3, Dropbox, WebDAV or SFTP. In **Backup jobs**, pick the target or a registered private B2 bucket. Reserve a separate folder and password for each job. Existing B2 jobs continue with their original schedules. New targets have no schedule until you create a job and set an interval.
+
+The compatible `POST /api/admin/b2/jobs` endpoint accepts exactly one of `storageId` and `bucketId`. The first selects a configured destination and the second a direct B2 bucket. Use the job ID for snapshot, check and restore operations. Changing storage credentials requires an interactive administrator session.
 
 Review the full counts and grants before replacing the ledger. Format 6 requires both PDF lists even when empty. Format 5 only includes legacy contract attachments. Older files may omit both lists. A replacement restores exactly the incoming library. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
@@ -326,7 +328,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.1.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.2.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

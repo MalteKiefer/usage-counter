@@ -30,6 +30,7 @@
 }
 
 .backup-choice + .backup-choice,
+.backup-row + .backup-choice,
 .backup-row + .backup-row {
   border-top: 1px solid var(--border);
 }

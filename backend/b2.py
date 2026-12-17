@@ -1,4 +1,4 @@
-"""Administrative Backblaze B2 control plane and scheduler."""
+"""Encrypted backup jobs across B2 and shared storage destinations."""
 
 import logging
 from contextlib import closing, contextmanager
@@ -18,6 +18,8 @@ from .b2_restic import B2Error
 from .backup import Archive
 from .core import ApiError, audit, fail, reauthorize, require_admin, transaction
 from .db import connect
+from .storage_targets import Identifier, TargetInfo
+from .storage_targets import Provider as StorageProvider
 
 router = APIRouter(prefix="/api/admin/b2", tags=["Encrypted backups"])
 logger = logging.getLogger(__name__)
@@ -89,8 +91,19 @@ class JobEdit(Input):
 
 
 class JobCreate(JobEdit):
+    """Choose one registered B2 bucket or one enabled storage target. The repository path must be dedicated."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "oneOf": [
+                {"required": [key], "properties": {key: {"type": "string"}, other: {"type": "null"}}}
+                for key, other in (("storageId", "bucketId"), ("bucketId", "storageId"))
+            ]
+        }
+    )
     id: str
-    bucketId: str
+    bucketId: Identifier | None = None
+    storageId: Identifier | None = None
     prefix: str
     password: SecretStr
 
@@ -141,8 +154,12 @@ class Bucket(BucketEdit):
 class Job(BaseModel):
     id: str
     tenant: str
-    accountId: str
-    bucketId: str
+    accountId: str | None
+    bucketId: str | None
+    storageId: Identifier | None
+    storageName: str | None
+    provider: StorageProvider
+    enabled: bool
     bucket: str
     bucketLabel: str
     region: str
@@ -162,12 +179,18 @@ class Job(BaseModel):
     busy: str | None
 
 
+class BackupTarget(TargetInfo):
+    enabled: bool
+    prefix: str
+
+
 class Status(BaseModel):
     available: bool = True
     busy: bool
     accounts: list[Account]
     buckets: list[Bucket]
     jobs: list[Job]
+    targets: list[BackupTarget] = []
 
 
 def _admin(request):
@@ -198,7 +221,7 @@ def _operation(request):
         code = str(exc)
         if code.startswith("B2_"):
             fail(502, "b2.failed")
-        if code in ("b2.previewChanged", "b2.overlap", "b2.inUse"):
+        if code in ("b2.previewChanged", "b2.overlap", "b2.inUse", "storage.disabled"):
             fail(409, code)
         fail(502 if code in ("b2.failed", "b2.provider", "b2.providerAuth") else 422, code)
     except psycopg.IntegrityError:
@@ -244,6 +267,12 @@ def status(request: Request):
             dict(row)
             for row in db.execute(
                 'SELECT id,name,label,account_id AS "accountId" FROM b2_buckets ORDER BY label,id'
+            )
+        ],
+        "targets": [
+            dict(row)
+            for row in db.execute(
+                "SELECT id,name,provider,enabled,prefix FROM storage_targets ORDER BY lower(name)"
             )
         ],
         "jobs": service.status(db),

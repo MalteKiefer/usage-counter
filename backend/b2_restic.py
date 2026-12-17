@@ -1,4 +1,4 @@
-"""Restic's authenticated repository via the Backblaze S3 endpoint."""
+"""Restic repositories over native B2 or a single operation loopback backend."""
 
 import json
 import os
@@ -88,19 +88,23 @@ def _execute(args, env, source=None, destination=None):
 
 
 class Restic:
-    def __init__(self, job, key_id, key, password):
+    def __init__(self, job, key_id, key, password, *, objects=None):
         # Do not inherit credentials, proxy settings or command hooks.
+        self.objects = objects
         self.env = {
             "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
             "TZ": "UTC",
-            "AWS_ACCESS_KEY_ID": key_id,
-            "AWS_SECRET_ACCESS_KEY": key,
-            "AWS_DEFAULT_REGION": job["region"],
             "RESTIC_PASSWORD": password,
-            "RESTIC_REPOSITORY": (
-                f"s3:https://s3.{job['region']}.backblazeb2.com/{job['bucket']}/{job['prefix']}"
-            ),
         }
+        if objects is None:
+            self.env.update(
+                {
+                    "AWS_ACCESS_KEY_ID": key_id,
+                    "AWS_SECRET_ACCESS_KEY": key,
+                    "AWS_DEFAULT_REGION": job["region"],
+                    "RESTIC_REPOSITORY": f"s3:https://s3.{job['region']}.backblazeb2.com/{job['bucket']}/{job['prefix']}",
+                }
+            )
         self.host = "usage-counter-" + job["id"]
         self.tag = "usage-counter:" + job["id"]
         self.labels = ["--host", self.host, "--tag", self.tag]
@@ -112,8 +116,19 @@ class Restic:
             if value:
                 self.retention.extend(["--keep-" + unit, str(value)])
 
+    def _command(self, args, *, source=None, destination=None, prune=False):
+        if self.objects is None:
+            return _execute(args, self.env, source, destination)
+        from .restic_bridge import serve
+
+        # No cloud credentials enter the subprocess. Permit collection only during the approved write.
+        with serve(self.objects, allow_prune=prune) as url:
+            return _execute(
+                ["-o", "rest.connections=2", *args], {**self.env, "RESTIC_REPOSITORY": url}, source, destination
+            )
+
     def init(self):
-        _execute(["init"], self.env)
+        self._command(["init"])
 
     def _ours(self, snapshot):
         return (
@@ -124,7 +139,7 @@ class Restic:
         )
 
     def list(self):
-        snapshots = json.loads(_execute(["snapshots", "--json", *self.scope], self.env))
+        snapshots = json.loads(self._command(["snapshots", "--json", *self.scope]))
         result = []
         for item in snapshots:
             if self._ours(item):
@@ -141,9 +156,8 @@ class Restic:
             size = os.fstat(source.fileno()).st_size
             if not 0 < size <= MAX_DATABASE:
                 raise B2Error("B2_LIMIT")
-            output = _execute(
+            output = self._command(
                 ["backup", "--json", *self.labels, "--stdin", "--stdin-filename", "usage.db"],
-                self.env,
                 source=source,
             )
         summary = json.loads(output.splitlines()[-1])
@@ -157,7 +171,7 @@ class Restic:
         return summary["snapshot_id"]
 
     def check(self, full=False):
-        _execute(["check", "--read-data"] if full else ["check"], self.env)
+        self._command(["check", "--read-data"] if full else ["check"])
 
     def restore(self, snapshot, directory):
         if not SNAPSHOT.fullmatch(snapshot) or not any(item["id"] == snapshot for item in self.list()):
@@ -166,7 +180,7 @@ class Restic:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
             with os.fdopen(fd, "wb") as file:
-                _execute(["dump", snapshot, "/usage.db"], self.env, destination=file)
+                self._command(["dump", snapshot, "/usage.db"], destination=file)
                 file.flush()
                 os.fsync(file.fileno())
         except Exception:
@@ -174,9 +188,8 @@ class Restic:
             raise
 
     def prune(self, expected=None, authorize=None):
-        output = _execute(
+        output = self._command(
             ["forget", "--json", "--dry-run", *self.scope, "--group-by", "host,paths,tags", *self.retention],
-            self.env,
         )
         ids = []
         for group in json.loads(output or "[]"):
@@ -200,5 +213,5 @@ class Restic:
                 if authorize:
                     authorize()
                 # Never evaluate a retention policy on the write path.
-                _execute(["forget", "--prune", *ids], self.env)
+                self._command(["forget", "--prune", *ids], prune=True)
         return ids
