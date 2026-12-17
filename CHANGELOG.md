@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+* Open searchable settings over the current view. Separate properties, meters, tariffs, backups, Backblaze B2, access and API tokens into permission aware sections.
+* Use compact navigation, inputs and history controls. Preview formats before saving and choose row spacing per browser. The house illustrations and charts are unchanged.
+
 ## [5.0.0] 2026-12-17
 
 ### Changed

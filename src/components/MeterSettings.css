@@ -1,0 +1,198 @@
+.settings-directory,
+.settings-editor {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-directory ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.settings-directory .directory-row {
+  width: 100%;
+  min-height: calc(var(--row-size) + 9px);
+  padding-inline: 0;
+  gap: 11px;
+  border: none;
+  text-align: start;
+  background: transparent;
+  white-space: normal;
+}
+
+.settings-directory button.directory-row:hover {
+  background: var(--mint);
+}
+
+.settings-directory li + li,
+.settings-directory .directory-row + .directory-row,
+.directory-children {
+  border-top: 1px solid var(--border);
+}
+
+.directory-label {
+  min-width: 0;
+  margin-inline-end: auto;
+  font-weight: 490;
+}
+
+.directory-row small,
+.settings-editor .settings-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-weight: 410;
+}
+
+.directory-row > svg,
+.directory-value {
+  flex: none;
+  color: var(--muted);
+}
+
+.directory-value {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  font-size: 13px;
+  max-width: 43%;
+}
+
+.directory-children li {
+  position: relative;
+  padding-inline-start: 32px;
+}
+
+.directory-children li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 16px;
+  top: -1px;
+  width: 10px;
+  height: 50%;
+  border-inline-start: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-end-start-radius: 5px;
+  pointer-events: none;
+}
+
+.directory-children li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 16px;
+  top: 50%;
+  bottom: -1px;
+  border-inline-start: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.directory-children .directory-row {
+  min-height: calc(var(--row-size) + 4px);
+}
+
+.directory-children .settings-tile {
+  width: 27px;
+  height: 27px;
+}
+
+.settings-directory .directory-footer {
+  margin-top: 24px;
+}
+
+.directory-footer .settings-link,
+.directory-next .settings-link {
+  flex: none;
+  max-width: 56%;
+  white-space: normal;
+  text-align: end;
+}
+
+.settings-panel .settings-editor.form {
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-directory > p {
+  margin-block: 10px;
+}
+
+.settings-editor.form label {
+  grid-template-columns: minmax(0, 1fr) min(205px, 50%);
+  gap: 6px 12px;
+  align-items: center;
+  font: inherit;
+  color: inherit;
+  min-height: var(--row-size);
+  padding-block: 9px;
+}
+
+.settings-editor.form label :is(input, select) {
+  grid-column: 2;
+}
+
+.settings-editor label .small {
+  grid-column: 1 / -1;
+}
+
+.settings-editor .quantity-field {
+  gap: 0;
+  padding-bottom: 6px;
+}
+
+.settings-editor .quantity-field > small {
+  text-align: end;
+}
+
+.settings-editor .settings-row > span {
+  text-align: end;
+  color: var(--muted);
+  max-width: 60%;
+}
+
+.settings-editor > :is(label, .quantity-field, .settings-row) + :is(label, .quantity-field, .settings-row) {
+  border-top: 1px solid var(--border);
+}
+
+.settings-editor .editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.editor-actions .danger-text {
+  margin-inline-end: auto;
+}
+
+@media (max-width: 540px) {
+  .settings-directory .directory-row {
+    gap: 7px;
+  }
+
+  .directory-children li {
+    padding-inline-start: 22px;
+  }
+
+  .directory-children li::before,
+  .directory-children li:not(:last-child)::after {
+    inset-inline-start: 10px;
+  }
+
+  .directory-children li::before {
+    width: 6px;
+  }
+
+  .directory-value {
+    font-size: 12px;
+  }
+
+  .settings-editor.form label {
+    grid-template-columns: minmax(0, 1fr) 54%;
+  }
+
+  .editor-actions .danger-text {
+    order: 1;
+    flex-basis: 100%;
+  }
+}

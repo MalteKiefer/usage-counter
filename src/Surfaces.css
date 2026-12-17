@@ -7,7 +7,8 @@
 
 .record-form {
   display: grid;
-  gap: 20px;
+  container: entry / inline-size;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -30,16 +31,30 @@
 }
 
 .record-fields > label,
-.record-fields > .quantity-field > label {
+.record-fields > .quantity-field > label,
+.record-fields > .observation-fields > label {
   display: grid;
-  grid-template-rows: 1fr auto;
+  align-content: start;
   align-items: start;
   gap: 7px;
   min-width: 0;
   color: var(--text);
-  font-size: 0.9rem;
+  font-size: .84375rem;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.record-fields :is(small, .small) {
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+/* Leave space for two lines of text above adjacent meter inputs. */
+@container entry (min-width: 30rem) {
+  .record-fields:has(> :nth-child(4)) > label:not(:last-child),
+  .record-fields:has(> :nth-child(4)) > div > label:first-child {
+    grid-template-rows: minmax(2lh, auto) auto;
+  }
 }
 
 .record-fields > label:last-child {
@@ -151,41 +166,14 @@
   container: ledger / inline-size;
 }
 
-.ledger .tabs {
-  gap: 5px;
-}
-
-.ledger .tabs button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 42px;
-  padding: 6px 11px;
-  border-color: transparent;
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
 .ledger .tabs button span {
-  font-size: 0.8rem;
+  font-size: .75rem;
   font-variant-numeric: tabular-nums;
-  color: var(--forest);
-  background: var(--mint);
-  padding: 0.1rem 0.4rem;
-  border-radius: 1rem;
-}
-
-.ledger .tabs button.active {
-  background: var(--accent);
-  color: white;
+  color: var(--muted);
 }
 
 .ledger .tabs button.active span {
-  background: var(--lime);
+  color: var(--accent);
 }
 
 .ledger .table-tools {
@@ -193,8 +181,9 @@
 }
 
 .ledger .table-tools summary {
-  padding-block: 0.55rem;
-  font-size: 0.9rem;
+  padding-block: .35rem;
+  font-size: .8125rem;
+  font-weight: 500;
 }
 
 .ledger-table {
@@ -240,8 +229,8 @@
   border-radius: 5px;
   background: transparent;
   color: var(--danger);
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: .8125rem;
+  font-weight: 500;
 }
 
 .ledger-delete:hover {
@@ -287,7 +276,7 @@
 }
 
 .login h1 {
-  font-size: 2rem;
+  font-size: 1.5rem;
 }
 
 .login .primary {

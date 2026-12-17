@@ -2,8 +2,9 @@ import { useRef, useState } from 'react';
 import { ApiError, errorText, exportReadingCsv, mergeReadingCsv, previewReadingCsv } from '../api.js';
 import { useT } from '../i18n.js';
 import { readCsvFile } from '../lib/readingsCsv.js';
+import BackupRow from './BackupRow.jsx';
 
-export default function ReadingCsv({ object, canRecord, onImported }) {
+export default function ReadingCsv({ object, canRecord, onImported, initialOpen = false }) {
   const t = useT();
   const [preview, setPreview] = useState(null);
   const [message, setMessage] = useState(null);
@@ -58,8 +59,7 @@ export default function ReadingCsv({ object, canRecord, onImported }) {
     });
   }
 
-  return <section className="card panel" aria-busy={busy}>
-    <h2>{t('csv.title')}</h2>
+  const content = <div className="panel backup-csv" aria-busy={busy}>
     <p>{t('csv.hint', { name: object.name })}</p>
     <p className="muted small">{t('csv.splitHint')}</p>
     <div className="inline">
@@ -83,5 +83,14 @@ export default function ReadingCsv({ object, canRecord, onImported }) {
     </section>}
     {error && <p className="banner error" role="alert">{error}</p>}
     {message && <p className="banner" role="status">{message}</p>}
+  </div>;
+
+  if (initialOpen) return content;
+  return <section className="backup-other">
+    <h3>{t('backup.transfer')}</h3>
+    <details className="backup-choice">
+      <BackupRow icon="FileSpreadsheet" title={t('csv.title')} description={object.name} />
+      {content}
+    </details>
   </section>;
 }

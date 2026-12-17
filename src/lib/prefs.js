@@ -39,3 +39,20 @@ export function saveSelectedObject(id) {
     console.warn('Object selection could not be stored', err);
   }
 }
+
+// Layout density belongs to the device and is separate from the account's format preferences.
+export function loadDensity() {
+  try {
+    return localStorage.getItem('usage-density') === 'normal' ? 'normal' : 'compact';
+  } catch {
+    return 'compact';
+  }
+}
+
+export function saveDensity(value) {
+  try {
+    localStorage.setItem('usage-density', value);
+  } catch {
+    // The preference still applies for this session when storage is disabled.
+  }
+}

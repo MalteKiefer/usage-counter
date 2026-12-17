@@ -25,12 +25,14 @@ import {
   updateObject,
   errorText,
 } from './api.js';
+import Icon from './components/Icon.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
 import SettingsPage from './components/SettingsPage.jsx';
 import { forgetWaterMigrationReceipt, loadWaterMigrationReceipt } from './components/WaterMigration.jsx';
 import { I18nContext, translator } from './i18n.js';
-import { loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
+import { initials } from './lib/settings.js';
+import { loadDensity, saveDensity, loadPrefs, loadSelectedObject, savePrefs, saveSelectedObject } from './lib/prefs.js';
 import { serial } from './lib/queue.js';
 import { observeSession } from './lib/session.js';
 import { setFormatPrefs } from './lib/format.js';
@@ -53,10 +55,10 @@ const DELETE_ENDPOINTS = {
 };
 
 const NAVIGATION = [
-  { page: 'overview', icon: 'home', label: 'nav.overview' },
-  { page: 'meters', icon: 'gauge', label: 'nav.meters' },
-  { page: 'history', icon: 'file-description', label: 'nav.history' },
-  { page: 'settings', icon: 'settings', label: 'settings.title' },
+  { page: 'overview', icon: 'House', label: 'nav.overview' },
+  { page: 'meters', icon: 'Gauge', label: 'nav.meters' },
+  { page: 'history', icon: 'FileText', label: 'nav.history' },
+  { page: 'settings', icon: 'Settings', label: 'settings.title' },
 ];
 
 const PATHS = {
@@ -65,6 +67,9 @@ const PATHS = {
   history: '/history',
   settings: '/settings',
   'settings-meters': '/settings/meters',
+  'settings-objects': '/settings/objects',
+  'settings-b2': '/settings/b2',
+  'settings-account': '/settings/account',
   'settings-backup': '/settings/backup',
   'settings-access': '/settings/access',
   'settings-api': '/settings/api',
@@ -73,6 +78,7 @@ const PATHS = {
 };
 
 const SETTINGS_PAGES = {
+  objects: 'settings-objects', b2: 'settings-b2', account: 'settings-account',
   appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access',
   water: 'settings-water', energy: 'settings-energy', api: 'settings-api',
 };
@@ -80,6 +86,17 @@ const SETTINGS_PAGES = {
 function pageFromLocation() {
   const path = window.location.pathname.replace(/\/$/, '') || '/';
   return Object.keys(PATHS).find((page) => PATHS[page] === path) ?? 'overview';
+}
+
+function sectionFor(page) {
+  return Object.keys(SETTINGS_PAGES).find((key) => SETTINGS_PAGES[key] === page);
+}
+
+function backgroundPage() {
+  const page = pageFromLocation();
+  if (!sectionFor(page)) return page;
+  const from = window.history.state?.underlay;
+  return from === 'meters' || from === 'history' ? from : 'overview';
 }
 
 async function loadObjectData(id) {
@@ -136,7 +153,7 @@ export default function App() {
 
 function Main({ user, auth }) {
   const [prefs, setPrefs] = useState(() => user?.prefs ?? loadPrefs());
-  const [draft, setDraft] = useState(prefs);
+  const [density, setDensity] = useState(loadDensity);
   // Preference saves go out in order, so the last change is the one the server keeps.
   const [queuePrefs] = useState(serial);
   // Formatted labels also depend on the date and number preferences.
@@ -150,7 +167,9 @@ function Main({ user, auth }) {
   const [detail, setDetail] = useState(() => new URLSearchParams(location.search).has('room'));
   const [entryTab, setEntryTab] = useState('reading');
   const [range, setRange] = useState(RANGES.at(-1));
-  const [page, setPage] = useState(pageFromLocation);
+  const [page, setPage] = useState(backgroundPage);
+  const [settingsSection, setSettingsSection] = useState(() => sectionFor(pageFromLocation()));
+  const [tariffMeter, setTariffMeter] = useState(null);
   const [stale, setStale] = useState(false);
   const [waterReview, setWaterReview] = useState(null);
   const [waterError, setWaterError] = useState(null);
@@ -163,21 +182,25 @@ function Main({ user, auth }) {
   const objectLoader = useRef(null);
   const objectListRequest = useRef(0);
 
-  const settingsSection = Object.keys(SETTINGS_PAGES).find((section) => SETTINGS_PAGES[section] === page);
   const activePage = settingsSection ? 'settings' : page;
 
   useEffect(() => {
     const readLocation = () => {
+      const section = sectionFor(pageFromLocation());
+      setSettingsSection(section);
+      setTariffMeter(null);
+      setPage(backgroundPage());
+      // A settings entry overlays the existing view. Keep the form and scroll position.
+      if (section || settingsSection) return;
       focusPage.current = true;
       const query = new URLSearchParams(location.search);
       setMeterId(Number(query.get('meter')) || null);
       setDetail(query.has('room'));
       setEntryTab('reading');
-      setPage(pageFromLocation());
     };
     window.addEventListener('popstate', readLocation);
     return () => window.removeEventListener('popstate', readLocation);
-  }, []);
+  }, [settingsSection]);
 
   useEffect(() => {
     if (focusPage.current) {
@@ -190,13 +213,28 @@ function Main({ user, auth }) {
   function navigate(nextPage, nextMeter = meter?.id, room = false, tab = 'reading') {
     const url = new URL(PATHS[nextPage], location.origin);
     if (nextMeter) url.searchParams.set('meter', nextMeter);
-    if (room) url.searchParams.set('room', '1');
-    if (url.href !== location.href) window.history.pushState(null, '', url);
+    const section = sectionFor(nextPage);
+    if (section ? detail : room) url.searchParams.set('room', '1');
+    if (section) {
+      // Only opening settings adds a history entry. Sections replace that entry.
+      const state = settingsSection ? window.history.state : { underlay: page };
+      window.history[settingsSection ? 'replaceState' : 'pushState'](state, '', url);
+      setSettingsSection(section);
+      setTariffMeter(!settingsSection && section === 'energy' ? nextMeter : null);
+      return;
+    }
+    if (url.href !== location.href) window.history[settingsSection ? 'replaceState' : 'pushState'](null, '', url);
+    setSettingsSection(undefined);
     setMeterId(nextMeter ?? null);
     setDetail(room);
     setEntryTab(tab);
-    focusPage.current = !settingsSection || !Object.values(SETTINGS_PAGES).includes(nextPage);
+    focusPage.current = true;
     setPage(nextPage);
+  }
+
+  function closeSettings() {
+    if (window.history.state?.underlay) window.history.back();
+    else navigate(page, meterId, detail, entryTab);
   }
 
   function followLink(event, nextPage) {
@@ -319,9 +357,11 @@ function Main({ user, auth }) {
     return refreshObject();
   }
 
-  async function changePrefs(next) {
+  async function changePrefs(next, spacing) {
     await queuePrefs(async () => {
-      if (user) await savePreferences(next);
+      if (user && prefs !== next) await savePreferences(next);
+      saveDensity(spacing);
+      setDensity(spacing);
       savePrefs(next);
       setPrefs(next);
     });
@@ -435,12 +475,12 @@ function Main({ user, auth }) {
       <ConfirmProvider t={t}>
         <a className="skip-link" href="#main-content">{t('nav.skip')}</a>
         <div className={roomOpen ? 'app-shell in-room' : 'app-shell'} lang={prefs.lang}
-          data-medium={settingsSection ? '' : meter?.kind}>
+          data-density={density} data-medium={meter?.kind}>
           <header className="masthead">
             <div className="masthead-inner">
               <a className="brand" href="/" onClick={(event) => followLink(event, 'overview')}>
-                <img src="/icons/droplet.svg" width="28" height="28" alt="" />
-                {t('app.title')}
+                <img src="/icons/droplet.svg" width="24" height="24" alt="" />
+                <span>{t('app.title')}</span>
               </a>
               {objects?.length > 0 && (
                 <label className="object-picker">
@@ -451,6 +491,7 @@ function Main({ user, auth }) {
                   }}>
                     {objects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
+                  <Icon name="ChevronDown" size={14} />
                 </label>
               )}
               {media.length > 0 && <nav className="media-nav" aria-label={t('nav.meter')}>
@@ -470,16 +511,16 @@ function Main({ user, auth }) {
                 {NAVIGATION.filter(({ page: target }) => target !== 'overview' || !media.length).map((item) => (
                   <a key={item.page} href={PATHS[item.page]} title={t(item.label)}
                     aria-current={activePage === item.page ? 'page' : undefined}
+                    aria-haspopup={item.page === 'settings' ? 'dialog' : undefined}
                     onClick={(event) => followLink(event, item.page)}>
-                    <img src={`/icons/${item.icon}.svg`} alt="" width="23" height="23" />
+                    <Icon name={item.icon} size={18} />
                     <span className={item.page === 'settings' ? 'visually-hidden' : 'nav-text'}>{t(item.label)}</span>
                   </a>
                 ))}
               </nav>
-              {user && <details className="account">
-                <summary>{user.name}</summary>
-                <button type="button" className="ghost" onClick={signOut}>{t('user.logout')}</button>
-              </details>}
+              {user && <button className="account-avatar" aria-haspopup="dialog" type="button"
+                title={user.name || user.email} aria-label={t('settingsPage.account')}
+                onClick={() => navigate('settings-account')}>{initials(user)}</button>}
             </div>
           </header>
 
@@ -500,46 +541,7 @@ function Main({ user, auth }) {
                   <button type="button" className="ghost" onClick={() => setWaterDismissed(true)}>{t('waterMigration.later')}</button>
                 </div>
               </aside>}
-            {settingsSection ? (
-              <SettingsPage
-                section={settingsSection}
-                onSection={(section) => navigate(SETTINGS_PAGES[section])}
-                prefs={prefs}
-                draft={draft}
-                setDraft={setDraft}
-                canManage={canManage}
-                canRecord={canRecord}
-                onImported={() => refreshReadings(null)}
-                canCreateObject={canCreateObject}
-                canBackup={canBackup}
-                waterReview={waterReview}
-                waterError={waterError}
-                waterReceipt={waterReceipt}
-                waterStale={stale}
-                onRefreshWater={refreshWaterReview}
-                onWaterHistory={showWaterHistory}
-                canAdminister={Boolean(user?.admin)}
-                signedIn={Boolean(user)}
-                objects={objects}
-                startWithMeterForm={Boolean(object && !data?.meters.length)}
-                onFirstMeterAdded={(newMeter) => {
-                  navigate('meters', newMeter.id);
-                }}
-                onSavePrefs={changePrefs}
-                object={object}
-                loadingObjects={!objects && !error}
-                meters={data?.meters ?? null}
-                onSaveObject={saveObject}
-                onDeleteObject={removeObject}
-                onAddMeter={addMeter}
-                onUpdateMeter={updateMeterInfo}
-                onSaveTariff={saveTariff}
-                preferredMeterId={meter?.id}
-                dataStale={stale}
-                onDeleteMeter={removeMeter}
-                onRestored={restoredBackup}
-              />
-            ) : meter ? (
+            {meter ? (
               <MeterView
                 meter={meter}
                 meters={data.meters}
@@ -578,7 +580,8 @@ function Main({ user, auth }) {
                       ? t(object ? 'app.addMeterHint' : 'app.addPropertyHint')
                       : t(object ? 'app.askForMeter' : 'app.askForAccess')}</p>
                     {canStart && <div className="inline">
-                      <a className="primary" href={PATHS['settings-meters']} onClick={(event) => followLink(event, 'settings-meters')}>
+                      <a className="primary" href={PATHS[object ? 'settings-meters' : 'settings-objects']}
+                        onClick={(event) => followLink(event, object ? 'settings-meters' : 'settings-objects')}>
                         {t(object ? 'meter.create' : 'object.create')}
                       </a>
                       {!object && canBackup && <a href={PATHS['settings-backup']} onClick={(event) => followLink(event, 'settings-backup')}>
@@ -594,6 +597,57 @@ function Main({ user, auth }) {
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('app.title')} {t('footer.version')} {__APP_VERSION__}</a>
           </footer>
         </div>
+        {settingsSection && (
+          <SettingsPage
+            section={settingsSection}
+            onSection={(section) => navigate(SETTINGS_PAGES[section])}
+            prefs={prefs}
+            density={density}
+            onClose={closeSettings}
+            onSelectObject={(id) => {
+              setObjectId(id);
+              setMeterId(null);
+              setDetail(false);
+              navigate('settings-objects', null);
+            }}
+            readings={data?.readings}
+            user={user}
+            auth={auth}
+            onSignOut={signOut}
+            error={error}
+            canManage={canManage}
+            canRecord={canRecord}
+            onImported={() => refreshReadings(null)}
+            canCreateObject={canCreateObject}
+            canBackup={canBackup}
+            waterReview={waterReview}
+            waterError={waterError}
+            waterReceipt={waterReceipt}
+            waterStale={stale}
+            onRefreshWater={refreshWaterReview}
+            onWaterHistory={showWaterHistory}
+            canAdminister={Boolean(user?.admin)}
+            signedIn={Boolean(user)}
+            objects={objects}
+            startWithMeterForm={Boolean(object && !data?.meters.length)}
+            onFirstMeterAdded={(newMeter) => {
+              navigate('meters', newMeter.id);
+            }}
+            onSavePrefs={changePrefs}
+            object={object}
+            loadingObjects={!objects && !error}
+            meters={data?.meters ?? null}
+            onSaveObject={saveObject}
+            onDeleteObject={removeObject}
+            onAddMeter={addMeter}
+            onUpdateMeter={updateMeterInfo}
+            onSaveTariff={saveTariff}
+            preferredMeterId={tariffMeter}
+            dataStale={stale}
+            onDeleteMeter={removeMeter}
+            onRestored={restoredBackup}
+          />
+        )}
       </ConfirmProvider>
     </I18nContext.Provider>
   );

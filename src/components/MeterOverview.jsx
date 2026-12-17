@@ -5,6 +5,7 @@ import { MIN_WATER_RATE_DAYS } from '../lib/water.js';
 import { estimateGasCost, priceDate } from '../lib/energyCosts.js';
 import { gardenBreakdown, medium } from '../lib/house.js';
 import { isWoodFuel } from '../lib/meters.js';
+import Icon from './Icon.jsx';
 import PlanHeader from './PlanHeader.jsx';
 
 const Room = lazy(() => import('./Room.jsx'));
@@ -58,7 +59,7 @@ export default function MeterOverview({
   const current = range.month ? closing && { ...closing, asOf: closing.t } : stock?.projection ?? stock?.state;
   const lastValue = range.month || range.days ? readingsByMeter.get(meter.id)?.findLast((row) => row.read_at === last?.to) : lastReading;
   const read = canRecord && <button type="button" className="primary" onClick={wood ? () => onAddEntry('gauge') : onAddReading}>
-    {t(wood ? 'house.check' : 'dashboard.addReading')}
+    <Icon name="Plus" size={15} />{t(wood ? 'house.check' : 'dashboard.addReading')}
   </button>;
   const period = <Period {...{ range, ranges, months, onRange }} />;
   const heading = <header className="plan-title">

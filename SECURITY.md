@@ -42,6 +42,10 @@ applying corrections. The command-line water reading migration opens the databas
 plan requires local database access and creates a verified private application archive before
 writing. Store that snapshot outside build inputs and protect it like the live database.
 
+Settings navigation and search use the same role checks. A direct link to a hidden section falls back to Appearance.
+The server continues to check authorization on each request. The browser stores only the display choice
+`compact` or `normal` in `usage-density`. This value is independent of account access and API credentials.
+
 ## PostgreSQL and API access
 
 The Compose database has no published port. Its image in `postgres/Dockerfile` starts as the postgres user with all capabilities dropped, a read only root filesystem and temporary socket and scratch directories. It excludes the root privilege switching helper. Use a fresh volume for a major upgrade and validate the [restored database](BACKUPS.md#upgrade-postgresql-18-to-19) before reopening writes. Its application role cannot create databases or roles and has no superuser or replication permission. Keep the [Compose secret](https://docs.docker.com/compose/how-tos/use-secrets/) in a private host directory. For an external database use a dedicated role, authenticated TLS with server identity verification, and a protected connection string. Prevent parameter and statement logs from recording personal data. Stop old writers before importing a standalone SQLite backup. A failed import rolls back data changes. Preserve the source until the migrated records and a separate recovery have been checked.

@@ -1,13 +1,15 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { deleteContractDocument, errorText, fetchContractDocument, fetchContractStatus, uploadContractDocument } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmtDateTime } from '../lib/format.js';
 import { confirm } from './ConfirmDialog.jsx';
+import Icon from './Icon.jsx';
 import ContractOcr from './ContractOcr.jsx';
 
 export default function ContractDocument({ meterId, stale, disabled, ocrFields, onUseOcr, onDocumentChanged }) {
   const t = useT();
   const headingId = useId();
+  const fileInput = useRef(null);
   const [status, setStatus] = useState();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -78,22 +80,22 @@ export default function ContractDocument({ meterId, stale, disabled, ocrFields, 
   return (
     <section className="settings-contract" aria-labelledby={headingId} aria-busy={busy}>
       <h3 id={headingId}>{t('contracts.title')}</h3>
+      <div className="settings-row contract-file">
+        <span className="settings-tile"><Icon name="FileText" /></span>
+        <span role="status">{status ? t('contracts.stored', {
+          date: fmtDateTime(status.uploadedAt.slice(0, 16) + 'Z', Intl.DateTimeFormat().resolvedOptions().timeZone),
+        }) : !error && t(status === undefined ? 'app.loading' : 'contracts.empty')}</span>
+        <input ref={fileInput} hidden aria-label={t(status ? 'contracts.replace' : 'contracts.upload')}
+          type="file" accept="application/pdf,.pdf" onChange={upload} disabled={locked || status === undefined} />
+        <button type="button" className="ghost" onClick={() => fileInput.current.click()} disabled={locked || status === undefined}>
+          {t(status ? 'contracts.replace' : 'contracts.upload')}
+        </button>
+      </div>
       <p className="muted">{t('contracts.hint')}</p>
-      {status ? (
-        <>
-          <p className="muted" role="status">{t('contracts.stored', {
-            date: fmtDateTime(status.uploadedAt.slice(0, 16) + 'Z', Intl.DateTimeFormat().resolvedOptions().timeZone),
-          })}</p>
-          <div className="settings-actions">
-            <button type="button" className="ghost" onClick={download} disabled={locked}>{t('contracts.download')}</button>
-            <button type="button" className="ghost" onClick={remove} disabled={locked}>{t('contracts.remove')}</button>
-          </div>
-        </>
-      ) : !error && <p className="muted" role="status">{t(status === undefined ? 'app.loading' : 'contracts.empty')}</p>}
-      <label className="settings-field">
-        <span>{t(status ? 'contracts.replace' : 'contracts.upload')}</span>
-        <input type="file" accept="application/pdf,.pdf" onChange={upload} disabled={locked || status === undefined} />
-      </label>
+      {status && <div className="settings-actions">
+        <button type="button" className="ghost" onClick={download} disabled={locked}>{t('contracts.download')}</button>
+        <button type="button" className="ghost danger-text" onClick={remove} disabled={locked}>{t('contracts.remove')}</button>
+      </div>}
       {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
       {status && ocrFields && <ContractOcr key={revision} meterId={meterId} fields={ocrFields}
         stale={stale} disabled={locked} onUse={onUseOcr} />}

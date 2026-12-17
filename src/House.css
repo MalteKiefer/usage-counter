@@ -33,54 +33,88 @@
   align-items: center;
   min-width: 0;
 }
-.masthead-inner { min-height: 74px; gap: clamp(12px, 1.8vw, 32px); }
+.masthead-inner { min-height: 64px; gap: clamp(12px, 1.55vw, 24px); }
 .masthead a {
   color: var(--text);
-  font-weight: 550;
-  padding: 5px 0;
+  font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
-  gap: 8px;
-  min-height: 44px;
+  gap: 7px;
+  min-height: 40px;
 }
 .masthead .brand {
-  font-size: clamp(1.05rem, 1.7vw, 1.45rem);
-  font-weight: 755;
-  letter-spacing: -0.045em;
+  font-size: 1.16rem;
+  font-weight: 675;
+  letter-spacing: -.042em;
   flex: none;
 }
 .brand img, .login-brand img { filter: brightness(0) saturate(100%) invert(26%) sepia(88%) saturate(4405%) hue-rotate(220deg); }
 .object-picker {
   border-inline-start: 1px solid var(--border);
   padding-inline-start: 1vw;
+  position: relative;
   min-width: 6rem;
-  max-width: 13rem;
+  max-width: 12rem;
 }
 .object-picker select {
   border: none;
-  padding: 4px;
-  font-size: 1.03rem;
-  font-weight: 540;
+  appearance: none;
+  padding: 5px 22px 5px 6px;
+  font-weight: 490;
+  font-size: .86rem;
   text-overflow: ellipsis;
-  background: var(--bg);
+  cursor: pointer;
+  background: transparent;
 }
-.masthead nav { gap: clamp(12px, 1.7vw, 28px); align-self: stretch; }
+.object-picker select:hover { background: var(--mint); }
+.object-picker svg {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.masthead nav { gap: clamp(14px, 1.65vw, 26px); align-self: stretch; }
 .masthead .media-nav { margin-inline: auto; overflow-x: auto; scrollbar-width: thin; }
 .masthead .app-nav { margin-left: auto; flex: none; }
 .masthead nav a {
   flex: none;
   height: 100%;
-  border-bottom: 3px solid transparent;
-  padding-top: 8px;
-  font-size: clamp(0.9rem, 1.15vw, 1.12rem);
+  border-bottom: 2px solid transparent;
+  padding-top: 2px;
+  font-size: .855rem;
 }
 .masthead nav a:is([aria-current], :hover) { color: var(--accent); border-color: currentColor; }
 .masthead nav a:focus-visible { outline-offset: -3px; }
-.app-nav .nav-text + img, .app-nav a:has(.nav-text) img { display: none; }
-.account { min-width: 0; max-width: 8rem; position: relative; }
-.account summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.account button { position: absolute; z-index: 4; right: 0; top: 100%; }
-.app-main { padding-block: clamp(24px, 2.45vw, 40px) 40px; }
+.app-nav a:has(.nav-text) svg { display: none; }
+.app-nav a:has(.visually-hidden) {
+  align-self: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+}
+.app-nav a:has(.visually-hidden):hover { background: var(--mint); }
+.account-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-weight: 570;
+  font-size: .72rem;
+  letter-spacing: -.025em;
+  color: #364f83;
+  background: #dee7fa;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+}
+button.account-avatar:hover { background: #cadbf9; }
+.app-main { padding-block: 25px 36px; }
 .app-footer { padding-block: 1rem; text-align: end; }
 .app-footer a { font-size: .82rem; color: var(--muted); text-decoration: none; }
 .login { width: min(35rem, calc(100% - 32px)); border: 0; }
@@ -88,10 +122,10 @@
 
 .plan-title, .plan-actions, .room-tools, .result-heading, .branch-list li { flex-wrap: wrap; gap: 12px; }
 .plan-title, .branch-list li { justify-content: space-between; }
-.plan-title h1 { font-size: clamp(2rem, 3vw, 2.6rem); }
+.plan-title h1 { font-size: 1.85rem; }
 .plan-actions select, .shell-meter-select select, .room-tools select { width: auto; max-width: 100%; text-overflow: ellipsis; }
 .shell-meter-select { min-width: 0; max-width: min(14rem,100%); }
-.plan-actions .primary, .plan-actions .ghost, .room-tools .ghost { min-height: 44px; font-size: 1rem; }
+.plan-actions { gap: 9px; }
 
 .house-map { container-type: inline-size; min-width: 0; margin-inline: calc(var(--edge) * -0.5); }
 .drawing { display: block; width: 100%; max-height: 52vh; min-height: 34cqi; object-fit: fill; }
@@ -104,17 +138,18 @@
   align-content: center;
   justify-items: center;
   max-width: 16%;
-  min-height: 42px;
-  padding: 6px 13px;
+  min-height: var(--control-size);
+  font-size: .8125rem;
+  padding: 5px 11px;
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
-  border: 1.5px solid var(--accent);
-  font-weight: 630;
+  border: 1px solid var(--accent);
+  font-weight: 515;
   line-height: 1.25;
 }
 .map-label span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-label strong { font-weight: 540; font-size: .88rem; }
+.map-label strong { font-weight: 470; font-size: .8rem; }
 .map-label:is([aria-current], :hover) { background: var(--accent); color: white; }
 .map-label::before {
   content: '';
@@ -126,15 +161,17 @@
 }
 .map-open, .metric-action, .branch-list button, .room-back {
   padding: 6px 0;
-  min-height: 40px;
+  min-height: var(--control-size);
   color: var(--accent);
-  text-decoration: underline;
+  text-decoration: none;
   text-underline-offset: .22em;
-  font-weight: 550;
+  font-size: .83rem;
+  font-weight: 500;
   background: none;
   border: 0;
 }
 .map-open { margin-inline-end: 2%; }
+:is(.map-open,.metric-action,.branch-list button,.room-back):hover { text-decoration: underline; }
 @container (min-width: 930px) {
   .map-controls:is(:has(:nth-child(3).map-label), [data-plan="lpg"]) .map-open { margin-right: auto; margin-left: .5%; }
   /* Extend the matching label's pointer target to the equipment in the plan. */
@@ -157,7 +194,7 @@
 .results, .dashboard-planning { border-top: 1px solid var(--border); padding-top: 1.35rem; }
 .results { margin-top: .5rem; }
 .result-heading { color: var(--muted); }
-.result-heading h2, .room-tools h2 { font-size: clamp(1.4rem, 2.15vw, 2rem); color: var(--text); margin-inline-end: .6rem; }
+.result-heading h2, .room-tools h2 { font-size: 1.28rem; color: var(--text); margin-inline-end: .6rem; }
 .result-heading .metric-action { margin-left: auto; }
 .measurements {
   display: grid;
@@ -166,11 +203,11 @@
   margin: 1.2rem 0 .4rem;
 }
 .measurements > div { position: relative; min-width: 0; overflow-wrap: anywhere; }
-.measurements dt { color: var(--muted); font-size: 1rem; }
+.measurements dt { color: var(--muted); font-size: .86rem; }
 .measurements dd:first-of-type {
-  font-size: clamp(1.6rem, 2.9vw, 2.75rem);
+  font-size: 1.85rem;
   letter-spacing: -0.035em;
-  font-weight: 705;
+  font-weight: 605;
   font-variant-numeric: tabular-nums;
 }
 .measurements.subtraction > div + div::before {
@@ -187,8 +224,8 @@
 .dashboard-meters .house-map { width: min(100%, 90vh); margin: 0 auto; }
 .dashboard-meters .dashboard-page-title { gap: 1rem; }
 .dashboard-meters .dashboard-page-title .shell-meter-select { margin-right: auto; }
-.dashboard-meters .record-fields input { font-variant-numeric: tabular-nums; min-height: 46px; }
-.dashboard-meters .quantity-field input { border-color: var(--border); font-size: 1.25rem; font-weight: 600; }
+.dashboard-meters .record-fields input { font-variant-numeric: tabular-nums; min-height: var(--control-size); }
+.dashboard-meters .quantity-field input { border-color: var(--border); font-size: .94rem; font-weight: 490; }
 .dashboard-meters .quantity-field input:focus { border-color: var(--accent); }
 .dashboard-meters .entry-heading .dashboard-context { display: none; }
 .in-room.app-shell {
@@ -286,9 +323,9 @@
 .room-time input { flex: 1; padding-inline: 0; min-width: 80px; accent-color: var(--accent); }
 .room-time time { font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1180px) {
-  .masthead-inner { gap: 14px; flex-wrap: wrap; padding-top: 9px; }
-  .masthead .media-nav { order: 4; width: 100%; margin-top: -6px; justify-content: safe center; gap: 1.8rem; }
+@media (max-width: 1100px) {
+  .masthead-inner { gap: 4px 16px; flex-wrap: wrap; padding-top: 6px; }
+  .masthead .media-nav { order: 4; width: 100%; margin-top: 0; justify-content: safe center; gap: 1.8rem; }
   .masthead nav a { height: auto; }
   .room-value { width: 27%; }
   .room-image { width: 73%; }
@@ -296,7 +333,7 @@
 @media (max-width: 870px) {
   .measurements { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
   .measurements.subtraction > div + div::before { display: none; }
-  .plan-actions .primary, .plan-actions .ghost { font-size: .9rem; }
+  .plan-actions .primary, .plan-actions .ghost { font-size: .84375rem; }
   .room-visual { flex-direction: column-reverse; gap: .7rem; margin-block: 1.25rem; }
   .room-image,.room-value { width: 100%; }
   .room-value { display: flex; align-items: center; flex-wrap: wrap; gap: .85rem; }
@@ -315,16 +352,16 @@
   .masthead-inner { gap: 4px 10px; }
   .masthead .media-nav { flex-wrap: wrap; gap: 0 14px; margin: 0; }
   .masthead .media-nav a { justify-content: center; min-height: 40px; font-size: .85rem; }
-  .account { max-width: 5rem; }
-  .masthead .app-nav { gap: 8px; }
-  .masthead .app-nav a { padding-inline: 4px; }
-  .masthead .app-nav a:has(.nav-text) img { display: block; }
+  .plan-title h1 { font-size: 1.55rem; }
+  .masthead .app-nav { gap: 3px; }
+  .masthead .app-nav a { padding-inline: 4px; justify-content: center; min-width: 32px; min-height: 40px; }
+  .masthead .app-nav a:has(.nav-text) svg { display: block; }
   .nav-text { position: absolute; clip-path: inset(50%); }
   .object-picker { max-width: 30vw; padding: 0; border: 0; min-width: 0; flex: 1; }
   .object-picker select { text-overflow: ellipsis; font-size: .9rem; }
   .plan-actions { gap: 8px; }
   .plan-actions > * { flex: 1 1 8rem; min-width: 0; }
-  .plan-actions select { width: 100%; font-size: .92rem; }
+  .plan-actions select { width: 100%; font-size: .875rem; padding-inline-end: 4px; }
   .result-heading { gap: 8px; }
   .result-heading p { order: 3; width: 100%; font-size: .86rem; }
   .measurements { grid-template-columns: 1fr; gap: 5px; }
@@ -349,9 +386,11 @@
   }
   .masthead .media-nav a { white-space: normal; overflow-wrap: anywhere; }
   .masthead .media-nav:has(> a:nth-child(4):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .masthead .brand { font-size: 0; gap: 0; }
+  .masthead .brand span { position: absolute; clip-path: inset(50%); }
   .masthead .brand img { width: 26px; }
-  .object-picker { max-width: 50%; }
+  .object-picker { max-width: 44%; }
+  .plan-actions .shell-meter-select { max-width: 100%; flex-basis: 7rem; }
+  .plan-actions > select { flex-basis: 9.5rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .map-label { transition: color .12s, background-color .12s; }

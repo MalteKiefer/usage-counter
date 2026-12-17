@@ -7,13 +7,15 @@
 }
 
 :root {
+  --control-size: 32px;
+  --row-padding: 7px;
   --bg: #fff;
   --surface: #fff;
-  --forest: #10131b;
-  --text: #10131b;
-  --muted: #515c69;
-  --border: #d3d9e1;
-  --mint: #eff4fc;
+  --forest: #202126;
+  --text: #202126;
+  --muted: #606570;
+  --border: #e4e6eb;
+  --mint: #f5f7fb;
   --lime: #d9e7fe;
   --accent: #064df0;
   --accent-hover: #0737a6;
@@ -34,8 +36,14 @@
 body {
   margin: 0;
   min-height: 100vh;
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: .875rem;
+  line-height: 1.48;
+  letter-spacing: -.01em;
+}
+
+.app-shell[data-density="normal"] {
+  --control-size: 38px;
+  --row-padding: 11px;
 }
 
 h1, h2, h3, p, dl, dd {
@@ -46,25 +54,25 @@ h1,
 h2,
 h3 {
   line-height: 1.18;
-  font-weight: 690;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
 h1 {
-  font-size: clamp(2rem, 3.3vw, 2.8rem);
+  font-size: 1.75rem;
   color: var(--forest);
-  font-weight: 720;
+  font-weight: 625;
   line-height: 1.08;
   letter-spacing: -0.04em;
   overflow-wrap: anywhere;
 }
 
 h2 {
-  font-size: 1.28rem;
+  font-size: 1.125rem;
 }
 
 h3 {
-  font-size: 1.03rem;
+  font-size: .97rem;
 }
 
 button,
@@ -95,11 +103,12 @@ input,
 select {
   min-width: 0;
   max-width: 100%;
-  min-height: 40px;
-  padding: 8px 11px;
+  min-height: var(--control-size);
+  font-size: .82rem;
+  padding: 5px 9px;
   color: var(--text);
   background: var(--surface);
-  border: 1px solid #b6c0cd;
+  border: 1px solid #d4d8df;
   border-radius: 7px;
 }
 
@@ -120,15 +129,15 @@ label > select {
 .primary,
 .ghost {
   display: inline-flex;
-  min-height: 40px;
+  min-height: var(--control-size);
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 8px 14px;
+  padding: 5px 11px;
   border: 1px solid transparent;
   border-radius: 7px;
-  font-size: 0.9rem;
-  font-weight: 620;
+  font-size: .8125rem;
+  font-weight: 505;
   line-height: 1.35;
   text-decoration: none;
 }
@@ -143,7 +152,7 @@ label > select {
 }
 
 .ghost {
-  border-color: #b6c0cd;
+  border-color: #d4d8df;
   background: var(--surface);
   color: var(--text);
 }
@@ -207,26 +216,37 @@ label > select {
 .tabs {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f0f1f3;
 }
 
 .tabs button {
-  min-height: 36px;
-  padding: 6px 11px;
-  border: 1px solid #b6c0cd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: calc(var(--control-size) - 4px);
+  padding: 3px 10px;
+  border: 0;
   border-radius: 6px;
-  color: var(--text);
-  background: var(--surface);
+  background: transparent;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .tabs button:hover {
-  background: var(--mint);
+  color: var(--text);
 }
 
 .tabs button.active {
-  border-color: var(--accent);
-  color: white;
-  background: var(--accent);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 1px 3px #1018281c;
 }
 
 .table-wrap {
@@ -237,13 +257,13 @@ label > select {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: .825rem;
   font-variant-numeric: tabular-nums;
 }
 
 th,
 td {
-  padding: 10px 12px;
+  padding: var(--row-padding) 11px;
   text-align: start;
   border-block-end: 1px solid var(--border);
 }
@@ -396,12 +416,13 @@ tbody tr:hover {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0.875rem;
-  box-shadow: 0 16px 56px rgb(22 37 31 / 22%);
+  border-radius: 16px;
+  box-shadow: 0 16px 56px rgb(18 27 42 / 20%);
 }
 
 .modal-backdrop::backdrop {
-  background: rgb(22 37 31 / 36%);
+  background: rgb(19 24 34 / 31%);
+  backdrop-filter: blur(3px);
 }
 
 .modal {
@@ -410,7 +431,7 @@ tbody tr:hover {
 
 .modal h2 {
   margin-block-end: 0.6rem;
-  font-size: 1.27rem;
+  font-size: 1.12rem;
 }
 
 .confirm-modal p {
@@ -492,7 +513,12 @@ tbody tr:hover {
   }
 
   h1 {
-    font-size: clamp(1.85rem, 6vw, 2.15rem);
+    font-size: 1.5rem;
   }
 
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  :root, .app-shell[data-density] { --control-size: 40px; }
+  input:not([type="checkbox"],[type="radio"]) { font-size: 1rem; }
 }

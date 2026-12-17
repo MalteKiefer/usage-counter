@@ -1,9 +1,13 @@
-import { useId, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { errorText } from '../api.js';
-import { previewDate } from '../lib/format.js';
 import { useT } from '../i18n.js';
-import { CURRENCIES, DATE_ORDERS, LANGUAGES, NUMBER_LOCALES } from '../lib/locale.js';
-import { BackupPanel, MeterPanel, ObjectPanel } from './Panels.jsx';
+import { filterSettings, initials, SETTINGS, settingsGroups } from '../lib/settings.js';
+import Icon from './Icon.jsx';
+import { confirm } from './ConfirmDialog.jsx';
+import { SettingsDetail } from './SettingsDetail.jsx';
+import AppearanceSettings from './AppearanceSettings.jsx';
+import MeterSettings from './MeterSettings.jsx';
+import { BackupPanel } from './Panels.jsx';
 import ReadingCsv from './ReadingCsv.jsx';
 import AccessSettings from './AccessSettings.jsx';
 import ApiSettings from './ApiSettings.jsx';
@@ -11,229 +15,206 @@ import WaterMigration from './WaterMigration.jsx';
 import EnergySettings from './EnergySettings.jsx';
 import './SettingsPage.css';
 
-function AppearanceSettings({ prefs, draft, setDraft, onSavePrefs, timeZone }) {
+const mobileSettings = () => matchMedia('(max-width: 760px)').matches;
+
+function SettingsNav({ groups, section, search, query, onQuery, onSelect, user, close }) {
   const t = useT();
-  const previewId = useId();
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState(null);
-  const [error, setError] = useState(null);
-  const hasChanges = Object.keys(prefs).some((key) => prefs[key] !== draft[key]);
-  const regionNames = new Intl.DisplayNames(draft.lang, { type: 'region' });
-  const currencyNames = new Intl.DisplayNames(draft.lang, { type: 'currency' });
-  const decimal = new Intl.NumberFormat(draft.locale);
-  const currency = new Intl.NumberFormat(draft.locale, { style: 'currency', currency: draft.currency });
+  const results = filterSettings(groups, query, t);
+  const filtered = query.trim() !== '';
+  const menu = filtered ? [{ sections: results }] : groups;
+  return (
+    <aside className="settings-nav">
+      <div className="settings-sidehead">
+        <h2>{t('settings.title')}</h2>
+        <button type="button" className="settings-icon mobile-only" aria-label={t('common.close')} onClick={close}>
+          <Icon name="X" size={19} />
+        </button>
+      </div>
+      <label className="settings-search">
+        <Icon name="Search" size={15} />
+        <input ref={search} type="search" autoComplete="off" placeholder={t('settingsPage.search')}
+          aria-label={t('settingsPage.searchLabel')} aria-keyshortcuts="Control+k Meta+k"
+          value={query} onChange={(e) => onQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && results.length && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onSelect(results[0]);
+            }
+          }} />
+        {!query && <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>}
+      </label>
+      <nav aria-label={t('settingsPage.section')}>
+        {!results.length && <p role="status" className="muted">{t('settingsPage.empty')}</p>}
+        {menu.map(({ title, sections }) => sections.length > 0 && (filtered || sections[0] !== 'account') &&
+          <div key={title ?? 'general'}>
+            {title && <h3>{t('settingsPage.' + title)}</h3>}
+            {sections.map((key) => (
+              <button type="button" key={key} aria-current={section === key ? 'page' : undefined}
+                onClick={() => onSelect(key)}>
+                <Icon name={SETTINGS[key]} />{t('settingsPage.' + key)}
+              </button>
+            ))}
+          </div>)}
+      </nav>
+      {user && <div className="settings-profile">
+        <button type="button" onClick={() => onSelect('account')} aria-current={section === 'account' ? 'page' : undefined}>
+          <span className="account-avatar">{initials(user)}</span>
+          <span>{user.name || user.email}<small>{t(user.admin ? 'settingsPage.admin' : 'settingsPage.member')}</small></span>
+          <Icon name="ChevronsUpDown" size={15} />
+        </button>
+      </div>}
+    </aside>
+  );
+}
 
-  function change(key, value) {
-    setDraft({ ...draft, [key]: value });
-    setError(null);
-    setMessage(null);
-  }
+function Account({ auth, user, onSignOut, onSection }) {
+  const t = useT();
+  const provider = {
+    'google-workspace-saml': t('settingsPage.sso'),
+    'google-workspace': 'Google Workspace',
+    'pocket-id': 'Pocket ID',
+  }[auth.provider];
+  return <section>
+    <div className="settings-row settings-identity">
+      <span className="account-avatar">{initials(user)}</span>
+      <span>{user.name}<small>{user.email}</small></span>
+    </div>
+    <div className="settings-row">{t('settingsPage.provider')}<span>{provider || auth.provider}</span></div>
+    <div className="settings-row">{t('settingsPage.access')}
+      {user.admin ? <button className="settings-link" type="button" onClick={() => onSection('access')}>
+        {t('settingsPage.admin')}<Icon name="ChevronRight" size={14} />
+      </button> : <span>{t('settingsPage.member')}</span>}
+    </div>
+    <div className="settings-row"><button type="button" className="ghost" onClick={onSignOut}>
+      <Icon name="LogOut" size={14} />{t('user.logout')}
+    </button></div>
+  </section>;
+}
 
-  async function submit(event) {
-    event.preventDefault();
-    if (!hasChanges || saving) return;
-    setError(null);
-    setMessage(null);
-    setSaving(true);
-    try {
-      await onSavePrefs(draft);
-      setMessage('settingsPage.saved');
-    } catch (err) {
-      setError(err);
-    } finally {
-      setSaving(false);
-    }
-  }
+export default function SettingsPage(props) {
+  const {
+    section, onSection, prefs, onSavePrefs, density, object, meters, loadingObjects,
+    onRestored, canManage, canBackup, canAdminister, canRecord, onImported, auth, user, onClose, error,
+    waterReview, waterError, waterReceipt, waterStale, onRefreshWater, onWaterHistory,
+    onSaveTariff, preferredMeterId, dataStale, signedIn, objects,
+  } = props;
+  const t = useT();
+  const dialog = useRef(null);
+  const search = useRef(null);
+  const title = useRef(null);
+  const panel = useRef(null);
+  const [query, setQuery] = useState('');
+  const [menu, setMenu] = useState(() => section === 'appearance' && mobileSettings());
+  const [detail, setDetail] = useState(null);
+  const [csv, setCsv] = useState(false);
+  const [draft, setDraft] = useState(prefs);
+  const [spacing, setSpacing] = useState(density);
+  const changed = spacing !== density || Object.keys(prefs).some((key) => prefs[key] !== draft[key]);
+  const groups = settingsGroups({ canManage, canBackup, canAdminister, signedIn });
+  const active = groups.some(({ sections }) => sections.includes(section)) ? section : 'appearance';
+
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    const opener = document.activeElement;
+    element.showModal();
+    return () => {
+      element.close();
+      opener?.focus?.({ preventScroll: true });
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    panel.current.scrollTop = 0;
+    if (menu) dialog.current.querySelector('[aria-current="page"]')?.focus();
+    else title.current.focus({ preventScroll: true });
+  }, [active, detail, menu, csv]);
 
   function reset() {
     setDraft(prefs);
-    setError(null);
-    setMessage(null);
+    setSpacing(density);
   }
 
+  async function close() {
+    if (!changed || await confirm(t('settingsPage.discard'), { confirmLabel: t('settingsPage.reset') })) onClose();
+  }
+
+  function select(key) {
+    if (key === active) detail?.back();
+    setMenu(false);
+    setQuery('');
+    setCsv(false);
+    onSection(key);
+  }
+
+  function back() {
+    if (detail) detail.back();
+    else if (csv) setCsv(false);
+    else setMenu(true);
+  }
+
+  const nested = detail || csv;
   return (
-    <form className="settings-appearance" onSubmit={submit} aria-busy={saving}>
-      <h2>{t('settingsPage.appearance')}</h2>
-      <div className="settings-appearance-grid">
-        <div className="settings-fields">
-          <label className="settings-field">
-            <span>{t('settings.lang')}</span>
-            <select value={draft.lang} onChange={(event) => change('lang', event.target.value)} disabled={saving}>
-              {Object.entries(LANGUAGES).map(([code, lang]) => <option key={code} value={code}>{lang.name}</option>)}
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>{t('settings.numbers')}</span>
-            <select value={draft.locale} onChange={(event) => change('locale', event.target.value)} disabled={saving}>
-              {NUMBER_LOCALES.map((locale) => (
-                <option key={locale} value={locale}>{regionNames.of(new Intl.Locale(locale).region)}</option>
-              ))}
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>{t('settings.dates')}</span>
-            <select value={draft.dates} onChange={(event) => change('dates', event.target.value)} disabled={saving}>
-              {DATE_ORDERS.map((order) => <option key={order} value={order}>{t(`settingsPage.dateFormat.${order}`)}</option>)}
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>{t('settings.defaultCurrency')}</span>
-            <select value={draft.currency} onChange={(event) => change('currency', event.target.value)} disabled={saving}>
-              {CURRENCIES.map((code) => <option key={code} value={code}>{currencyNames.of(code)} ({code})</option>)}
-            </select>
-          </label>
+    <dialog ref={dialog} className="settings-page" lang={prefs.lang} aria-label={t('settings.title')} data-density={spacing}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (query) setQuery('');
+        else if (nested && !menu) back();
+        else close();
+      }}
+      onClick={(event) => {
+        if (event.target === dialog.current) close();
+      }}
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          if (mobileSettings()) setMenu(true);
+          requestAnimationFrame(() => { search.current?.focus(); search.current?.select(); });
+        }
+      }}>
+      <div className={menu ? 'settings-frame show-index' : 'settings-frame'}>
+        <SettingsNav groups={groups} section={active} query={query} search={search}
+          onQuery={setQuery} onSelect={select} user={user} close={close} />
+        <div className="settings-body">
+          <header className="settings-title">
+            <button type="button" aria-label={t(nested ? 'settingsPage.back' : 'settingsPage.menu')}
+              className={'settings-icon ' + (nested ? '' : 'mobile-only')} onClick={back}>
+              <Icon name="ChevronLeft" size={18} />
+            </button>
+            <h1 ref={title} tabIndex={-1}>{detail?.title ?? t(csv ? 'csv.title' : 'settingsPage.' + active)}</h1>
+            <button type="button" className="settings-icon" aria-label={t('common.close')} onClick={close}>
+              <Icon name="X" size={19} />
+            </button>
+          </header>
+          <div className="settings-panel" ref={panel}>
+            {error && <p role="alert" className="banner error">{errorText(error, t)}</p>}
+            {dataStale && <div role="alert" className="banner error">
+              {t('err.data.stale')} <button type="button" onClick={() => location.reload()}>{t('data.reload')}</button>
+            </div>}
+            <SettingsDetail.Provider value={setDetail}>
+              {active === 'appearance' && <AppearanceSettings draft={draft} setDraft={setDraft}
+                spacing={spacing} setSpacing={setSpacing} changed={changed} onReset={reset}
+                onSave={onSavePrefs} timeZone={object?.time_zone} />}
+              {(active === 'meters' || active === 'objects') && !csv && (loadingObjects
+                ? <p className="muted" role="status">{t('app.loading')}</p>
+                : <MeterSettings key={active + ':' + object?.id} {...props} section={active}
+                  onSection={select} onImport={() => setCsv(true)} />)}
+              {active === 'energy' && <EnergySettings key={object?.id} object={object} meters={meters}
+                preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale} />}
+              {(active === 'backup' || active === 'b2') && <BackupPanel key={active} section={active}
+                onSection={select} onRestored={onRestored} canAdminister={canAdminister} />}
+              {((active === 'backup' && !detail) || csv) && object && <ReadingCsv key={object.id} initialOpen={csv}
+                object={object} canRecord={canRecord} onImported={onImported} />}
+              {active === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
+                report={waterReview} error={waterError} receipt={waterReceipt} stale={waterStale}
+                onRefresh={onRefreshWater} onHistory={onWaterHistory} />}
+              {active === 'access' && <AccessSettings />}
+              {active === 'api' && <ApiSettings signedIn={signedIn} objects={objects}
+                currentId={object?.id} loading={loadingObjects} stale={dataStale} />}
+              {active === 'account' && <Account user={user} auth={auth} onSignOut={props.onSignOut} onSection={select} />}
+            </SettingsDetail.Provider>
+          </div>
         </div>
-
-        <aside className="settings-preview" aria-labelledby={previewId}>
-          <h3 id={previewId}>{t('settingsPage.preview')}</h3>
-          <dl aria-live="polite">
-            <div><dt>{t('col.date')}</dt><dd>{previewDate(draft.dates, timeZone)}</dd></div>
-            <div><dt>{t('col.meter')}</dt><dd>{decimal.format(1234.5)} m³</dd></div>
-            <div><dt>{t('settingsPage.amount')}</dt><dd>{currency.format(1234.5)}</dd></div>
-          </dl>
-        </aside>
       </div>
-
-      <div className="settings-actions">
-        <button type="submit" className="primary" disabled={!hasChanges || saving}>{t('settingsPage.save')}</button>
-        <button type="button" className="ghost" onClick={reset} disabled={!hasChanges || saving}>{t('settingsPage.reset')}</button>
-        {message && <span className="settings-success" role="status">{t(message)}</span>}
-      </div>
-      {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
-    </form>
-  );
-}
-
-function MeterSettings({
-  object, meters, onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter,
-  canManage, canCreateObject, startWithMeterForm, onFirstMeterAdded,
-}) {
-  const t = useT();
-  const createDetails = useRef(null);
-  const [firstMeter, setFirstMeter] = useState(null);
-
-  function closeCreate() {
-    const details = createDetails.current;
-    if (!details) return;
-    details.open = false;
-    details.querySelector('summary')?.focus();
-  }
-
-  async function addMeter(values) {
-    const first = meters.length === 0;
-    const created = await onAddMeter(values);
-    if (first) setFirstMeter(created);
-  }
-
-  if (!object && !canCreateObject) return <p className="muted">{t('app.askForAccess')}</p>;
-  const showMeterFirst = Boolean(object && (startWithMeterForm || meters?.length === 0 || firstMeter));
-  const meterManagement = object && (meters ? (
-    <div key="meters" className="settings-meter-block">
-      {firstMeter && meters.some((item) => item.id === firstMeter.id) && onFirstMeterAdded && <div className="settings-next">
-        <p role="status">{t('settingsPage.firstMeterAdded', { name: firstMeter.name })}</p>
-        <button type="button" className="primary" onClick={() => onFirstMeterAdded(firstMeter)}>
-          {t('overview.addFirst')}
-        </button>
-      </div>}
-      <MeterPanel
-        meters={meters}
-        onAdd={canManage ? addMeter : undefined}
-        onUpdate={canManage ? onUpdateMeter : undefined}
-        onDelete={canManage ? onDeleteMeter : undefined}
-      />
-    </div>
-  ) : (
-    <p key="meters" className="muted" role="status">{t('app.loading')}</p>
-  ));
-
-  return (
-    <div className="settings-management">
-      {showMeterFirst && meterManagement}
-      {(object ? canManage : canCreateObject) && (
-        <ObjectPanel key={object ? `${object.id}:${object.name}:${object.time_zone}` : 'new'} object={object} onSave={onSaveObject} onDelete={canCreateObject ? onDeleteObject : undefined} />
-      )}
-      {object && canCreateObject && (
-        <details className="settings-create" ref={createDetails}>
-          <summary>{t('object.new')}</summary>
-          <ObjectPanel onSave={onSaveObject} onClose={closeCreate} showHeading={false} />
-        </details>
-      )}
-      {!showMeterFirst && meterManagement}
-    </div>
-  );
-}
-
-export default function SettingsPage({
-  section, onSection, prefs, onSavePrefs, draft, setDraft, object, meters, loadingObjects,
-  onSaveObject, onDeleteObject, onAddMeter, onUpdateMeter, onDeleteMeter, onRestored,
-  startWithMeterForm = false, onFirstMeterAdded, canManage = true, canCreateObject = true,
-  canBackup = true, canAdminister = false, canRecord = true, onImported,
-  waterReview, waterError, waterReceipt, waterStale, onRefreshWater, onWaterHistory,
-  onSaveTariff, preferredMeterId, dataStale, signedIn, objects,
-}) {
-  const t = useT();
-  const headingId = useId();
-  const sections = ['appearance', 'meters'];
-  if (canManage) sections.push('energy');
-  if (canBackup) sections.push('backup', 'water');
-  if (canAdminister) sections.push('access');
-  sections.push('api');
-  const activeSection = sections.includes(section) ? section : 'appearance';
-
-  return (
-    <section className="settings-page" aria-labelledby={headingId}>
-      <h1 id={headingId}>{t('settings.title')}</h1>
-      <nav className="settings-nav" aria-label={t('settingsPage.section')}>
-        <label>
-          {t('settingsPage.section')}
-          <select value={activeSection} onChange={(event) => onSection(event.target.value)}>
-            {sections.map((item) => (
-              <option key={item} value={item}>{t(`settingsPage.${item}`)}</option>
-            ))}
-          </select>
-        </label>
-        {sections.map((item) => (
-          <button key={item} type="button" aria-current={activeSection === item ? 'page' : undefined} onClick={() => onSection(item)}>
-            {t(`settingsPage.${item}`)}
-          </button>
-        ))}
-      </nav>
-
-      <div className="card settings-content">
-        {activeSection === 'appearance' && <AppearanceSettings timeZone={object?.time_zone} prefs={prefs} draft={draft} setDraft={setDraft} onSavePrefs={onSavePrefs} />}
-        {activeSection === 'meters' && (loadingObjects ? <p className="muted" role="status">{t('app.loading')}</p> : (
-          <MeterSettings
-            key={`management:${object?.id ?? 'new'}`}
-            object={object}
-            meters={meters}
-            onSaveObject={onSaveObject}
-            onDeleteObject={onDeleteObject}
-            onAddMeter={onAddMeter}
-            onUpdateMeter={onUpdateMeter}
-            onDeleteMeter={onDeleteMeter}
-            startWithMeterForm={startWithMeterForm}
-            onFirstMeterAdded={onFirstMeterAdded}
-            canManage={canManage}
-            canCreateObject={canCreateObject}
-          />
-        ))}
-        {activeSection === 'meters' && object && <ReadingCsv key={`reading-csv:${object.id}`} object={object} canRecord={canRecord} onImported={onImported} />}
-        {activeSection === 'energy' && <EnergySettings key={`energy:${object?.id ?? 'new'}`}
-          object={object} meters={meters} preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
-        />}
-        {activeSection === 'backup' && <BackupPanel onRestored={onRestored} canAdminister={canAdminister} />}
-        {activeSection === 'water' && <WaterMigration key={waterReview ? 'checked' : 'loading'}
-          report={waterReview}
-          error={waterError}
-          receipt={waterReceipt}
-          stale={waterStale}
-          onRefresh={onRefreshWater}
-          onHistory={onWaterHistory}
-        />}
-        {activeSection === 'access' && <AccessSettings />}
-        {activeSection === 'api' && <ApiSettings signedIn={signedIn} objects={objects}
-          currentId={object?.id} loading={loadingObjects} stale={dataStale} />}
-      </div>
-    </section>
+    </dialog>
   );
 }
