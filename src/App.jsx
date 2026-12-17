@@ -271,7 +271,7 @@ function Main({ user, auth }) {
   function followLink(event, nextPage) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (nextPage === 'overview') navigate(nextPage, null);
+    if (nextPage === 'overview' && hasEnergy) navigate(nextPage, null);
     else navigate(nextPage);
   }
 

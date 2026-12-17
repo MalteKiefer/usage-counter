@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.4.0] 2026-12-17
+
 ### Added
 
 * Added cumulative kWh registers for photovoltaic generation, grid export, heat pump electricity, heat pump output and solar thermal collectors. Read multiple registers together and review their tariffs and documents separately.
@@ -14,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 * Reworked the overview with direct meter selection, month navigation and playback of measured intervals. Flow animations respect reduced motion preferences.
+* Preserved the selected meter when returning to the overview in properties without renewable energy registers.
 * Extended PostgreSQL meter and tariff checks on startup. Existing readings and ledger backup format 6 remain unchanged.
 
 ### Documentation

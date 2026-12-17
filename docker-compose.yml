@@ -32,7 +32,7 @@ services:
       retries: 10
 
   app:
-    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-5.3.0}}
+    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-5.4.0}}
     build:
       context: .
     depends_on:
