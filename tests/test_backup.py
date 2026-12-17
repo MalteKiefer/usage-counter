@@ -41,7 +41,7 @@ def replace(client, file, review):
 
 def test_review_binds_all_changes_and_preserves_a_recovery_copy(client, pg_env, monkeypatch):
     file = client.get("/api/backup").json()
-    assert file["version"] == 5 and file["format"] == "usage-counter-backup"
+    assert file["version"] == 6 and file["format"] == "usage-counter-backup"
     assert client.post("/api/restore", json=file).json()["error"] == "restore.unconfirmed"
     assert client.post("/api/restore?confirm=replace", json=file).status_code == 409
     initial = preview(client, file)

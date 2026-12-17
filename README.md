@@ -29,6 +29,7 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | | **Gas** | Cumulative gas readings, a natural gas tariff, and optional LPG tank records |
 | | **Wood fuels** | Deliveries, stocktakes and optional cumulative consumption for pellets in kilograms and split firewood in stacked cubic metres |
 | | **Costs and contracts** | Oil delivery estimates, tariffs for metered utilities and wood fuels, and private PDF attachments |
+| | **Documents** | Search invoices, contracts and deliveries, review local OCR and store encrypted copies in B2, S3, Dropbox, WebDAV or SFTP |
 | 📈 | **Overview** | Measured consumption, average per day and a comparison with the preceding interval |
 | 〽️ | **Trends** | Time-scaled lines for daily rates and tank levels, with exact values in a table |
 | 🎯 | **Tank forecast** | Estimated tank level and the date the oil runs out |
@@ -59,6 +60,7 @@ history or house view. On a phone, the gear opens the section list first. Within
 
 * **Appearance** previews the date, meter reading and cost before saving. Choose compact or normal spacing for this browser.
 * **Properties** manages names and time zones. **Meters** groups garden meters under the corresponding main meter.
+* **Documents** opens the selected meter's library. **Document storage** lets named administrators set up and test external destinations independently of backup jobs.
 * **Backups** handles local exports, recovery and CSV transfers. Administrators can manage remote jobs in **Backblaze B2**.
 * Select your initials to see the account, sign in method and sign out action.
 
@@ -100,20 +102,19 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   Wastewater uses household use when all linked garden readings match the measured
   intervals. Otherwise the app labels the result as partial and excludes the
   unknown volume charge.
-- **Contract documents:** A property manager can upload one PDF of up to 2 MiB per
-  primary meter. Use the same settings to download, replace or remove it. Enter
-  the rates from the contract into the tariff form. The server stores the document
-  with the property data. New uploads are limited to the smaller of 8 MiB in total and
-  half the configured JSON backup limit. Restores accept existing PDF collections up to 8 MiB within the overall JSON limit.
+- **Existing tariff attachment** remains available in **Tariffs & contracts**. You can still download, replace or remove the single attachment and use its original recognition flow.
 
-#### Local recognition for contract PDFs
+#### Invoices, contracts and delivery receipts
 
-In **Settings → Tariffs & contracts**, upload a PDF and choose **Recognize tariff from PDF**.
-The worker starts with the existing text and uses Tesseract for scanned pages.
-Suggestions show the matching document excerpt. Select the values to copy into the
-tariff form, review the complete form, and save it explicitly. The PDF stays unchanged.
-The worker processes up to the first eight pages. The tariff rules recognize German
-contract terms. Manually enter any values the app could not reliably recognize.
+1. Open **Documents** from the navigation or Settings. Choose a main meter and upload a PDF up to 2 MiB. Choose the type and, optionally, one external destination. The original stays in PostgreSQL. You can add a verified external copy later. Search the library by file name, supplier or type.
+2. Select the action you want to take. Save just the details, update the current tariff, or book a delivery for a tank or wood store. A contract cannot create a delivery. A delivery receipt cannot change the tariff.
+3. Choose local recognition or enter values manually. The offline worker reads text and uses Tesseract for scanned pages. It checks up to eight pages and recognizes primarily German labels. Compare suggestions with their excerpts and select the values to copy into the draft. Enter missing or ambiguous values manually.
+4. Check the supplier, date, quantity, currency, total and unit. The calculated price per unit can include standing charges. Only a reviewed tariff changes estimates. For deliveries enter the actual time in the property's time zone and the stock level after delivery if known. Leaving it blank assumes a full tank when capacity is known for oil or LPG, and adds to stock for wood.
+5. Confirm the complete draft. The review and ledger update commit together. The same document can be confirmed once. If a separate delivery slip and invoice cover the same amount at the same time, save the second as details only.
+
+A manager can upload multiple documents per main meter. Identical PDF bytes are rejected on the same meter. New uploads share a budget of half of `BACKUP_LIMIT_MB` across the library and legacy attachments. Legacy attachments also retain their 8 MiB combined limit. See [Document storage and recovery](BACKUPS.md#document-storage-and-recovery) for provider setup, access and recovery.
+
+#### Local recognition service
 
 Enable the isolated OCR service with the additional Compose file. For a build from source:
 
@@ -133,8 +134,8 @@ unrelated files, services and networks.
 Market prices are in EUR. The overview shows the source and observation date or
 reporting period. The server refreshes public prices as needed and marks cached
 values when a refresh fails. Visible price panels recheck every 15 minutes and on return when due. Manual refresh respects the server cache. Estimates use the single current tariff and do not reconstruct historical contracts. Saved delivery receipts keep the amounts entered
-with the transaction. JSON backups use format 5 to include tariffs and contract documents. The app
-can still restore backups in formats 1 through 4.
+with the transaction. JSON backups use format 6 and include original PDFs and confirmed reviews. The app
+can still restore backups in formats 1 through 5.
 
 Click a column heading to sort, or open **Filter columns** to combine filters by
 column. Filters apply to all rows before pagination. On narrow screens the history
@@ -184,13 +185,15 @@ The browser and automation clients share the FastAPI endpoints. Open **Settings 
 | Permission | Reach |
 | --- | --- |
 | `ledger:read` and `ledger:write` | Properties, meters, tariffs, readings, CSV, refills and tank levels. Public price data uses the read scope. |
-| `documents:read` and `documents:write` | Contract PDFs and OCR. Property manager access is required. |
+| `documents:read` and `documents:write` | Meter documents, copies and local OCR. Applying a review also requires `ledger:write`. Property manager access is required. |
 | `preferences:write` | The owner's display preferences. |
 | `backups:read` | Full ledger exports, including PDFs, water review and backup status. |
 | `backups:run` | Test accounts and repositories, create and check backups, list snapshots. |
 | `backups:manage` | Change destinations, initialize repositories, manage schedules and prune after review. |
 | `backups:restore` | Extract a ledger, preview and confirm replacement, apply reviewed water corrections. |
 | `access:manage` | Roles, account state, account wide token and session revocation, and access audit. |
+
+Use `GET /api/meters/{id}/documents` to list documents and enabled destinations. POST multipart fields `file`, `kind` and optional `storageId` to the same route. Under `/api/documents/{id}`, POST `/ocr` to queue a proposal and GET `/ocr` to poll. POST the operator reviewed data with `confirmed: true` to `/apply`. Include `ocrRevision` when using a proposal. POST `/store` with a storage ID to copy a local file. GET `/file` for the original or `/file?source=remote` to verify the external copy. Managing destinations at `/api/admin/storage` requires a named administrator's interactive session.
 
 Only ledger and document permissions are available for a single property. Bound keys cannot create or delete properties. Delegating backup and access permissions requires a named administrator in `AUTH_ADMIN_EMAILS`. Review and confirm imports, restores and pruning with the same session or API key. Tokens never grant more access than the owner currently holds. The API returns stable error codes in `error` and optional details in `params`.
 
@@ -218,7 +221,7 @@ with httpx2.Client(
 
 [Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. Add, edit and test accounts, private buckets and jobs in **Settings → Backblaze B2**. New installations do not require a JSON configuration file.
 
-Review the full counts and grants before replacing the ledger. Format 5 requires a document list even when empty. Earlier formats contain no contract documents. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
+Review the full counts and grants before replacing the ledger. Format 6 requires both PDF lists even when empty. Format 5 only includes legacy contract attachments. Older files may omit both lists. A replacement restores exactly the incoming library. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
 the next restore. Keep separate recovery copies off the server.
 

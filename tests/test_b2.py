@@ -401,3 +401,34 @@ def test_restricted_application_key_lists_only_authorized_private_buckets(monkey
 
     monkeypatch.setattr(b2_provider, "_call", restricted)
     assert b2_provider.Provider("id", "key").private_buckets() == ["example-bucket"]
+
+
+def test_private_document_bucket_and_backup_prefixes_are_independent(api):
+    client, db, calls = api
+    account = client.post(ROOT + "/accounts", json=ACCOUNT).raise_for_status().json()["id"]
+    bucket = (
+        client.post(
+            ROOT + "/buckets",
+            json={"name": "document-bucket", "accountId": account, "mode": "create", "confirm": "create"},
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    assert calls[-1] == "b2_create_bucket"
+    assert client.get(ROOT).json()["jobs"] == []
+    url = "/api/admin/storage"
+    before = client.get(url).json()
+    assert before["buckets"][0]["id"] == bucket
+    config = {"bucketId": bucket, "prefix": "invoices"}
+    target = {"provider": "b2", "name": "Documents", "config": config}
+    created = client.post(url, json=target)
+    assert created.status_code == 201, created.text
+    assert created.json()["config"] == config
+    assert db.execute("SELECT COUNT(*) FROM b2_jobs").fetchone()[0] == 0
+    assert client.delete(ROOT + "/buckets/" + bucket).status_code == 409
+    job = {"id": "hourly", "bucketId": bucket, "password": PASSWORD, "prefix": "invoices/repository"}
+    assert client.post(ROOT + "/jobs", json=job).status_code == 409
+    assert client.post(ROOT + "/jobs", json=job | {"prefix": "backups"}).status_code == 200
+    conflict = target | {"name": "Other", "config": config | {"prefix": "backups/docs"}}
+    assert client.post(url, json=conflict).status_code == 409
+    assert client.get(url).json()["targets"][0]["id"] == created.json()["id"]

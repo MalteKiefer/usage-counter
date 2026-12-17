@@ -61,6 +61,8 @@ def _size(path, method, config):
         return config.backup_limit
     if method == "PUT" and re.fullmatch(r"/api/meters/[0-9]{1,16}/contract-document", path):
         return min(2 * 1024 * 1024, config.backup_limit // 2)
+    if method == "POST" and re.fullmatch(r"/api/meters/[0-9]{1,16}/documents", path):
+        return 2 * 1024**2 + 8192
     if "/readings/import" in path:
         return 512 * 1024
     if path == "/api/water-migration":
@@ -75,7 +77,7 @@ def _bucket(path, method):
         return path, 30, 60
     if path.startswith("/api/me/tokens") and method == "POST":
         return "tokens", 10, 60
-    if path.startswith("/api/admin/b2") and method != "GET":
+    if path.startswith(("/api/admin/b2", "/api/admin/storage")) and method != "GET":
         return "b2", 30, 60
     if path.startswith("/api/restore"):
         return "restore", 30, 900
@@ -85,6 +87,10 @@ def _bucket(path, method):
         return "backup", 30, 60
     if path.endswith("/ocr") and method == "POST":
         return "ocr", 6, 60
+    if method == "GET" and path.startswith("/api/documents/") and path.endswith("/file"):
+        return "document-download", 30, 60
+    if method == "POST" and path.endswith(("/documents", "/store")):
+        return "document-upload", 12, 60
     if path.endswith("/contract-document") and method == "PUT":
         return "upload", 12, 60
     if path.endswith(".csv"):
@@ -139,7 +145,7 @@ def _check_upload(request, config):
     try:
         _identify(request, config)
         path = request.scope["path"]
-        if path.endswith("/contract-document"):
+        if path.endswith(("/contract-document", "/documents")):
             require_access(request, "meter", int(path.split("/")[3]), "manager")
         else:
             require_admin(request)
@@ -287,7 +293,9 @@ class Gateway:
             if body and path.startswith("/api/"):
                 media = request.headers.get("content-type", "").split(";")[0].strip().lower()
                 pdf = path.endswith("/contract-document") and request.method == "PUT"
-                if media != ("application/pdf" if pdf else "application/json"):
+                upload = request.method == "POST" and path.endswith("/documents")
+                expected = "multipart/form-data" if upload else "application/pdf" if pdf else "application/json"
+                if media != expected:
                     fail(415, "contractDocument.invalid" if pdf else "request.invalid")
             await run_in_threadpool(_identify, request, config)
             content = bytes(body)

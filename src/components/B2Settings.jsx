@@ -54,7 +54,7 @@ function BucketFields({ item, accounts, run }) {
         <option value="">{t('b2.selectBucket')}</option>
         {names.map((name) => <option key={name}>{name}</option>)}
       </select> : <input key={account + mode} name="name" required minLength={6} maxLength={63}
-        autoCapitalize="none" placeholder="usage-counter-backups" />}
+        autoCapitalize="none" placeholder="usage-counter-private" />}
     </label>
     {label}
     <p className="muted small b2-wide">{t(mode === 'create' ? 'b2.privateHint' : 'b2.registerHint')}</p>
@@ -110,7 +110,7 @@ function JobFields({ item, accounts, buckets }) {
   </>;
 }
 
-export default function B2Settings({ status, disabled, busy, setBusy, refresh, renderJob }) {
+export default function B2Settings({ status, disabled, busy, setBusy, refresh, renderJob, onStorageBack }) {
   const t = useT();
   const [editor, setEditor] = useState(null);
   const [dirty, setDirty] = useState(false);
@@ -126,8 +126,13 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
     setError('');
   }
 
-  useSettingsDetail(editing ? t((editing.id ? 'b2.edit.' : 'b2.add.') + resource) : null,
-    () => { if (!busy) change(null); });
+  useSettingsDetail(editing ? t((editing.id ? 'b2.edit.' : 'b2.add.') + resource)
+    : onStorageBack ? t('storage.buckets') : null, () => {
+    if (!busy) {
+      if (editing) change(null);
+      else onStorageBack?.();
+    }
+  });
 
   async function run(task) {
     if (disabled) return;
@@ -252,15 +257,15 @@ export default function B2Settings({ status, disabled, busy, setBusy, refresh, r
       </div>
     </form> : <>
       <div className="b2-heading">
-        <p className="muted">{t('b2.overview')}</p>
+        <p className="muted">{t(onStorageBack ? 'storage.bucketHint' : 'b2.overview')}</p>
         <button type="button" aria-label={t('b2.refresh')} title={t('b2.refresh')}
           className="icon" disabled={busy} onClick={refresh}><Icon name="RefreshCw" /></button>
       </div>
-      {resources.map(group)}
-      <details className="b2-scope">
+      {(onStorageBack ? ['accounts', 'buckets'] : resources).map(group)}
+      {!onStorageBack && <details className="b2-scope">
         <summary>{t('b2.contents')}</summary>
         <p className="muted">{t('b2.scope')}</p>
-      </details>
+      </details>}
     </>}
     {error && <p role="alert" className="banner error">{error}</p>}
   </>;

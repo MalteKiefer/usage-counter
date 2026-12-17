@@ -20,7 +20,7 @@ function localDate(value) {
   return fmtDateTime(date.toISOString().slice(0, 16) + 'Z', zone);
 }
 
-export default function B2Backups({ busy, setBusy, onInspect }) {
+export default function B2Backups({ busy, setBusy, onInspect, onStorageBack }) {
   const t = useT();
   const [status, setStatus] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -50,7 +50,9 @@ export default function B2Backups({ busy, setBusy, onInspect }) {
     };
   }, [revision]);
 
-  return <section className="b2-backups" aria-label={t('b2.title')}>
+  return <section className="b2-backups" aria-label={t(onStorageBack ? 'storage.buckets' : 'b2.title')}>
+    {onStorageBack && !status?.available &&
+      <button type="button" className="ghost" onClick={onStorageBack}>{t('settingsPage.back')}</button>}
     {failure && <div className="banner error" role="alert">
       <p>{errorText(failure, t)}</p>
       <button className="ghost" type="button" onClick={refresh} disabled={busy}>{t('b2.refresh')}</button>
@@ -58,7 +60,7 @@ export default function B2Backups({ busy, setBusy, onInspect }) {
     {!status && !failure && <p role="status">{t('app.loading')}</p>}
     {(status?.available === false || failure?.code === 'auth.adminRequired') && <p className="muted">{t('b2.setup')}</p>}
     {status?.available &&
-      <B2Settings status={status} disabled={busy || status.busy || Boolean(failure)}
+      <B2Settings status={status} onStorageBack={onStorageBack} disabled={busy || status.busy || Boolean(failure)}
         busy={busy} setBusy={setBusy} refresh={refresh}
         renderJob={(job, controls) => <B2Job key={JSON.stringify([job.id, job.bucket, job.prefix, job.region, job.tenant])}
           job={job} disabled={busy || status.busy || Boolean(failure)}

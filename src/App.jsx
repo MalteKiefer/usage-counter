@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   correctReading,
   createMeter,
@@ -28,7 +28,6 @@ import {
 import Icon from './components/Icon.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import { ConfirmProvider, confirm } from './components/ConfirmDialog.jsx';
-import SettingsPage from './components/SettingsPage.jsx';
 import { forgetWaterMigrationReceipt, loadWaterMigrationReceipt } from './components/WaterMigration.jsx';
 import { I18nContext, translator } from './i18n.js';
 import { initials } from './lib/settings.js';
@@ -54,10 +53,13 @@ const DELETE_ENDPOINTS = {
   'tank-levels': deleteTankLevel,
 };
 
+const SettingsPage = lazy(() => import('./components/SettingsPage.jsx'));
+
 const NAVIGATION = [
   { page: 'overview', icon: 'House', label: 'nav.overview' },
   { page: 'meters', icon: 'Gauge', label: 'nav.meters' },
-  { page: 'history', icon: 'FileText', label: 'nav.history' },
+  { page: 'history', icon: 'History', label: 'nav.history' },
+  { page: 'settings-documents', icon: 'FileText', label: 'settingsPage.documents' },
   { page: 'settings', icon: 'Settings', label: 'settings.title' },
 ];
 
@@ -75,11 +77,14 @@ const PATHS = {
   'settings-api': '/settings/api',
   'settings-water': '/settings/water',
   'settings-energy': '/settings/energy',
+  'settings-documents': '/settings/documents',
+  'settings-storage': '/settings/storage',
 };
 
 const SETTINGS_PAGES = {
   objects: 'settings-objects', b2: 'settings-b2', account: 'settings-account',
   appearance: 'settings', meters: 'settings-meters', backup: 'settings-backup', access: 'settings-access',
+  documents: 'settings-documents', storage: 'settings-storage',
   water: 'settings-water', energy: 'settings-energy', api: 'settings-api',
 };
 
@@ -169,7 +174,7 @@ function Main({ user, auth }) {
   const [range, setRange] = useState(RANGES.at(-1));
   const [page, setPage] = useState(backgroundPage);
   const [settingsSection, setSettingsSection] = useState(() => sectionFor(pageFromLocation()));
-  const [tariffMeter, setTariffMeter] = useState(null);
+  const [settingsMeter, setSettingsMeter] = useState(null);
   const [stale, setStale] = useState(false);
   const [waterReview, setWaterReview] = useState(null);
   const [waterError, setWaterError] = useState(null);
@@ -182,13 +187,13 @@ function Main({ user, auth }) {
   const objectLoader = useRef(null);
   const objectListRequest = useRef(0);
 
-  const activePage = settingsSection ? 'settings' : page;
+  const activePage = settingsSection === 'documents' ? 'settings-documents' : settingsSection ? 'settings' : page;
 
   useEffect(() => {
     const readLocation = () => {
       const section = sectionFor(pageFromLocation());
       setSettingsSection(section);
-      setTariffMeter(null);
+      setSettingsMeter(null);
       setPage(backgroundPage());
       // A settings entry overlays the existing view. Keep the form and scroll position.
       if (section || settingsSection) return;
@@ -220,7 +225,7 @@ function Main({ user, auth }) {
       const state = settingsSection ? window.history.state : { underlay: page };
       window.history[settingsSection ? 'replaceState' : 'pushState'](state, '', url);
       setSettingsSection(section);
-      setTariffMeter(!settingsSection && section === 'energy' ? nextMeter : null);
+      setSettingsMeter(section === 'documents' || (!settingsSection && section === 'energy') ? nextMeter : null);
       return;
     }
     if (url.href !== location.href) window.history[settingsSection ? 'replaceState' : 'pushState'](null, '', url);
@@ -508,10 +513,11 @@ function Main({ user, auth }) {
                 })}
               </nav>}
               <nav className="app-nav" aria-label={t('nav.title')}>
-                {NAVIGATION.filter(({ page: target }) => target !== 'overview' || !media.length).map((item) => (
+                {NAVIGATION.filter(({ page: target }) => (target !== 'overview' || !media.length) &&
+                  (target !== 'settings-documents' || (canManage && mains.length))).map((item) => (
                   <a key={item.page} href={PATHS[item.page]} title={t(item.label)}
                     aria-current={activePage === item.page ? 'page' : undefined}
-                    aria-haspopup={item.page === 'settings' ? 'dialog' : undefined}
+                    aria-haspopup={sectionFor(item.page) ? 'dialog' : undefined}
                     onClick={(event) => followLink(event, item.page)}>
                     <Icon name={item.icon} size={18} />
                     <span className={item.page === 'settings' ? 'visually-hidden' : 'nav-text'}>{t(item.label)}</span>
@@ -597,10 +603,12 @@ function Main({ user, auth }) {
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer">{t('app.title')} {t('footer.version')} {__APP_VERSION__}</a>
           </footer>
         </div>
-        {settingsSection && (
+        {settingsSection && <Suspense fallback={<p role="status">{t('app.loading')}</p>}>
           <SettingsPage
             section={settingsSection}
-            onSection={(section) => navigate(SETTINGS_PAGES[section])}
+            onSection={(section, id) => navigate(SETTINGS_PAGES[section], id)}
+            onDocumentApplied={refreshObject}
+            documentMeterId={settingsMeter ?? meter?.sub_of ?? meter?.id}
             prefs={prefs}
             density={density}
             onClose={closeSettings}
@@ -642,12 +650,12 @@ function Main({ user, auth }) {
             onAddMeter={addMeter}
             onUpdateMeter={updateMeterInfo}
             onSaveTariff={saveTariff}
-            preferredMeterId={tariffMeter}
+            preferredMeterId={settingsMeter}
             dataStale={stale}
             onDeleteMeter={removeMeter}
             onRestored={restoredBackup}
           />
-        )}
+        </Suspense>}
       </ConfirmProvider>
     </I18nContext.Provider>
   );

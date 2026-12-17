@@ -70,9 +70,7 @@ Commission and Eurostat endpoints. It sends no account details, meter data, addr
 or postcodes. Outbound requests have time and size limits. The heating oil parser
 reads the required spreadsheet members in memory.
 
-Tariffs and PDF contract documents are scoped to their properties. Administrators
-and property managers can maintain tariffs and upload, download, replace or remove
-documents. The app accepts size-limited PDF attachments and serves them as downloads.
+Tariffs and documents require property manager access. Managers can still replace or remove a legacy tariff attachment. The new library stores multiple original PDFs. Deleting the parent meter or property also removes its local documents. Back up the entire ledger first. The app checks PDF framing and size and serves PDFs as sandboxed attachments. Treat files as untrusted even after recognition.
 It stores the original bytes locally without sending them to price providers.
 Tariffs and PDFs are included in backups. Protect all copies, including those created before upgrading.
 
@@ -82,6 +80,16 @@ It exchanges jobs with the app through a dedicated private spool. OCR extracts
 only suggestions with short excerpts, and the tariff form requires a separate save.
 Treat the spool as sensitive temporary storage. Keep it off shared or public paths
 and restrict access to the application and its worker.
+
+## Document destinations and review
+
+The library accepts at most 2 MiB per PDF. Its contents, filenames and reviewed values are private ledger data. Treat OCR excerpts as untrusted text. The application does not execute instructions from a PDF. OCR can suggest a value but cannot post a delivery or change a price. The API requires explicit confirmation, a current generation and manager access. A delegated review also requires both `documents:write` and `ledger:write`. A submitted OCR revision must match the current ready job. The write transaction checks the document and records the review once. Review a potential duplicate delivery before recording it by other means.
+
+A named administrator configures destinations interactively. All property managers can see enabled destination names and choose one for their own documents. Keep names free of sensitive information. Provider credentials are encrypted with the local vault key and omitted from responses and portable exports. API tokens cannot change these settings. Keep the key and database separately protected. A compromised running application can use both.
+
+External copies use AES 256 GCM with a fresh nonce and authenticated document and destination IDs. The remote object has a random name. The provider can still observe sizes, prefixes and transfer times. Each write must pass a ciphertext readback. A remote download checks authentication and the original SHA 256 digest. Failed checks never silently substitute the local PDF. See [provider setup and recovery](BACKUPS.md#document-storage-and-recovery).
+
+The connectors reject private, local and mixed public and private address results. They connect to a validated address, check HTTPS certificates or a pinned SSH host key, and do not follow redirects. Restrict outbound access at the network boundary as well. Limit provider privileges and avoid shared storage accounts where possible. Use separate prefixes for backups and document copies. SFTP uses password authentication with a pinned host key and does not request local SSH identities.
 
 ## Authentication and diagnostics
 

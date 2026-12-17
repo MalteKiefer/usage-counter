@@ -208,6 +208,8 @@ def import_archive(dsn, path, apply=False):
                 *TABLES,
                 "api_tokens",
                 "contract_documents",
+                "documents",
+                "storage_targets",
                 "installation_import",
                 "sessions",
                 "login_states",

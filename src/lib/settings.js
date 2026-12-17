@@ -2,9 +2,11 @@ export const SETTINGS = {
   appearance: 'SlidersHorizontal',
   objects: 'House',
   meters: 'Gauge',
-  energy: 'FileText',
+  energy: 'BookOpen',
+  documents: 'FileText',
   water: 'Droplets',
   backup: 'DatabaseBackup',
+  storage: 'HardDrive',
   b2: 'Cloud',
   access: 'ShieldCheck',
   api: 'CodeXml',
@@ -15,10 +17,10 @@ export function settingsGroups({ canManage, canBackup, canAdminister, signedIn }
   return [
     { sections: ['appearance'] },
     { title: 'consumption', sections: [
-      'objects', 'meters', ...(canManage ? ['energy'] : []), ...(canBackup ? ['water'] : []),
+      'objects', 'meters', ...(canManage ? ['energy', 'documents'] : []), ...(canBackup ? ['water'] : []),
     ] },
     { title: 'management', sections: [
-      ...(canBackup ? ['backup'] : []), ...(canAdminister ? ['b2', 'access'] : []), 'api',
+      ...(canBackup ? ['backup'] : []), ...(canAdminister ? ['storage', 'b2', 'access'] : []), 'api',
     ] },
     { sections: signedIn ? ['account'] : [] },
   ];

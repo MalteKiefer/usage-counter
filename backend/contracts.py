@@ -35,6 +35,20 @@ def is_pdf(pdf: bytes) -> bool:
     )
 
 
+def check_capacity(request, size, *, replacing=None):
+    legacy, library = request.state.db.execute(
+        """
+        SELECT (SELECT COALESCE(sum(octet_length(pdf)),0) FROM contract_documents WHERE meter_id<>%s),
+               (SELECT COALESCE(sum(octet_length(pdf)),0) FROM documents)
+        """,
+        (replacing or 0,),
+    ).fetchone()
+    if (
+        replacing and legacy + size > 8 * 1024**2
+    ) or legacy + library + size > request.app.state.config.backup_limit // 2:
+        fail(413, "contractDocument.capacity")
+
+
 def target(request, id, *, metadata_only=False):
     require_access(request, "meter", id, "manager")
     row = request.state.db.execute(
@@ -116,11 +130,7 @@ def upload_contract(request: Request, id: ID, pdf: Annotated[bytes, Body(media_t
         previous = job_path(request, target(request, id))
         if not is_pdf(pdf):
             fail(422, "contractDocument.invalid")
-        used = db.execute(
-            "SELECT COALESCE(sum(octet_length(pdf)),0) FROM contract_documents WHERE meter_id<>%s", (id,)
-        ).fetchone()[0]
-        if used + len(pdf) > min(request.app.state.config.backup_limit // 2, 8 * 1024**2):
-            fail(413, "contractDocument.capacity")
+        check_capacity(request, len(pdf), replacing=id)
         now = iso_utc()
         db.execute(
             """INSERT INTO contract_documents(meter_id,uploaded_at,pdf) VALUES (%s,%s,%s)

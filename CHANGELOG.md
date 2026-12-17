@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+* Added searchable PDF libraries per main meter for invoices, contracts and delivery receipts. Local recognition suggests providers, quantities, units, totals, dates and tariff components. Reviewed changes require explicit confirmation.
+* Added encrypted document copies with readback verification for B2, S3 and compatible endpoints, Dropbox, WebDAV and SFTP. Administrators can manage private B2 buckets independently of backup jobs.
+* Added document management and review endpoints to OpenAPI. Portable format 6 restores original PDFs and review history locally and accepts formats 1 through 5.
+
+### Fixed
+
+* New deliveries cannot exceed the configured capacity or the recorded stock immediately after delivery. A document cannot post a second delivery for the same meter, minute and quantity.
+
+### Security
+
+* Restricted destination configuration to interactive named administrators. Added credential sealing, address checks, SSH host verification and separate B2 prefixes for documents and scheduled backups.
+
 ## [5.1.0] 2026-12-17
 
 ### Added

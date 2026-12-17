@@ -13,6 +13,8 @@ import AccessSettings from './AccessSettings.jsx';
 import ApiSettings from './ApiSettings.jsx';
 import WaterMigration from './WaterMigration.jsx';
 import EnergySettings from './EnergySettings.jsx';
+import DocumentLibrary from './DocumentLibrary.jsx';
+import StorageSettings from './StorageSettings.jsx';
 import './SettingsPage.css';
 
 const mobileSettings = () => matchMedia('(max-width: 760px)').matches;
@@ -138,12 +140,12 @@ export default function SettingsPage(props) {
     if (!changed || await confirm(t('settingsPage.discard'), { confirmLabel: t('settingsPage.reset') })) onClose();
   }
 
-  function select(key) {
+  function select(key, id) {
     if (key === active) detail?.back();
     setMenu(false);
     setQuery('');
     setCsv(false);
-    onSection(key);
+    onSection(key, id);
   }
 
   function back() {
@@ -199,7 +201,12 @@ export default function SettingsPage(props) {
                 : <MeterSettings key={active + ':' + object?.id} {...props} section={active}
                   onSection={select} onImport={() => setCsv(true)} />)}
               {active === 'energy' && <EnergySettings key={object?.id} object={object} meters={meters}
-                preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale} />}
+                preferredMeterId={preferredMeterId} onSave={onSaveTariff} stale={dataStale}
+                onDocuments={(id) => select('documents', id)} />}
+              {active === 'documents' && <DocumentLibrary key={object?.id} object={object} meters={meters}
+                preferredMeterId={props.documentMeterId} stale={dataStale} onApplied={props.onDocumentApplied}
+                defaultCurrency={prefs.currency} onStorage={canAdminister ? () => select('storage') : undefined} />}
+              {active === 'storage' && <StorageSettings stale={dataStale} />}
               {(active === 'backup' || active === 'b2') && <BackupPanel key={active} section={active}
                 onSection={select} onRestored={onRestored} canAdminister={canAdminister} />}
               {((active === 'backup' && !detail) || csv) && object && <ReadingCsv key={object.id} initialOpen={csv}

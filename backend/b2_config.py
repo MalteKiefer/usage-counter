@@ -25,22 +25,6 @@ POLICY = {
 }
 LEGACY_FILES = ("keyIdFile", "applicationKeyFile", "passwordFile")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS b2_meta (name TEXT PRIMARY KEY, value BYTEA NOT NULL);
-CREATE TABLE IF NOT EXISTS b2_accounts (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, region TEXT NOT NULL, credentials BYTEA NOT NULL
-);
-CREATE TABLE IF NOT EXISTS b2_buckets (
-    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES b2_accounts(id), name TEXT NOT NULL,
-    label TEXT NOT NULL, UNIQUE (account_id, name)
-);
-CREATE TABLE IF NOT EXISTS b2_jobs (
-    id TEXT PRIMARY KEY, bucket_id TEXT NOT NULL REFERENCES b2_buckets(id), prefix TEXT NOT NULL,
-    password BYTEA NOT NULL, interval_hours INTEGER NOT NULL, keep_last INTEGER NOT NULL,
-    keep_daily INTEGER NOT NULL, keep_weekly INTEGER NOT NULL, keep_monthly INTEGER NOT NULL,
-    auto_prune BOOLEAN NOT NULL
-);
-"""
 JOBS = """
 SELECT j.id, j.prefix, j.bucket_id AS "bucketId", b.name AS bucket, b.label AS "bucketLabel",
     a.id AS "accountId", a.region, a.name AS tenant, j.interval_hours AS "intervalHours",
@@ -102,11 +86,16 @@ class Vault:
     def __init__(self, path):
         self.path = path
 
-    def _cipher(self, db):
+    def cipher(self, db):
         probe = db.execute("SELECT value FROM b2_meta WHERE name='key'").fetchone()
         try:
             if probe is None:
-                require(not db.execute("SELECT 1 FROM b2_accounts LIMIT 1").fetchone(), "b2.secret")
+                require(
+                    not db.execute(
+                        "SELECT 1 FROM b2_accounts UNION ALL SELECT 1 FROM storage_targets LIMIT 1"
+                    ).fetchone(),
+                    "b2.secret",
+                )
             if probe is None and not os.path.lexists(self.path):
                 # O_EXCL prevents replacing a key, including a dangling symbolic link.
                 with open(self.path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
@@ -129,11 +118,11 @@ class Vault:
     def seal(self, db, purpose, value):
         nonce = secrets.token_bytes(12)
         plain = json.dumps(value, ensure_ascii=False).encode()
-        return nonce + self._cipher(db).encrypt(nonce, plain, ("b2:v1:" + purpose).encode())
+        return nonce + self.cipher(db).encrypt(nonce, plain, ("b2:v1:" + purpose).encode())
 
     def open(self, db, purpose, blob):
         try:
-            return json.loads(self._cipher(db).decrypt(blob[:12], blob[12:], ("b2:v1:" + purpose).encode()))
+            return json.loads(self.cipher(db).decrypt(blob[:12], blob[12:], ("b2:v1:" + purpose).encode()))
         except InvalidTag, ValueError:
             raise B2Error("b2.secret") from None
 
@@ -179,6 +168,17 @@ def add_bucket(db, account_id, name, label):
     return bucket_id
 
 
+def check_document_prefix(db, bucket, prefix):
+    targets = db.execute(
+        """SELECT t.prefix FROM storage_targets t JOIN b2_buckets b ON b.id=t.bucket_id
+           WHERE b.name=%s""",
+        (bucket,),
+    )
+    for row in targets:
+        a, b = prefix + "/", row[0] + "/"
+        require(not (a.startswith(b) or b.startswith(a)), "b2.overlap")
+
+
 def save_job(db, vault, values, current=None):
     require(not (values.keys() - (POLICY.keys() | {"id", "bucketId", "prefix", "password"})))
     job = {**POLICY, **(current or {}), **values}
@@ -191,6 +191,7 @@ def save_job(db, vault, values, current=None):
         require(all(current[key] == job[key] for key in ("id", "bucketId", "prefix")))
     bucket = db.execute("SELECT account_id,name FROM b2_buckets WHERE id=%s", (bucket_id,)).fetchone()
     require(bucket)
+    check_document_prefix(db, bucket["name"], prefix)
     others = jobs(db)
     require(current or len(others) < 64)
     for other in others:

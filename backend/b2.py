@@ -29,10 +29,6 @@ def setup(app, db, env):
     key = env.get("B2_MASTER_KEY_FILE") or str(Path(settings.data_dir) / "usage.b2.key")
     if not Path(key).is_absolute():
         raise ValueError("B2_MASTER_KEY_FILE must be an absolute path")
-    with transaction(db):
-        for statement in config.SCHEMA.split(";"):
-            if statement.strip():
-                db.execute(statement)
     vault = config.Vault(key)
     try:
         with transaction(db):

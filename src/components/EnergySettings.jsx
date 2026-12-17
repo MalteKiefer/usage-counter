@@ -3,7 +3,7 @@ import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmt, fmtWallDate, formatDecimalInput, parseDecimalInput } from '../lib/format.js';
 import { priceDate } from '../lib/energyCosts.js';
-import { isTankMeter, supportsUtilityTariff } from '../lib/meters.js';
+import { draftValues, tariffAmounts, tariffField, WASTEWATER_AMOUNTS } from '../lib/documents.js';
 import { unitsFor } from '../lib/units.js';
 import ContractDocument from './ContractDocument.jsx';
 import { confirm } from './ConfirmDialog.jsx';
@@ -11,11 +11,6 @@ import Icon from './Icon.jsx';
 import { MeterTile } from './MeterSettings.jsx';
 import { useSettingsDetail } from './SettingsDetail.jsx';
 import './EnergySettings.css';
-
-function tariffField(meter) {
-  if (meter.kind === 'gas' && !isTankMeter(meter)) return 'gasTariff';
-  return supportsUtilityTariff(meter) ? 'utilityTariff' : null;
-}
 
 function TariffRow({ meter, onSelect }) {
   const t = useT();
@@ -40,24 +35,12 @@ function TariffRow({ meter, onSelect }) {
   );
 }
 
-const GAS_AMOUNTS = ['pricePerKwh', 'annualBasePrice', 'calorificValue', 'conditionNumber'];
-const UTILITY_AMOUNTS = ['pricePerUnit', 'annualBasePrice'];
-const WASTEWATER_AMOUNTS = ['wastewaterPricePerM3', 'wastewaterAnnualBasePrice'];
-
-function draftValues(tariff, fields) {
-  return {
-    ...Object.fromEntries(fields.map((field) => [field, tariff?.[field] != null ? formatDecimalInput(tariff[field]) : ''])),
-    validFrom: tariff?.validFrom ?? '',
-  };
-}
-
 function TariffForm({ meter, field, onSave, stale }) {
   const t = useT();
   const helpId = useId();
   const gas = field === 'gasTariff';
   const unit = unitsFor(meter.kind, t).unit;
-  const fields = gas ? GAS_AMOUNTS : meter.kind === 'water'
-    ? [...UTILITY_AMOUNTS, ...WASTEWATER_AMOUNTS] : UTILITY_AMOUNTS;
+  const fields = tariffAmounts(meter);
   const existing = meter[field];
   const [manualDraft, setManualDraft] = useState(() => draftValues(existing, fields));
   const [imported, setImported] = useState(null);
@@ -178,7 +161,7 @@ function TariffForm({ meter, field, onSave, stale }) {
   );
 }
 
-export default function EnergySettings({ object, meters, preferredMeterId, onSave, stale }) {
+export default function EnergySettings({ object, meters, preferredMeterId, onSave, stale, onDocuments }) {
   const t = useT();
   const [meterId, setMeterId] = useState(preferredMeterId);
   const contractMeters = meters?.filter((item) => item.sub_of == null);
@@ -190,6 +173,12 @@ export default function EnergySettings({ object, meters, preferredMeterId, onSav
   if (!contractMeters?.length) return <p className="muted">{t('energy.noPrimaryMeter')}</p>;
   return (
     <section className="settings-energy" aria-label={t('energy.settingsTitle')}>
+      {meter && <div className="settings-heading">
+        <h3>{t(field ? 'energy.tariffTitle' : 'settingsPage.energy')}</h3>
+        <button type="button" className="settings-link" onClick={() => onDocuments(meter.id)}>
+          {t('settingsPage.documents')}<Icon name="ChevronRight" size={14} />
+        </button>
+      </div>}
       {!meter ? <div className="settings-directory">
         <h3 className="settings-heading">{t('energy.contractsFor', { name: object.name })}</h3>
         {contractMeters.map((item) => <TariffRow key={item.id} meter={item} onSelect={() => setMeterId(item.id)} />)}

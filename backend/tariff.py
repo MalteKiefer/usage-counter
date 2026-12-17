@@ -18,11 +18,12 @@ PRICE = re.compile(AMOUNT + r"\s*" + PRICE_UNIT)
 REVERSED = re.compile(PRICE_UNIT + r"\s*\)?\s*:?\s*" + AMOUNT + r"(?!\s+\d)")
 WASTE = re.compile("abwasser|schmutzwasser|kanalgebühr")
 SUPPLY = re.compile(
-    "arbeitspreis|verbrauchspreis|mengenpreis|trinkwasser|frischwasser|wasserpreis|kwh-preis|einheitspreis"
+    "arbeitspreis|verbrauchspreis|mengenpreis|trinkwasser|frischwasser|wasserpreis|kwh-preis|einheitspreis|einzelpreis"
 )
 BASE = re.compile("grundpreis|grundgebühr|bereitstellungspreis|zählergebühr")
 OTHER = re.compile(
-    r"\b(?:netto(?:preis)?|zzgl|abschlag|bonus|rabatt|niederschlagswasser|bisherig(?:e|er|en|es))\b|\bohne\s+(?:mwst|mehrwertsteuer|umsatzsteuer)"
+    r"\b(?:netto(?:preis)?|net|zzgl|abschlag|bonus|rabatt|discount|kumuliert|vorjahr|gutschrift|teilsumme|"
+    r"niederschlagswasser|bisherig(?:e|er|en|es))\b|\bohne\s+(?:mwst|mehrwertsteuer|umsatzsteuer)"
 )
 START = r"(?:gültig\s+ab|wirksam\s+ab|(?:liefer|vertrags|tarif)beginn)"
 DATE = re.compile(r"\b" + START + r"\s*:?\s*(\d{4}-\d\d-\d\d|\d{1,2}\.\s*\d{1,2}\.\s*\d{4})(?!\d)")
