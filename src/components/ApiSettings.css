@@ -1,53 +1,64 @@
 .api-settings,
 .api-manager,
-.api-settings section,
 .api-form,
 .api-secret,
-.api-info {
+.api-info,
+.api-dates,
+.access-settings {
   display: grid;
   min-width: 0;
-  gap: 1rem;
+  gap: 10px;
   overflow-wrap: anywhere;
 }
 
-.api-settings {
-  gap: 1.65rem;
+.api-settings,
+.access-settings {
+  gap: 24px;
 }
 
-.api-heading,
 .api-actions,
 .api-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.6rem 0.9rem;
+  gap: 8px;
 }
 
-.api-heading {
-  justify-content: space-between;
-}
-
-.api-docs,
-.api-form,
-.api-list li {
-  border-top: 1px solid var(--border);
-  padding-top: 1.1rem;
-}
-
-.api-settings .api-docs {
-  gap: 0.6rem;
+.api-docs a.settings-row,
+.access-settings .access-method,
+.access-account summary.settings-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 11px;
+  min-height: 60px;
+  text-decoration: none;
+  color: inherit;
 }
 
 .api-docs p {
-  max-width: 48rem;
+  margin-top: 12px;
+}
+
+.api-docs small,
+.access-settings small {
+  display: block;
+  margin-top: 2px;
+}
+
+.api-docs a > svg,
+.access-account summary > svg {
   color: var(--muted);
 }
 
-.api-settings a,
-.api-settings summary {
-  color: var(--accent);
-  font-weight: 600;
+.api-docs a:hover,
+.access-account summary:hover {
+  background: var(--mint);
+}
+
+.api-settings summary,
+.access-settings summary {
   cursor: pointer;
+  font-weight: 490;
 }
 
 .api-form fieldset {
@@ -58,56 +69,57 @@
 }
 
 .api-form legend {
-  margin-bottom: 0.65rem;
+  margin-bottom: 8px;
   padding: 0;
-  font-size: 1rem;
-  font-weight: 660;
+  font-weight: 570;
 }
 
 .api-form .api-scope {
-  margin-top: 1.35rem;
+  margin-top: 18px;
 }
 
-.api-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(9rem, 0.6fr) minmax(0, 1fr);
-  gap: 0.85rem;
-  margin-bottom: 0.7rem;
+.api-fields label,
+.access-grants label.settings-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-block: 9px;
 }
 
-.api-fields label {
-  display: grid;
-  min-width: 0;
-  font-size: 0.9rem;
-  font-weight: 580;
-  gap: 0.35rem;
+.api-fields label + label,
+.access-account + .access-account,
+.access-audit li + li,
+.api-list li + li {
+  border-top: 1px solid var(--border);
 }
 
-.api-fields input,
-.api-fields select {
-  font-weight: 430;
+.api-fields :is(input, select),
+.access-grants select {
+  width: min(230px, 55%);
 }
 
 .api-options {
   display: grid;
-  gap: 0.55rem 1rem;
+  gap: 4px 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .api-options label {
   display: flex;
   align-items: flex-start;
-  gap: 0.65rem;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-  background: var(--surface);
+  gap: 8px;
+  padding: 7px;
+  border-radius: 7px;
   cursor: pointer;
 }
 
+.api-options label:hover {
+  background: var(--mint);
+}
+
 .api-options label:has(:checked) {
-  border-color: var(--accent);
-  background: #eaf2e9;
+  background: var(--accent-soft);
 }
 
 .api-options label:has(:disabled) {
@@ -118,10 +130,10 @@
 
 .api-options input {
   flex: none;
-  width: 1.05rem;
-  height: 1.05rem;
+  width: 15px;
+  height: 15px;
   min-height: 0;
-  margin: 0.16rem 0 0;
+  margin: 2px 0 0;
   padding: 0;
   accent-color: var(--accent);
 }
@@ -129,36 +141,29 @@
 .api-options code {
   display: block;
   color: var(--muted);
-  font-size: 0.83rem;
+  font-size: 12px;
 }
 
 .api-form .muted {
-  font-size: 0.9rem;
-  margin-bottom: 0.5rem;
-}
-
-.api-secret {
-  gap: 0.7rem;
-  padding: clamp(0.9rem, 2.5vw, 1.4rem);
-  border-radius: 0.6rem;
-  background: #eaf2e9;
+  margin-bottom: 6px;
 }
 
 .api-secret textarea {
   width: 100%;
   min-width: 0;
-  min-height: 4.5rem;
+  min-height: 70px;
   color: var(--text);
   background: var(--surface);
-  font: 0.94rem/1.5 monospace;
-  border: 1px solid #b9c9bf;
-  border-radius: 0.4rem;
-  padding: 0.6rem;
+  font: 13px/1.5 monospace;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px;
   resize: vertical;
   word-break: break-all;
 }
 
-.api-list {
+.api-list,
+.access-audit {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -166,28 +171,26 @@
 
 .api-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 17rem auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.85rem 1.25rem;
-  padding-block: 1rem;
+  gap: 8px 14px;
+  padding-block: 12px;
 }
 
 .api-list button {
   justify-self: start;
-}
-
-.api-settings details .api-list {
-  margin-top: 0.6rem;
+  grid-area: 1 / 2 / span 2;
 }
 
 .api-info,
 .api-dates {
-  gap: 0.32rem;
+  gap: 3px;
 }
 
 .api-dates {
-  display: grid;
-  font-size: 0.86rem;
+  grid-column: 1;
+  max-width: 17rem;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -195,7 +198,7 @@
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
+  gap: 3px 8px;
 }
 
 .api-meta,
@@ -204,31 +207,34 @@
 }
 
 .api-meta {
-  gap: 0.25rem 0.85rem;
-  font-size: 0.875rem;
+  gap: 3px 10px;
+  font-size: 12px;
 }
 
-.api-meta code {
-  font-size: 0.83rem;
+.access-account summary.settings-row {
+  list-style: none;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 
-@media (max-width: 1000px) {
-  .api-list li {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .api-dates {
-    grid-column: 1;
-    max-width: 18rem;
-  }
-
-  .api-list button {
-    grid-area: 1 / 2 / span 2;
-  }
+.access-account summary::-webkit-details-marker {
+  display: none;
 }
 
-@media (max-width: 740px) {
-  .api-fields,
+.access-account[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.access-account .settings-actions,
+.access-grants {
+  margin-bottom: 12px;
+}
+
+.access-audit li {
+  padding-block: 10px;
+  font-size: 12px;
+}
+
+@media (max-width: 540px) {
   .api-options,
   .api-list li {
     grid-template-columns: minmax(0, 1fr);
@@ -236,5 +242,18 @@
 
   .api-list button {
     grid-area: auto;
+  }
+
+  .access-account summary.settings-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 9px;
+  }
+
+  .access-account summary > span:nth-child(3) {
+    grid-area: 2 / 2;
+  }
+
+  .access-account summary > svg {
+    grid-area: 1 / 3 / span 2;
   }
 }

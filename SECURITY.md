@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 5.0.0   | yes       |
+| 5.1.0   | yes       |
+| 5.0.x   | no        |
 | 4.x     | no        |
 
 Before upgrading from SQLite, follow the [migration and recovery guide](BACKUPS.md#upgrade-from-sqlite-43). Keep the original data volume and the credentials needed for recovery in independent secure storage.
@@ -41,6 +42,10 @@ The in-app water reading review checks administrator access before exposing find
 applying corrections. The command-line water reading migration opens the database read-only for preview. Applying a reviewed
 plan requires local database access and creates a verified private application archive before
 writing. Store that snapshot outside build inputs and protect it like the live database.
+
+Settings navigation and search use the same role checks. A direct link to a hidden section falls back to Appearance.
+The server continues to check authorization on each request. The browser stores only the display choice
+`compact` or `normal` in `usage-density`. This value is independent of account access and API credentials.
 
 ## PostgreSQL and API access
 

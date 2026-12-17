@@ -27,7 +27,7 @@ HANDOVER.md
 graphify-out/
 design-qa.md
 
-# The bundled Tabler assets are application files.
+# The bundled Tabler and Lucide assets are application files.
 !/public/icons/
 
 # Private backup jobs and disposable database copies

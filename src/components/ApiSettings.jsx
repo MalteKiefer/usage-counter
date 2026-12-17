@@ -3,6 +3,8 @@ import { ApiError, createToken, errorText, fetchTokens, revokeToken } from '../a
 import { useT } from '../i18n.js';
 import { fmtDateTime } from '../lib/format.js';
 import { tokenScopes } from '../lib/tokenScopes.js';
+import Icon from './Icon.jsx';
+import { useSettingsDetail } from './SettingsDetail.jsx';
 import { confirm } from './ConfirmDialog.jsx';
 import './ApiSettings.css';
 
@@ -21,6 +23,7 @@ function TokenForm({ available, objects, currentId, onCreated, onClose, stale })
   const [scopes, setScopes] = useState(available.includes('ledger:read') ? ['ledger:read'] : []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(null);
+  useSettingsDetail(t('api.new'), () => { if (!pending) onClose(); });
   const property = objects.find((object) => object.id === objectId);
   const { groups, allowed } = tokenScopes(available, property);
   const valid = name.trim() && scopes.length && scopes.every((scope) => allowed.includes(scope)) &&
@@ -52,7 +55,7 @@ function TokenForm({ available, objects, currentId, onCreated, onClose, stale })
 
   return <form className="api-form" onSubmit={submit} aria-busy={pending}>
     <fieldset disabled={pending || stale}>
-      <legend>{t('api.new')}</legend>
+      <legend className="visually-hidden">{t('api.new')}</legend>
       <div className="api-fields">
         <label>{t('api.name')}
           <input required autoFocus autoComplete="off" maxLength={80} value={name}
@@ -210,11 +213,11 @@ function TokenManager({ objects, currentId, stale }) {
   }
   const listProps = { now, objects, onRevoke: revoke, disabled: revoking || stale };
   return <section className="api-manager" aria-busy={revoking || (!data && !error)}>
-    <div className="api-heading">
-      <h2>{t('api.title')}</h2>
-      {data && !editing && !issued && <button type="button" className="primary" ref={start} disabled={revoking || stale}
-        onClick={() => { setEditing(true); setMessage(null); setError(null); }}>{t('api.new')}</button>}
-    </div>
+    {!editing && !issued && <div className="settings-heading">
+      <h3>{t('api.title')}</h3>
+      {data && <button type="button" className="ghost" ref={start} disabled={revoking || stale}
+        onClick={() => { setEditing(true); setMessage(null); setError(null); }}><Icon name="Plus" size={14} />{t('api.new')}</button>}
+    </div>}
     {!data && !error && <p role="status">{t('app.loading')}</p>}
     {error && <div className="banner error" role="alert">
       {error instanceof ApiError ? errorText(error, t) : t('api.loadFailed')}{' '}
@@ -242,14 +245,20 @@ export default function ApiSettings({ signedIn, objects, currentId, loading, sta
     {signedIn ? (objects
       ? <TokenManager objects={objects} currentId={currentId} stale={stale} />
       : loading && <p role="status">{t('app.loading')}</p>)
-      : <section><h2>{t('api.title')}</h2><p className="muted">{t('api.local')}</p></section>}
+      : <section><h3 className="settings-heading">{t('api.title')}</h3><p className="muted">{t('api.local')}</p></section>}
     <section className="api-docs">
-      <h2>{t('api.docs')}</h2>
-      <p>{signedIn && t('api.request') + ' '}{t('api.generation')}</p>
-      <div className="api-actions">
-        <a href="/docs" target="_blank" rel="noopener noreferrer">{t('api.swagger')}</a>
-        <a href="/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI (JSON)</a>
-      </div>
+      <h3 className="settings-heading">{t('api.docs')}</h3>
+      <a href="/docs" className="settings-row" target="_blank" rel="noopener noreferrer">
+        <span className="settings-tile"><Icon name="BookOpen" /></span>
+        <span>Swagger<small className="muted">{t('api.swagger')}</small></span>
+        <Icon name="ArrowUpRight" />
+      </a>
+      <a href="/openapi.json" className="settings-row" target="_blank" rel="noopener noreferrer">
+        <span className="settings-tile"><Icon name="FileJson" /></span>
+        <span>OpenAPI (JSON)<small className="muted">{t('api.schema')}</small></span>
+        <Icon name="ArrowUpRight" />
+      </a>
+      <p className="muted">{signedIn && t('api.request') + ' '}{t('api.generation')}</p>
     </section>
   </div>;
 }

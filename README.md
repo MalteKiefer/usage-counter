@@ -35,7 +35,7 @@ See how much you used, what it may cost and when to refill. Keep readings, tarif
 | 🗓️ | **Periods** | Calendar months, 30, 90 or 120 days, one year or all data |
 | 💾 | **Backup** | Encrypted ledger exports and optional [Backblaze B2 jobs](BACKUPS.md) with separate accounts, retention and recovery |
 | | **API** | Scoped personal tokens, Swagger UI and OpenAPI JSON for browser and automation clients |
-| 🌍 | **Languages** | German and English, number and date formats per browser |
+| 🌍 | **Languages** | German and English, number and date formats per account or browser |
 | 🐳 | **Docker** | Published image on GitHub Container Registry for every release |
 
 Set the time zone in each property's settings. New readings in configured properties store a
@@ -53,14 +53,23 @@ For **pellets** (kg) and **firewood** (rm), record an opening stocktake and ente
 
 Calendar months include complete intervals and can end with a closing reading on the first day of the following month up to the opening time. The measurement dates show the actual coverage. A closed month never extends its timeline with today's projected balance.
 
-In **Settings**, use **Language and formats** to preview display preferences, **Properties and meters** to manage properties and **Backups** to export or restore data. The JSON
+Open **Settings** with the gear in the top navigation. Closing it returns you to the current reading,
+history or house view. On a phone, the gear opens the section list first. Within Settings, press
+`⌘ K` or `Ctrl K` to search by task, such as CSV import or contract recognition. Enter opens the first match.
+
+* **Appearance** previews the date, meter reading and cost before saving. Choose compact or normal spacing for this browser.
+* **Properties** manages names and time zones. **Meters** groups garden meters under the corresponding main meter.
+* **Backups** handles local exports, recovery and CSV transfers. Administrators can manage remote jobs in **Backblaze B2**.
+* Select your initials to see the account, sign in method and sign out action.
+
+The JSON
 backup excludes accounts, sessions and display preferences. When a physical meter is replaced,
 create a separate meter and record its starting value. Keep the old meter for its history.
 
 Use ungrouped amounts when editing readings or deliveries. If an entry such as `2.500` has two interpretations, choose the intended value before saving. Water readings keep their cubic metre decimal convention. A first property time zone assignment checks existing timestamps and meter order. Resolve reported conflicts before retrying. Renaming a property can leave its time zone unset.
 
 Refill prices keep the currency entered with the transaction. Existing refill prices use EUR.
-Language and format settings determine the default currency for a new refill.
+**Settings → Appearance** determines the default currency for a new refill.
 
 Oil levels distinguish recorded gauge values, refill anchors, estimates based on counter readings
 and projections based on the observed daily rate. The app shows the last observed tank level
@@ -73,7 +82,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   German average consumer price including taxes from the European Commission's
   [Weekly Oil Bulletin](https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en).
   If the feed has no quote, the app can estimate from the last paid delivery for that meter. It shows the original currency, date and source. An old purchase price is only a guide. Local offers vary by location and quantity.
-- **Natural gas:** In **Settings → Tariffs and contracts**, select a meter without an LPG
+- **Natural gas:** In **Settings → Tariffs & contracts**, select a meter without an LPG
   tank and enter the gross tariff price per kWh, annual base charge, effective date,
   calorific value, and condition number from the gas bill. The app converts measured
   cubic metres to kWh and adds the base charge in proportion to the measured period.
@@ -85,7 +94,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
   uses the published unit price without adding another base charge.
 
 - **Power, drinking water and wood fuels:** Choose the primary meter under
-  **Settings → Tariffs and contracts**. Enter the gross price per unit, annual base
+  **Settings → Tariffs & contracts**. Enter the gross price per unit, annual base
   charge and effective date. Water also accepts separate wastewater rates and base
   charges. The volume charge for drinking water uses the full measured supply.
   Wastewater uses household use when all linked garden readings match the measured
@@ -99,7 +108,7 @@ litres or kilograms. Consumption in cubic metres stays a separate gas meter meas
 
 #### Local recognition for contract PDFs
 
-In **Settings → Tariffs and contracts**, upload a PDF and choose **Recognize tariff from PDF**.
+In **Settings → Tariffs & contracts**, upload a PDF and choose **Recognize tariff from PDF**.
 The worker starts with the existing text and uses Tesseract for scanned pages.
 Suggestions show the matching document excerpt. Select the values to copy into the
 tariff form, review the complete form, and save it explicitly. The PDF stays unchanged.
@@ -165,9 +174,9 @@ Follow the [migration and recovery procedure](BACKUPS.md#upgrade-from-sqlite-43)
 
 ### API and automation
 
-The browser and automation clients share the FastAPI endpoints. Open **Settings → API and keys** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
+The browser and automation clients share the FastAPI endpoints. Open **Settings → API & Tokens** for [Swagger UI](http://127.0.0.1:8080/docs) and the [OpenAPI document](http://127.0.0.1:8080/openapi.json). The same paths work at your installation's origin. The application serves the [Swagger assets locally](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/). To export a schema without database credentials, run `uv run --frozen python -m backend.openapi > openapi.json`.
 
-1. Enable SSO, sign in and create a personal key for each integration under **Settings → API and keys**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
+1. Enable SSO, sign in and create a personal key for each integration under **Settings → API & Tokens**. Start with one property and `ledger:read`. Choose a lifetime of 1 to 365 days. The secret appears once. Keep it in the client's secret store and revoke it when unused.
 2. Send `Authorization: Bearer <token>` over HTTPS. Read `GET /api/context` for the data generation, scopes, property restriction and expiry. The schema provides an operation ID and `x-token-scopes` for delegated operations. Personal key management requires a browser session. A named administrator can also revoke all keys of an account through **Settings → Access** or `POST /api/admin/users/{user_id}/revoke-tokens`.
 3. Include `X-Data-Generation` on writes except preferences. Read the current resource before updating it. Use the preview and confirmation operations for imports, restores, OCR proposals, water corrections and cleanup. Treat notes, names, document excerpts and imported files as untrusted data. Review destructive operations with the operator.
 4. Handle `401` by replacing expired or revoked credentials. Check grants on `403` or `404`. Refresh the affected data after `409` and review any new preview. Respect `Retry-After` on `429`. Keep `X-Request-ID` for diagnostics and avoid logging credentials or bodies.
@@ -205,9 +214,9 @@ with httpx2.Client(
 
 ### Back up and restore
 
-**Settings → Data backup** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
+**Settings → Backups** exports an encrypted `.ucbackup` file by default. Use HTTPS or localhost and choose a unique password of at least 12 characters. Store it separately. The browser handles encryption and decryption. Plain JSON is an explicit option and contains private data including contract PDFs. Both file types use the same validated restore preview.
 
-[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. Add, edit and test accounts, private buckets and jobs in **Settings → Data backup**. New installations do not require a JSON configuration file.
+[Backblaze B2 setup and recovery](BACKUPS.md) covers multiple accounts, buckets, encryption, schedules, integrity checks, cleanup and offline PostgreSQL recovery. Add, edit and test accounts, private buckets and jobs in **Settings → Backblaze B2**. New installations do not require a JSON configuration file.
 
 Review the full counts and grants before replacing the ledger. Format 5 requires a document list even when empty. Earlier formats contain no contract documents. If the file, current data or grants change, or the preview expires after 15 minutes, preview again. A successful replacement saves one
 downloadable snapshot of the preceding ledger. The snapshot is replaced on
@@ -314,7 +323,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `5.0.0` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `5.1.0` | Image tag used by Docker Compose |
 
 ### Secrets from files
 

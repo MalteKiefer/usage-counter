@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { errorText, fetchB2Buckets, removeB2Entry, saveB2Entry, testB2Entry } from '../api.js';
 import { useT } from '../i18n.js';
 import { confirm } from './ConfirmDialog.jsx';
+import BackupRow from './BackupRow.jsx';
+import Icon from './Icon.jsx';
+import { useSettingsDetail } from './SettingsDetail.jsx';
 
-const resources = ['accounts', 'buckets', 'jobs'];
+const resources = ['jobs', 'buckets', 'accounts'];
 const retention = { keepLast: 7, keepDaily: 7, keepWeekly: 4, keepMonthly: 12 };
 
 function AccountFields({ item }) {
@@ -107,22 +110,24 @@ function JobFields({ item, accounts, buckets }) {
   </>;
 }
 
-export default function B2Settings({ status, disabled, setBusy, refresh, renderJob, hint }) {
+export default function B2Settings({ status, disabled, busy, setBusy, refresh, renderJob }) {
   const t = useT();
-  const [section, setSection] = useState(null);
-  const [editing, setEditing] = useState(null);
+  const [editor, setEditor] = useState(null);
+  const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const resource = section ?? (resources.find((key) => !status[key].length) || 'jobs');
-  const canAdd = resource === 'accounts' || (resource === 'buckets' ? status.accounts.length : status.buckets.length) > 0;
-  const title = (item) => item?.id ? t('b2.edit.' + resource) : t('b2.add.' + resource);
+  const resource = editor?.resource;
+  const editing = editor?.item;
 
-  function change(item, tab = resource) {
-    setSection(tab);
-    setEditing(item);
+  function change(next) {
+    setEditor(next);
+    setDirty(false);
     setNotice('');
     setError('');
   }
+
+  useSettingsDetail(editing ? t((editing.id ? 'b2.edit.' : 'b2.add.') + resource) : null,
+    () => { if (!busy) change(null); });
 
   async function run(task) {
     if (disabled) return;
@@ -139,8 +144,15 @@ export default function B2Settings({ status, disabled, setBusy, refresh, renderJ
     }
   }
 
+  function checkChanges(form) {
+    // Existing entries have only inputs. Keep credentials out of React state.
+    setDirty([...form.querySelectorAll('input')].some((input) =>
+      input.type === 'checkbox' ? input.checked !== input.defaultChecked : input.value !== input.defaultValue));
+  }
+
   async function submit(event) {
     event.preventDefault();
+    if (disabled || (editing.id && !dirty)) return;
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
     if (resource === 'accounts') {
@@ -167,70 +179,89 @@ export default function B2Settings({ status, disabled, setBusy, refresh, renderJ
     await run(async () => {
       try {
         await saveB2Entry(resource, editing.id, values);
-        change(null, editing.id ? resource : null);
-        setNotice(t(!editing.id && resource === 'jobs' ? 'b2.jobSaved' : 'b2.saved'));
       } finally {
         for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
+        if (editing.id) checkChanges(form);
       }
+      change(null);
+      setNotice(t(!editing.id && resource === 'jobs' ? 'b2.jobSaved' : 'b2.saved'));
     });
   }
 
-  async function remove(item) {
+  async function remove(kind, item) {
     const name = item.name ?? item.id;
     if (!await confirm(t('b2.confirm.remove', { name }), {
       title: t('b2.remove'), confirmLabel: t('b2.remove'), destructive: true,
     })) return;
     await run(async () => {
-      await removeB2Entry(resource, item.id);
+      await removeB2Entry(kind, item.id);
       setNotice(t('b2.removed'));
     });
   }
 
-  function controls(item) {
+  function controls(kind, item) {
     return <>
-      {resource !== 'jobs' && <button className="ghost" type="button" disabled={disabled}
+      {kind !== 'jobs' && <button className="ghost" type="button" disabled={disabled}
         onClick={() => run(async () => {
-          await testB2Entry(resource, item.id);
+          await testB2Entry(kind, item.id);
           setNotice(t('b2.verified', { name: item.name }));
         })}>{t('b2.test')}</button>}
-      <button className="ghost" type="button" disabled={disabled} onClick={() => change(item)}>{t('b2.edit')}</button>
+      <button className="ghost" type="button" disabled={disabled} onClick={() => change({ resource: kind, item })}>{t('b2.edit')}</button>
       <button className="ghost danger-text" type="button" disabled={disabled}
-        onClick={() => remove(item)}>{t('b2.remove')}</button>
+        onClick={() => remove(kind, item)}>{t('b2.remove')}</button>
     </>;
   }
 
-  return <>
-    <div className="b2-heading">
-      <div className="inline">
-        {resources.map((key) => <button key={key} type="button" disabled={disabled} aria-pressed={key === resource}
-          className={key === resource ? 'primary' : 'ghost'} onClick={() => change(null, key)}>
-          {t('b2.' + key)} ({status[key].length})
-        </button>)}
+  function group(kind) {
+    // Surface the next setup step only once its prerequisite exists.
+    if (kind === 'jobs' && !status.buckets.length) return null;
+    if (kind === 'buckets' && !status.accounts.length) return null;
+    const entries = status[kind];
+    const first = entries.length === 0;
+    return <section className="b2-group" key={kind}>
+      <div className="settings-heading">
+        <h3>{t('b2.' + kind)}</h3>
+        <button className={first || kind === 'jobs' ? 'primary' : 'ghost'} type="button" disabled={disabled}
+          onClick={() => change({ resource: kind, item: {} })}>
+          <Icon name="Plus" size={14} />{t('b2.add.' + kind)}
+        </button>
       </div>
-      {!editing && canAdd && <button className="ghost" type="button" disabled={disabled}
-        onClick={() => change({})}>{title()}</button>}
-    </div>
-    {!editing && <p className="muted small">{resource === 'jobs' && status.jobs.length ? hint : t('b2.intro.' + resource)}</p>}
+      {first && <p className="muted">{t('b2.intro.' + kind)}</p>}
+      {entries.map((item) => kind === 'jobs' ? renderJob(item, controls(kind, item))
+        : <details key={item.id} className="backup-choice">
+          <BackupRow icon={kind === 'accounts' ? 'KeyRound' : 'HardDrive'} title={item.label ?? item.name}
+            description={item.region ?? [status.accounts.find((account) => account.id === item.accountId)?.name,
+              item.name].filter(Boolean).join(' · ')} />
+          <div className="inline b2-actions">{controls(kind, item)}</div>
+        </details>)}
+    </section>;
+  }
+
+  return <>
     {notice && <p role="status" className="banner">{notice}</p>}
-    {editing ? <form className="b2-editor" onSubmit={submit} autoComplete="off">
-      <h4>{title(editing)}</h4>
+    {editing ? <form className="b2-editor" onSubmit={submit} autoComplete="off"
+      onChange={(event) => { if (editing.id) checkChanges(event.currentTarget); }}>
       <fieldset disabled={disabled}>
         {resource === 'accounts' ? <AccountFields item={editing} />
           : resource === 'buckets' ? <BucketFields item={editing} accounts={status.accounts} run={run} />
             : <JobFields item={editing} accounts={status.accounts} buckets={status.buckets} />}
       </fieldset>
-      <div className="inline">
-        <button type="submit" className="primary" disabled={disabled}>{t('common.save')}</button>
-        <button type="button" className="ghost" disabled={disabled} onClick={() => change(null)}>{t('common.cancel')}</button>
+      <div className="inline b2-form-actions">
+        <button type="button" className="ghost" disabled={busy} onClick={() => change(null)}>{t('common.cancel')}</button>
+        {(!editing.id || dirty) && <button type="submit" className="primary" disabled={disabled}>{t('common.save')}</button>}
       </div>
-    </form> : status[resource].map((item) => resource === 'jobs' ? renderJob(item, controls(item))
-      : <div className="b2-heading b2-row" key={item.id}>
-        <div>
-          <strong>{item.label ?? item.name}</strong>
-          <p className="muted small">{item.region ?? [status.accounts.find((account) => account.id === item.accountId)?.name, item.name].join(' · ')}</p>
-        </div>
-        <div className="inline">{controls(item)}</div>
-      </div>)}
+    </form> : <>
+      <div className="b2-heading">
+        <p className="muted">{t('b2.overview')}</p>
+        <button type="button" aria-label={t('b2.refresh')} title={t('b2.refresh')}
+          className="icon" disabled={busy} onClick={refresh}><Icon name="RefreshCw" /></button>
+      </div>
+      {resources.map(group)}
+      <details className="b2-scope">
+        <summary>{t('b2.contents')}</summary>
+        <p className="muted">{t('b2.scope')}</p>
+      </details>
+    </>}
     {error && <p role="alert" className="banner error">{error}</p>}
   </>;
 }

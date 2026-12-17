@@ -85,7 +85,7 @@ export default function WaterMigration({ report, error, onRefresh, onHistory, st
           {report.issues.map((issue) => {
             const proposal = proposals.get(issue.id);
             return (
-              <li key={issue.id} className="card">
+              <li key={issue.id}>
                 <h3>{issue.objectName} / {issue.meterName}</h3>
                 <p className="muted">{reviewDate(issue.readAt, issue.timeZone)} · {t('waterMigration.stored', { value: fmt(issue.value, 20) })}</p>
                 <p>{issue.reasons.map((reason) => t(`waterMigration.reason.${reason}`)).join(' · ')}</p>

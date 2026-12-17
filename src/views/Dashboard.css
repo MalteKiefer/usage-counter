@@ -211,24 +211,7 @@
 
 .dashboard-meters .tabs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.85rem), 1fr));
-  border-radius: 0.65rem;
-  background: var(--mint);
-  padding: 0.25rem;
-}
-
-.dashboard-meters .tabs button {
-  border: 0;
-  min-height: 2.45rem;
-  padding: 0.35rem;
-  font-size: 0.9rem;
-  font-weight: 560;
-}
-
-.dashboard-meters .tabs button:not(.active) {
-  background: transparent;
-}
-
-.dashboard-meters .tabs button:not(.active):hover {
-  background: var(--mint);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  justify-self: start;
+  width: min(100%, 28rem);
 }

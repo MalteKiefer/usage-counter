@@ -1,11 +1,44 @@
 import { useId, useState } from 'react';
 import { errorText } from '../api.js';
 import { useT } from '../i18n.js';
-import { formatDecimalInput, parseDecimalInput } from '../lib/format.js';
+import { fmt, fmtWallDate, formatDecimalInput, parseDecimalInput } from '../lib/format.js';
+import { priceDate } from '../lib/energyCosts.js';
 import { isTankMeter, supportsUtilityTariff } from '../lib/meters.js';
 import { unitsFor } from '../lib/units.js';
 import ContractDocument from './ContractDocument.jsx';
 import { confirm } from './ConfirmDialog.jsx';
+import Icon from './Icon.jsx';
+import { MeterTile } from './MeterSettings.jsx';
+import { useSettingsDetail } from './SettingsDetail.jsx';
+import './EnergySettings.css';
+
+function tariffField(meter) {
+  if (meter.kind === 'gas' && !isTankMeter(meter)) return 'gasTariff';
+  return supportsUtilityTariff(meter) ? 'utilityTariff' : null;
+}
+
+function TariffRow({ meter, onSelect }) {
+  const t = useT();
+  const field = tariffField(meter);
+  const tariff = field && meter[field];
+  const date = tariff && priceDate(tariff.validFrom);
+  const rate = tariff && fmt(tariff.pricePerKwh ?? tariff.pricePerUnit, 5, 2);
+  const unit = field === 'gasTariff' ? 'kWh' : unitsFor(meter.kind, t).unit;
+  return (
+    <button className="settings-row directory-row" type="button" onClick={onSelect}>
+      <MeterTile meter={meter} />
+      <span className="directory-label">
+        {meter.name}
+        <small className="muted">{date != null
+          ? t('energy.since', { date: fmtWallDate(date) }) : t(`kind.${meter.kind}`)}</small>
+      </span>
+      <span className="directory-value">{tariff
+        ? <>{rate}{tariff.wastewaterPricePerM3 > 0 && ` + ${fmt(tariff.wastewaterPricePerM3, 5, 2)}`} €/{unit}</>
+        : t(field ? 'energy.addTariff' : 'contracts.title')}</span>
+      <Icon name="ChevronRight" size={15} />
+    </button>
+  );
+}
 
 const GAS_AMOUNTS = ['pricePerKwh', 'annualBasePrice', 'calorificValue', 'conditionNumber'];
 const UTILITY_AMOUNTS = ['pricePerUnit', 'annualBasePrice'];
@@ -37,7 +70,10 @@ function TariffForm({ meter, field, onSave, stale }) {
   const valid = values.every(Number.isFinite) && (!gas || (values[2] > 0 && values[3] > 0)) && Boolean(draft.validFrom);
   const changed = fields.some((name, index) => existing?.[name] !== values[index]) ||
     existing?.validFrom !== draft.validFrom;
-  const ocrFields = [...fields, 'validFrom'].map((name) => ({ name, label: t(`energy.${name}`, { unit }) }));
+  const dirty = existing ? changed : Object.values(draft).some((value) => value !== '');
+  const ocrFields = [...fields, 'validFrom'].map((name) => ({
+    name, label: t(meter.kind === 'water' && name === 'pricePerUnit' ? 'energy.drinkingPrice' : `energy.${name}`, { unit }),
+  }));
 
   function clearSuggestions() {
     setImported(null);
@@ -102,62 +138,65 @@ function TariffForm({ meter, field, onSave, stale }) {
     if (accepted) await save(null);
   }
 
+  function reset() {
+    setManualDraft(draftValues(existing, fields));
+    setError(null);
+    clearSuggestions();
+  }
+
   return (
     <>
-      <ContractDocument key={documentKey} meterId={meter.id} stale={stale} disabled={saving}
-        ocrFields={ocrFields} onUseOcr={importSuggestions} onDocumentChanged={clearSuggestions} />
       <form className="energy-tariff-form" onSubmit={submit} aria-busy={saving} aria-describedby={helpId}>
         <fieldset disabled={saving || stale}>
           <legend className="visually-hidden">{t('energy.tariffTitle')}</legend>
-          {fields.map((name) => (
-            <label key={name} className="settings-field">
-              <span>{t(`energy.${name}`, { unit })}</span>
-              <input inputMode="decimal" required={!WASTEWATER_AMOUNTS.includes(name)} value={draft[name]} onChange={(event) => change(name, event.target.value)} />
+          {ocrFields.map(({ name, label }) => (
+            <label key={name} className="settings-row tariff-field">
+              <span>{label}</span>
+              <input {...(name === 'validFrom' ? { type: 'date' } : { inputMode: 'decimal' })}
+                required={!WASTEWATER_AMOUNTS.includes(name)} value={draft[name]} onChange={(event) => change(name, event.target.value)} />
             </label>
           ))}
-          <label className="settings-field">
-            <span>{t('energy.validFrom')}</span>
-            <input type="date" required value={draft.validFrom} onChange={(event) => change('validFrom', event.target.value)} />
-          </label>
         </fieldset>
         <p id={helpId} className="muted">{t(gas ? 'energy.tariffHint' : meter.kind === 'water' ? 'energy.waterHint' : 'energy.utilityHint')}</p>
-        <p className="muted">{t('energy.historyHint')}</p>
-        <div className="settings-actions">
-          <button type="submit" className="primary" disabled={!valid || !changed || saving || stale}>{t('settingsPage.save')}</button>
-          {existing && <button type="button" className="ghost" onClick={remove} disabled={saving || stale}>{t('energy.removeTariff')}</button>}
-          {imported && <button type="button" className="ghost" onClick={clearSuggestions} disabled={saving || stale}>{t('ocr.undo')}</button>}
-          {result && <span className="settings-success" role="status">{t(result)}</span>}
-        </div>
+        {result && <p className="settings-success" role="status">{t(result)}</p>}
         {error && <p className="banner error" role="alert">{errorText(error, t)}</p>}
+        {(dirty || imported) && <>
+          <p className="muted">{t('energy.historyHint')}</p>
+          <div className="settings-actions tariff-actions">
+            {imported && <button type="button" className="ghost" onClick={clearSuggestions} disabled={saving || stale}>{t('ocr.undo')}</button>}
+            <button type="button" className="settings-link" onClick={reset} disabled={saving}>{t('settingsPage.reset')}</button>
+            <button type="submit" className="primary" disabled={!valid || !changed || saving || stale}>{t('object.save')}</button>
+          </div>
+        </>}
       </form>
+      <ContractDocument key={documentKey} meterId={meter.id} stale={stale} disabled={saving}
+        ocrFields={ocrFields} onUseOcr={importSuggestions} onDocumentChanged={clearSuggestions} />
+      {existing && <button type="button" className="ghost danger-text" onClick={remove} disabled={saving || stale}>
+        {t('energy.removeTariff')}
+      </button>}
     </>
   );
 }
 
 export default function EnergySettings({ object, meters, preferredMeterId, onSave, stale }) {
   const t = useT();
-  const headingId = useId();
   const [meterId, setMeterId] = useState(preferredMeterId);
   const contractMeters = meters?.filter((item) => item.sub_of == null);
-  const meter = contractMeters?.find(({ id }) => id === meterId) ?? contractMeters?.[0];
-  const tariffField = meter && (meter.kind === 'gas' && !isTankMeter(meter) ? 'gasTariff'
-    : supportsUtilityTariff(meter) ? 'utilityTariff' : null);
+  const meter = contractMeters?.find(({ id }) => id === meterId);
+  const field = meter && tariffField(meter);
+  useSettingsDetail(meter?.name ?? null, () => setMeterId(null));
+
+  if (object && !meters) return <p className="muted" role="status">{t('app.loading')}</p>;
+  if (!contractMeters?.length) return <p className="muted">{t('energy.noPrimaryMeter')}</p>;
   return (
-    <section className="settings-energy" aria-labelledby={headingId}>
-      <h2 id={headingId}>{t('energy.settingsTitle')}</h2>
-      {object && !meters ? <p className="muted" role="status">{t('app.loading')}</p> : meter ? (
-        <>
-          <label className="settings-field">
-            <span>{t('nav.meter')}</span>
-            <select value={meter.id} onChange={(event) => setMeterId(Number(event.target.value))}>
-              {contractMeters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          {tariffField
-            ? <TariffForm key={meter.id + '-tariff'} meter={meter} field={tariffField} stale={stale} onSave={onSave} />
-            : <ContractDocument key={meter.id + '-document'} meterId={meter.id} stale={stale} />}
-        </>
-      ) : <p className="muted">{t('energy.noPrimaryMeter')}</p>}
+    <section className="settings-energy" aria-label={t('energy.settingsTitle')}>
+      {!meter ? <div className="settings-directory">
+        <h3 className="settings-heading">{t('energy.contractsFor', { name: object.name })}</h3>
+        {contractMeters.map((item) => <TariffRow key={item.id} meter={item} onSelect={() => setMeterId(item.id)} />)}
+        <p className="muted">{t('energy.selectMeter')}</p>
+      </div> : field
+        ? <TariffForm key={meter.id} meter={meter} field={field} stale={stale} onSave={onSave} />
+        : <ContractDocument key={meter.id} meterId={meter.id} stale={stale} />}
     </section>
   );
 }

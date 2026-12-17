@@ -1,0 +1,79 @@
+.energy-tariff-form,
+.settings-contract,
+.contract-ocr,
+.contract-ocr-suggestions {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.energy-tariff-form fieldset,
+.contract-ocr-suggestions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.energy-tariff-form .tariff-field input {
+  flex: none;
+  width: min(205px, 46%);
+}
+
+.energy-tariff-form .tariff-actions {
+  justify-content: flex-end;
+}
+
+.settings-contract:not(:first-child),
+.settings-energy > .danger-text {
+  margin-top: 24px;
+}
+
+.settings-contract .contract-file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 11px;
+  padding-block: 4px;
+}
+
+.contract-ocr {
+  margin-top: 4px;
+  justify-items: start;
+}
+
+.contract-ocr-suggestions {
+  width: 100%;
+}
+
+.contract-ocr-suggestions legend {
+  margin-bottom: 5px;
+  padding: 0;
+  font-weight: 560;
+}
+
+.contract-ocr-suggestions button {
+  justify-self: start;
+}
+
+.contract-ocr-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.contract-ocr-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.contract-ocr-choice small {
+  display: block;
+  overflow-wrap: anywhere;
+}
