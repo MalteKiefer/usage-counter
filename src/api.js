@@ -162,6 +162,28 @@ export const runB2Job = (id, action, body = {}) => request(
   action === 'restore' ? (res) => res.text() : undefined,
 );
 
+const storageRoute = (id) => '/api/admin/storage' + (id ? '/' + encodeURIComponent(id) : '');
+export const fetchStorage = (signal) => request(storageRoute(), { signal });
+export const saveStorage = (id, fields) => request(storageRoute(id), json(id ? 'PUT' : 'POST', fields));
+export const testStorage = (id) => request(storageRoute(id) + '/test', json('POST', {}));
+
+const documentList = (id) => `/api/meters/${id}/documents`;
+const documentRoute = (id, path) => `/api/documents/${encodeURIComponent(id)}/${path}`;
+export const fetchDocuments = (meterId, signal) => request(documentList(meterId), { signal });
+export const uploadDocument = (meterId, file, kind, storageId) => {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('kind', kind);
+  if (storageId) body.append('storageId', storageId);
+  return request(documentList(meterId), { method: 'POST', body });
+};
+export const storeDocument = (id, storageId) => request(documentRoute(id, 'store'), json('POST', { storageId }));
+export const fetchDocument = (id, remote) => request(documentRoute(id, remote ? 'file?source=remote' : 'file'),
+  undefined, (res) => res.blob());
+export const fetchDocumentOcr = (id, signal) => request(documentRoute(id, 'ocr'), { signal });
+export const startDocumentOcr = (id) => request(documentRoute(id, 'ocr'), json('POST', {}));
+export const applyDocument = (id, fields) => request(documentRoute(id, 'apply'), json('POST', fields));
+
 export const fetchAccess = (before) => request('/api/admin/access' + (before ? '?before=' + before : ''));
 export const revokeAccountTokens = (id) => request(`/api/admin/users/${id}/revoke-tokens`, { method: 'POST' });
 export const revokeSessions = (id) => request(`/api/admin/users/${id}/revoke-sessions`, { method: 'POST' });

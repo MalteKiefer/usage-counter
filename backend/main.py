@@ -16,7 +16,22 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from . import access, auth, b2, backup, contracts, energy, ledger, ocr_queue, reading_import, rules, tokens, water
+from . import (
+    access,
+    auth,
+    b2,
+    backup,
+    contracts,
+    documents,
+    energy,
+    ledger,
+    ocr_queue,
+    reading_import,
+    rules,
+    storage_targets,
+    tokens,
+    water,
+)
 from .core import ApiError
 from .db import connect, database_url, initialize
 from .gateway import Gateway, problem
@@ -178,6 +193,9 @@ def _docs(app):
                 if required:
                     op["security"].insert(0, {"ApiToken": []})
                     op["x-token-scopes"] = [] if required == "identity" else [required]
+                    if path == "/api/documents/{id}/apply":
+                        op["x-token-scopes"].append("ledger:write")
+                        required += " and ledger:write"
                 if path == "/api/session":
                     op["security"].append({})
                 title = (
@@ -306,7 +324,20 @@ before confirming them. Never retry a stale replacement without a new preview.""
     async def http_error(request, exc):
         return problem(ApiError(exc.status_code, "not_found" if exc.status_code == 404 else "request.invalid"))
 
-    for group in (auth, access, tokens, ledger, reading_import, backup, b2, water, contracts, energy):
+    for group in (
+        auth,
+        access,
+        tokens,
+        ledger,
+        reading_import,
+        backup,
+        b2,
+        water,
+        contracts,
+        documents,
+        storage_targets,
+        energy,
+    ):
         app.include_router(group.router)
     _docs(app)
 

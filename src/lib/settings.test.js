@@ -16,6 +16,10 @@ test('search and navigation only expose the current role’s settings', () => {
   assert.deepEqual(filterSettings(anonymous, 'Profil', de), []);
   assert.deepEqual(filterSettings(reader, '', de), ['appearance', 'objects', 'meters', 'api', 'account']);
   assert.deepEqual(filterSettings(reader, 'Vertrag', de), []);
+  assert.deepEqual(filterSettings(reader, 'Rechnung', de), []);
+  assert.deepEqual(filterSettings(anonymous, 'Rechnung', de), ['documents']);
+  assert.deepEqual(filterSettings(anonymous, 'WebDAV', de), []);
+  assert.deepEqual(filterSettings(admin, 'WebDAV', de), ['storage']);
 });
 
 test('settings search matches several localized terms, including unaccented names', () => {

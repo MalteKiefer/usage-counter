@@ -1,0 +1,59 @@
+.document-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.document-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.document-file,
+.document-price {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.document-file h3 {
+  margin-bottom: 4px;
+}
+
+.document-form,
+.document-form fieldset + fieldset {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.document-form fieldset {
+  align-items: start;
+}
+
+.document-file button,
+.document-form .primary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.document-form .quantity-field {
+  min-width: 0;
+}
+
+.document-price {
+  color: var(--muted);
+}
+
+.document-price strong {
+  color: var(--accent);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@container settings (max-width: 350px) {
+  .document-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

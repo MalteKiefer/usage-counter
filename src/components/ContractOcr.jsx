@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { errorText, fetchContractOcr, startContractOcr } from '../api.js';
+import { errorText, fetchContractOcr, fetchDocumentOcr, startContractOcr, startDocumentOcr } from '../api.js';
 import { useT } from '../i18n.js';
 import { fmtWallDate, formatDecimalInput } from '../lib/format.js';
 
 const POLL_DELAY_MS = 2500;
 
 function candidateValue(name, value) {
-  if (name !== 'validFrom') return Number.isFinite(value) ? formatDecimalInput(value) : null;
+  if (['provider', 'currency'].includes(name)) return typeof value === 'string' ? value : null;
+  if (!['validFrom', 'invoiceDate', 'deliveryDate'].includes(name)) return Number.isFinite(value) ? formatDecimalInput(value) : null;
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const day = Date.parse(value + 'T00:00:00Z');
   return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value ? fmtWallDate(day) : null;
@@ -15,17 +16,19 @@ function candidateValue(name, value) {
 function OcrSuggestions({ result, fields, disabled, onUse }) {
   const t = useT();
   const [selected, setSelected] = useState([]);
-  const candidates = fields.flatMap(({ name, label }) => {
+  const candidates = fields.flatMap(({ name, label, reference }) => {
     const candidate = result.suggestions?.[name];
     const value = candidateValue(name, candidate?.value);
     if (value === null || typeof candidate?.excerpt !== 'string') return [];
-    return [{ name, label, value, candidate }];
+    const currency = ['total', 'unitPrice'].includes(name) ? result.suggestions?.currency?.value : null;
+    return [{ name, label, value, candidate, reference, currency }];
   });
 
   function useSelection() {
     const values = Object.fromEntries(candidates
       .filter(({ name }) => selected.includes(name))
       .map(({ name, candidate }) => [name, candidate.value]));
+    if ('total' in values && result.suggestions.currency) values.currency = result.suggestions.currency.value;
     onUse(values, result.revision);
     setSelected([]);
   }
@@ -37,14 +40,16 @@ function OcrSuggestions({ result, fields, disabled, onUse }) {
     <fieldset className="contract-ocr-suggestions" disabled={disabled}>
       <legend>{t('ocr.suggestions')}</legend>
       <p className="muted">{t('ocr.review')}</p>
-      {candidates.map(({ name, label, value, candidate }) => (
+      {candidates.map(({ name, label, value, candidate, reference, currency }) => reference ? (
+        <p key={name}>{label} · <strong>{value} {currency}</strong> <small>{candidate.excerpt}</small></p>
+      ) : (
         <label className="contract-ocr-choice" key={name}>
           <input type="checkbox" checked={selected.includes(name)} onChange={(event) => {
             const checked = event.target.checked;
             setSelected((previous) => checked ? [...previous, name] : previous.filter((field) => field !== name));
           }} />
           <span>
-            <strong>{label} · {value}</strong>
+            <strong>{label} · {value} {currency}</strong>
             <small className="muted">{candidate.excerpt}</small>
           </span>
         </label>
@@ -56,7 +61,7 @@ function OcrSuggestions({ result, fields, disabled, onUse }) {
   );
 }
 
-export default function ContractOcr({ meterId, fields, stale, disabled, onUse }) {
+export default function ContractOcr({ meterId, documentId, fields, stale, disabled, onUse }) {
   const t = useT();
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -69,7 +74,7 @@ export default function ContractOcr({ meterId, fields, stale, disabled, onUse })
     let timer;
     async function checkStatus() {
       try {
-        const status = await fetchContractOcr(meterId, controller.signal);
+        const status = await (documentId ? fetchDocumentOcr(documentId, controller.signal) : fetchContractOcr(meterId, controller.signal));
         if (controller.signal.aborted) return;
         setResult(status);
         setError(null);
@@ -83,14 +88,14 @@ export default function ContractOcr({ meterId, fields, stale, disabled, onUse })
       controller.abort();
       clearTimeout(timer);
     };
-  }, [meterId, refresh, stale]);
+  }, [meterId, documentId, refresh, stale]);
 
   async function start() {
     if (starting || disabled || stale) return;
     setStarting(true);
     setError(null);
     try {
-      const status = await startContractOcr(meterId);
+      const status = await (documentId ? startDocumentOcr(documentId) : startContractOcr(meterId));
       setResult(status);
       if (status.state === 'pending') setRefresh((previous) => previous + 1);
     } catch (failure) {

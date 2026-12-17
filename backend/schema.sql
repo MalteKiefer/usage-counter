@@ -220,3 +220,48 @@ CREATE TABLE IF NOT EXISTS installation_import (
     id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
     completed_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp
 );
+
+CREATE TABLE IF NOT EXISTS b2_meta (name TEXT PRIMARY KEY, value BYTEA NOT NULL);
+CREATE TABLE IF NOT EXISTS b2_accounts (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, region TEXT NOT NULL, credentials BYTEA NOT NULL
+);
+CREATE TABLE IF NOT EXISTS b2_buckets (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES b2_accounts(id), name TEXT NOT NULL,
+    label TEXT NOT NULL, UNIQUE (account_id, name)
+);
+CREATE TABLE IF NOT EXISTS b2_jobs (
+    id TEXT PRIMARY KEY, bucket_id TEXT NOT NULL REFERENCES b2_buckets(id), prefix TEXT NOT NULL,
+    password BYTEA NOT NULL, interval_hours INTEGER NOT NULL, keep_last INTEGER NOT NULL,
+    keep_daily INTEGER NOT NULL, keep_weekly INTEGER NOT NULL, keep_monthly INTEGER NOT NULL,
+    auto_prune BOOLEAN NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS storage_targets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL CHECK (provider IN ('b2','s3','sftp','webdav','dropbox')),
+    bucket_id TEXT REFERENCES b2_buckets(id),
+    prefix TEXT NOT NULL,
+    config BYTEA NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    CHECK ((provider='b2') = (bucket_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS storage_target_names ON storage_targets(lower(name));
+
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    meter_id BIGINT NOT NULL REFERENCES meters(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('invoice','contract','refill')),
+    filename TEXT NOT NULL CHECK (length(filename) BETWEEN 1 AND 150),
+    created_at BIGINT NOT NULL,
+    pdf BYTEA NOT NULL CHECK (octet_length(pdf) BETWEEN 1 AND 2097152),
+    digest TEXT NOT NULL,
+    storage_id TEXT REFERENCES storage_targets(id),
+    remote_key TEXT UNIQUE,
+    review JSONB,
+    applied_at BIGINT,
+    CHECK ((applied_at IS NULL) = (review IS NULL)),
+    CHECK ((storage_id IS NULL) = (remote_key IS NULL)),
+    UNIQUE (meter_id,digest)
+);
+CREATE INDEX IF NOT EXISTS documents_storage ON documents(storage_id);

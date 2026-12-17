@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import document_ocr
 from . import ocr_queue as queue
 from .tariff import suggestions
 
@@ -79,8 +80,10 @@ def work(root):
                 pdf = scratch / "input.pdf"
                 pdf.write_bytes(queue.read(working, 2 * 1024**2))
                 text, truncated = extract(pdf, scratch)
+                document = queue.NAME.fullmatch(job.name)["document"]
+                fields = document_ocr.suggestions(text, document) if document else suggestions(text, job.name[65:])
                 body = json.dumps(
-                    {"state": "ready", "suggestions": suggestions(text, job.name[65:]), "truncated": truncated}
+                    {"state": "ready", "suggestions": fields, "truncated": truncated}, ensure_ascii=False
                 ).encode()
                 if len(body) <= queue.RESULT_LIMIT:
                     payload = body

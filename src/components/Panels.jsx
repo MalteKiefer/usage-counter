@@ -256,10 +256,11 @@ function BackupDownload({ recovery, busy, setBusy, onClose }) {
 
 function restoreImpact({ current, incoming, grants }, t) {
   // Tariffs are embedded in meter records, so count them only in the breakdown.
-  const total = (rows) => rows.objects + rows.meters + rows.readings + rows.refills + rows.tankLevels + rows.contractDocuments;
+  const total = (rows) => rows.objects + rows.meters + rows.readings + rows.refills + rows.tankLevels + rows.contractDocuments + (rows.documents ?? 0);
   return t('backup.impact', {
     current: fmt(total(current), 0), incoming: fmt(total(incoming), 0), grants: fmt(grants, 0),
-    documents: fmt(current.contractDocuments, 0), newDocuments: fmt(incoming.contractDocuments, 0),
+    documents: fmt(current.contractDocuments + (current.documents ?? 0), 0),
+    newDocuments: fmt(incoming.contractDocuments + (incoming.documents ?? 0), 0),
     tariffs: fmt(current.tariffs, 0), newTariffs: fmt(incoming.tariffs, 0),
   });
 }
@@ -362,6 +363,9 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
         <div className="banner" role="status">
           <strong>{restoreImpact(preview.counts, t)}</strong>
           <p>{t('backup.accessHint')}</p>
+          {preview.counts.current.documents > 0 && <p className="danger-text">
+            {t(preview.counts.incoming.documents ? 'backup.replaceLibrary' : 'backup.noLibrary')}
+          </p>}
           {preview.counts.version < 5 && (preview.counts.current.contractDocuments > 0 || preview.counts.current.tariffs > 0) &&
             <p className="danger-text">{t('backup.legacyWarning')}</p>}
         </div>
@@ -415,8 +419,8 @@ export function BackupPanel({ onRestored, canAdminister = false, section, onSect
 }
 
 function BackupPreviewTable({ counts, t }) {
-  const records = Object.entries(counts.incoming).map(([key, incoming]) => ({
-    key, label: t(`backup.count.${key}`), current: counts.current[key], incoming,
+  const records = Object.entries({ ...counts.incoming, documents: counts.incoming.documents ?? 0 }).map(([key, incoming]) => ({
+    key, label: t(`backup.count.${key}`), current: counts.current[key] ?? 0, incoming,
   }));
   const columns = [
     { key: 'type', label: t('backup.recordType'), value: (row) => row.label },

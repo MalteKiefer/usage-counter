@@ -372,19 +372,24 @@ def edit_meter(request: Request, id: ID, body: MeterEdit):
 
 
 def change_tariff(request, meter_id, body, field):
-    db = request.state.db
-    with transaction(db):
-        require_access(request, "meter", meter_id, "manager")
-        meter = get_meter(db, meter_id)
-        value = rules.serialize_tariff(body.tariff, meter, field)
-        if "ocrRevision" in body.model_fields_set:
-            from .contracts import accepts_ocr_revision
+    with transaction(request.state.db):
+        return update_tariff(request, meter_id, body, field)
 
-            if not accepts_ocr_revision(db, meter_id, body.ocrRevision):
-                fail(409, "ocr.stale")
-        column = "gas_tariff" if field == "gasTariff" else "utility_tariff"
-        db.execute(f"UPDATE meters SET {column}=%s WHERE id=%s", (value, meter_id))
-        return rules.decode_meter(get_meter(db, meter_id))
+
+def update_tariff(request, meter_id, body, field):
+    """Update within the caller's write transaction, including document review."""
+    db = request.state.db
+    require_access(request, "meter", meter_id, "manager")
+    meter = get_meter(db, meter_id)
+    value = rules.serialize_tariff(body.tariff, meter, field)
+    if "ocrRevision" in body.model_fields_set:
+        from .contracts import accepts_ocr_revision
+
+        if not accepts_ocr_revision(db, meter_id, body.ocrRevision):
+            fail(409, "ocr.stale")
+    column = "gas_tariff" if field == "gasTariff" else "utility_tariff"
+    db.execute(f"UPDATE meters SET {column}=%s WHERE id=%s", (value, meter_id))
+    return rules.decode_meter(get_meter(db, meter_id))
 
 
 @router.put("/meters/{id}/gas-tariff", response_model=Meter)
@@ -566,46 +571,66 @@ def refills(request: Request, id: ID):
 )
 def add_refill(request: Request, response: Response, id: ID, body: RefillCreate, time_zone: BrowserZone = None):
     """Use one lowercase UUID v4 as operationId per delivery. Reuse it only for identical retries."""
+    with transaction(request.state.db):
+        return record_refill(request, id, body, time_zone, response)
+
+
+def record_refill(request, id, body, time_zone, response=None, *, from_document=False):
+    """Validate and record a delivery under the caller's write reservation."""
     db = request.state.db
-    with transaction(db):
-        require_access(request, "meter", id, "recorder")
-        meter = get_meter(db, id, stock=True)
-        zone = get_property(db, meter["object_id"])["time_zone"]
-        stamp = rules.observation_input(body.filled_at, zone)
-        fields = body.model_dump(exclude={"operationId"}) | {"meter_id": id, "filled_at": stamp}
-        rules.validate_refill(fields, meter, rules.reading_wall_now(time_zone))
-        fields["note"] = fields["note"].strip()
-        actor = (request.state.user or {}).get("id", 0)
-        if "operationId" in body.model_fields_set:
-            if not OPERATION_ID.fullmatch(body.operationId or ""):
-                raise Problem("request.invalid")
-            prior = db.execute(
-                """
-                SELECT f.* FROM refills f JOIN refill_operations r ON r.refill_id=f.id
-                WHERE r.actor_id=%s AND r.operation_id=%s
-            """,
-                (actor, body.operationId),
-            ).fetchone()
-            if prior:
-                if any(prior[k] != value for k, value in fields.items()):
-                    fail(409, "refill.operationChanged")
-                response.status_code = 200
-                return dict(prior)
-        if body.meter is not None:
-            rules.check_counter(db, meter, zone, stamp, body.meter, delivery=True)
-        row = db.execute(
+    require_access(request, "meter", id, "recorder")
+    meter = get_meter(db, id, stock=True)
+    zone = get_property(db, meter["object_id"])["time_zone"]
+    stamp = rules.observation_input(body.filled_at, zone)
+    fields = body.model_dump(exclude={"operationId"}) | {"meter_id": id, "filled_at": stamp}
+    rules.validate_refill(fields, meter, rules.reading_wall_now(time_zone))
+    fields["note"] = fields["note"].strip()
+    actor = (request.state.user or {}).get("id", 0)
+    if "operationId" in body.model_fields_set:
+        if not OPERATION_ID.fullmatch(body.operationId or ""):
+            raise Problem("request.invalid")
+        prior = db.execute(
             """
-            INSERT INTO refills (meter_id,filled_at,meter,liters,total_eur,currency,level_after,note)
-            VALUES (%(meter_id)s,%(filled_at)s,%(meter)s,%(liters)s,%(total_eur)s,%(currency)s,%(level_after)s,%(note)s) RETURNING id
+            SELECT f.* FROM refills f JOIN refill_operations r ON r.refill_id=f.id
+            WHERE r.actor_id=%s AND r.operation_id=%s
         """,
-            fields,
+            (actor, body.operationId),
         ).fetchone()
-        if body.operationId:
-            db.execute(
-                "INSERT INTO refill_operations (actor_id,operation_id,refill_id) VALUES (%s,%s,%s)",
-                (actor, body.operationId, row[0]),
-            )
-        return {"id": row[0], **fields}
+        if prior:
+            if any(prior[k] != value for k, value in fields.items()):
+                fail(409, "refill.operationChanged")
+            if response is not None:
+                response.status_code = 200
+            return dict(prior)
+    if (
+        from_document
+        and db.execute(
+            """SELECT 1 FROM refills WHERE meter_id=%s AND liters=%s
+           AND chronology_key(filled_at,%s)=chronology_key(%s,%s) LIMIT 1""",
+            (id, body.liters, zone, stamp, zone),
+        ).fetchone()
+    ):
+        fail(409, "document.deliveryExists")
+    # Check new deliveries only. Existing archives can predate a tank replacement.
+    if meter["tank_size"] is not None and body.liters > meter["tank_size"]:
+        raise Problem("refill.amount", max=meter["tank_size"])
+    if body.level_after is not None and body.level_after < body.liters:
+        raise Problem("refill.belowDelivery")
+    if body.meter is not None:
+        rules.check_counter(db, meter, zone, stamp, body.meter, delivery=True)
+    row = db.execute(
+        """
+        INSERT INTO refills (meter_id,filled_at,meter,liters,total_eur,currency,level_after,note)
+        VALUES (%(meter_id)s,%(filled_at)s,%(meter)s,%(liters)s,%(total_eur)s,%(currency)s,%(level_after)s,%(note)s) RETURNING id
+    """,
+        fields,
+    ).fetchone()
+    if body.operationId:
+        db.execute(
+            "INSERT INTO refill_operations (actor_id,operation_id,refill_id) VALUES (%s,%s,%s)",
+            (actor, body.operationId, row[0]),
+        )
+    return {"id": row[0], **fields}
 
 
 @router.delete("/refills/{id}", status_code=204)

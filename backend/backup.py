@@ -14,13 +14,15 @@ from typing import Annotated, Literal
 
 import psycopg
 from fastapi import APIRouter, Header, Query, Request, Response
-from pydantic import BaseModel, RootModel, SkipValidation
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, RootModel, SkipValidation, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import rules
 from .auth import review_principal
 from .core import audit, fail, generation, now_ms, reauthorize, require_admin, rotate_generation, transaction
 from .db import reset_sequences
+from .document_review import Review as DocumentReview
 from .ledger import (
     LEVEL_COLUMNS,
     METER_COLUMNS,
@@ -37,7 +39,7 @@ from .rules import ID, Problem
 
 router = APIRouter(prefix="/api", tags=["Ledger backup and recovery"])
 FORMAT = "usage-counter-backup"
-VERSION = 5
+VERSION = 6
 MAX_RESTORE_ID = rules.MAX_ID // 2
 PREVIEW_KEY = secrets.token_bytes(32)
 PREVIEW_LIFETIME = 15 * 60_000
@@ -56,6 +58,18 @@ class ContractDocument(BaseModel):
     pdf_base64: str
 
 
+class LibraryDocument(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    meter_id: ID
+    kind: Literal["invoice", "contract", "refill"]
+    filename: str
+    created_at: int = Field(gt=0, le=253402300799999)
+    pdf_base64: str = Field(max_length=4 * ((2 * 1024**2 + 2) // 3))
+    review: DocumentReview | None
+    applied_at: int | None = Field(gt=0, le=253402300799999)
+
+
 class LedgerData(BaseModel):
     objects: list[Property]
     meters: list[Meter]
@@ -63,20 +77,21 @@ class LedgerData(BaseModel):
     refills: list[Refill]
     tank_levels: list[Level]
     contract_documents: list[ContractDocument]
+    documents: list[LibraryDocument]
 
 
 class Archive(BaseModel):
     format: Literal["usage-counter-backup"]
-    version: Literal[5]
+    version: Literal[6]
     exportedAt: str
     data: LedgerData
 
 
 class LegacyArchive(BaseModel):
-    """Formats 1 to 4 are validated after converting legacy object tanks to meter tanks."""
+    """Formats 1 to 5 are validated after converting legacy object tanks to meter tanks."""
 
     format: Literal["usage-counter-backup"]
-    version: Literal[1, 2, 3, 4]
+    version: Literal[1, 2, 3, 4, 5]
     data: dict[str, list[dict]]
 
 
@@ -91,6 +106,7 @@ class RestoreCounts(BaseModel):
     refills: int
     tankLevels: int
     contractDocuments: int
+    documents: int
 
 
 class ReviewCounts(RestoreCounts):
@@ -163,6 +179,15 @@ def export_backup(db, limit: int) -> bytes:
             if index:
                 append(b",")
             append(encode({"meter_id": meter_id, "uploaded_at": at, "pdf_base64": base64.b64encode(pdf).decode()}))
+        append(b'],"documents":[')
+        if isinstance(db, psycopg.Connection):
+            sql = "SELECT id,meter_id,kind,filename,created_at,pdf,review,applied_at FROM documents ORDER BY id"
+            for index, row in enumerate(export_rows(db, sql, batch=1)):
+                if index:
+                    append(b",")
+                item = dict(row)
+                item["pdf_base64"] = base64.b64encode(item.pop("pdf")).decode()
+                append(encode(item))
         append(b"]}}")
     return output.getvalue()
 
@@ -265,6 +290,36 @@ def validate_documents(rows, meters):
         seen.add(key)
 
 
+def validate_library(rows, meters):
+    from .contracts import is_pdf
+    from .documents import valid_filename
+
+    seen = set()
+    ids = set()
+    for row in rows:
+        try:
+            item = LibraryDocument.model_validate(row)
+            pdf = base64.b64decode(item.pdf_base64, validate=True)
+        except ValidationError, ValueError:
+            raise Problem("backup.contractDocument") from None
+        key = (item.meter_id, hashlib.sha256(pdf).hexdigest())
+        if (
+            item.id in ids
+            or key in seen
+            or item.meter_id not in meters
+            or meters[item.meter_id].get("sub_of") is not None
+            or not valid_filename(item.filename)
+            or not is_pdf(pdf)
+            or base64.b64encode(pdf).decode() != item.pdf_base64
+            or (item.review is None) != (item.applied_at is None)
+            or (item.review and item.review.refill and item.kind == "contract")
+            or (item.review and item.review.tariff and item.kind == "refill")
+        ):
+            raise Problem("backup.contractDocument")
+        ids.add(item.id)
+        seen.add(key)
+
+
 def parse_backup(body):
     """Validate all tables, relationships and amounts before issuing any destructive SQL."""
     if not isinstance(body, dict) or body.get("format") != FORMAT:
@@ -349,11 +404,15 @@ def parse_backup(body):
         if error.code == "backup.duplicate":
             raise error
         raise Problem("backup.row", table=table, id=row["id"], cause=error.report())
-    if version == VERSION or "contract_documents" in body["data"]:
+    if version >= 5 or "contract_documents" in body["data"]:
         data["contract_documents"] = table_rows(body["data"], "contract_documents")
         validate_documents(data["contract_documents"], meters)
     else:
         data["contract_documents"] = []
+    data["documents"] = (
+        table_rows(body["data"], "documents") if version >= 6 or "documents" in body["data"] else []
+    )
+    validate_library(data["documents"], meters)
     return data
 
 
@@ -365,6 +424,7 @@ def counts(data, *, review=False):
         "refills": len(data["refills"]),
         "tankLevels": len(data["tank_levels"]),
         "contractDocuments": len(data["contract_documents"]),
+        "documents": len(data["documents"]),
     }
     if review:
         result["tariffs"] = sum(
@@ -426,6 +486,25 @@ def replace_rows(db, cursor, data):
             for row in data["contract_documents"]
         ),
     )
+
+    # Restore history as data only. Never replay a delivery or redirect a document to a provider.
+    for item in data["documents"]:
+        pdf = base64.b64decode(item["pdf_base64"], validate=True)
+        cursor.execute(
+            """INSERT INTO documents(id,meter_id,kind,filename,created_at,pdf,digest,review,applied_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                item["id"],
+                item["meter_id"],
+                item["kind"],
+                item["filename"],
+                item["created_at"],
+                pdf,
+                hashlib.sha256(pdf).hexdigest(),
+                Jsonb(item["review"]) if item["review"] else None,
+                item["applied_at"],
+            ),
+        )
 
 
 def restore_action(request, body, digest, preview_id=None, *, replace=False):

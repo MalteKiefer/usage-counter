@@ -16,7 +16,7 @@ body:has(.settings-page[open]) {
   --nav-size: 34px;
   --gutter: 32px;
   width: min(884px, calc(100vw - 56px));
-  height: min(586px, calc(100dvh - 60px));
+  height: min(644px, calc(100dvh - 60px));
   max-width: none;
   max-height: none;
   overflow: hidden;

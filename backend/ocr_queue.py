@@ -7,12 +7,18 @@ import shutil
 import stat
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-NAME = re.compile(r"[a-f0-9]{64}-(gas|power|water|pellets|firewood)")
+from .document_ocr import DOCUMENT_UNITS, valid_provider
+from .rules import CURRENCIES, MAX_VALUE
+
+NAME = re.compile(
+    r"[a-f0-9]{64}-(?:(gas|power|water|pellets|firewood)|(?P<document>" + "|".join(DOCUMENT_UNITS) + r")-doc)"
+)
 RESULT_LIMIT = 16384
 PENDING = 900
 LIFETIME = 86400
@@ -84,17 +90,41 @@ def result(job):
         "wastewaterPricePerM3",
         "wastewaterAnnualBasePrice",
     }
+    name = NAME.fullmatch(job.name)
+    if not name:
+        return {"state": "failed"}
+    document = name["document"]
+    if document:
+        allowed.update(
+            {"provider", "invoiceDate", "deliveryDate", "quantity", "total", "unit", "currency", "unitPrice"}
+        )
     items = {}
     for key, raw in payload["suggestions"].items():
         if key not in allowed:
             continue
         item = Suggestion.model_validate(raw)
-        if key == "validFrom":
+        if key in {"validFrom", "invoiceDate", "deliveryDate"}:
             if not isinstance(item.value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\d", item.value):
                 continue
-        elif not isinstance(item.value, float) or not 0 <= item.value <= 100000:
+            date.fromisoformat(item.value)
+        elif key == "provider":
+            if not isinstance(item.value, str) or not valid_provider(item.value):
+                continue
+        elif key == "unit":
+            if item.value != DOCUMENT_UNITS[document]:
+                continue
+        elif key == "currency":
+            if item.value not in CURRENCIES:
+                continue
+        elif not isinstance(item.value, float) or not 0 <= item.value <= MAX_VALUE:
             continue
         items[key] = item
+    if "unit" not in items:
+        items.pop("quantity", None)
+    if "currency" not in items:
+        items.pop("total", None)
+    if not {"currency", "unit"} <= items.keys():
+        items.pop("unitPrice", None)
     return {"state": "ready", "suggestions": items, "truncated": payload.get("truncated") is True}
 
 

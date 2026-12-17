@@ -79,6 +79,11 @@ OPERATIONS = {
         "DELETE": "documents:write",
     },
     "/api/meters/{id}/contract-document/ocr": {"GET": "documents:read", "POST": "documents:write"},
+    "/api/meters/{id}/documents": {"GET": "documents:read", "POST": "documents:write"},
+    "/api/documents/{id}/file": {"GET": "documents:read"},
+    "/api/documents/{id}/ocr": {"GET": "documents:read", "POST": "documents:write"},
+    "/api/documents/{id}/store": {"POST": "documents:write"},
+    "/api/documents/{id}/apply": {"POST": "documents:write"},
     "/api/energy-prices": {"GET": "ledger:read"},
     "/api/admin/users/{user_id}/revoke-tokens": {"POST": "access:manage"},
 }
@@ -138,6 +143,8 @@ def authenticate(request, touch=True):
     scopes = json.loads(row["scopes"])
     if required != "identity" and (not required or required not in scopes):
         fail(403, "token.forbidden", scope=required or "session")
+    if path.startswith("/api/documents/") and path.endswith("/apply") and "ledger:write" not in scopes:
+        fail(403, "token.forbidden", scope="ledger:write")
     if row["object_id"] and (
         required in GLOBAL_SCOPES
         or path == "/api/objects"

@@ -4,11 +4,11 @@ Choose the recovery scope before restoring. Every option covers **all properties
 
 | Method | Contents | Recovery target |
 | --- | --- | --- |
-| **Settings → Backups → Export a backup** | Properties, meters, observations, refills, gauges, tariffs and contract PDFs | Replace the ledger in the running app after reviewing the preview |
+| **Settings → Backups → Export a backup** | Properties, meters, observations, refills, gauges, tariffs, contract PDFs, document originals and reviews | Replace the ledger in the running app after reviewing the preview |
 | **Backblaze B2** or `python -m backend.archive --export PATH` | Ledger plus users, preferences, disabled accounts, grants, audit history, reading corrections, refill operations, settings, job status and the previous recovery ledger | Preview the ledger from B2 in Settings, or import the entire archive offline into an empty PostgreSQL installation |
-| **Native PostgreSQL dump** | Database tables including B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
+| **Native PostgreSQL dump** | Database tables including document destinations, object links, B2 configuration, encrypted credentials, sessions and token records | Restore separately with PostgreSQL tools in an isolated environment |
 
-Keep a separate, protected copy of the PostgreSQL password, SSO configuration, B2 application keys, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
+Keep a separate, protected copy of the PostgreSQL password, SSO configuration, B2 application keys, repository passwords, job IDs and locations, and the local B2 encryption key. **Application archives exclude sessions, pending logins, API tokens, B2 account and job configuration, external document locations and credentials, encryption keys and deployment secrets.** Local archives and SQL dumps contain private data in readable form. Store them on encrypted storage with restricted access.
 
 ## Upgrade from SQLite 4.3
 
@@ -30,6 +30,26 @@ docker compose up -d
 ```
 
 Check representative readings, tariffs, PDFs, grants and disabled accounts. Look for `installation.import_complete` in the logs after automatic import. Preserve the old snapshot separately so an empty replacement volume cannot accidentally reuse an outdated file. To roll back, stop the new app and use the preserved 4.3 installation. Reconcile any writes made after migration before switching back.
+
+## Document storage and recovery
+
+**Settings → Document storage** is available to signed in administrators listed in `AUTH_ADMIN_EMAILS`. Add a destination, enter its connection details, save, then test access. Use separate restricted accounts for different purposes. A test checks metadata access without writing a probe. Each document transfer performs a separate write and readback check.
+
+| Destination | Setup |
+| --- | --- |
+| Backblaze B2 | Connect an account here, then register an existing private bucket or explicitly create one. Choose the registered bucket in a document destination. No job or restic repository is required. Grant bucket access and object read and write permissions. |
+| Amazon S3 and compatible services | Supply an existing private bucket, its region, access key ID, secret and optional session token. Leave the endpoint blank for AWS. Compatible endpoints must accept HTTPS, path style requests, Signature V4 and conditional writes. For R2 use the account endpoint and region `auto`. |
+| Dropbox | Use a refresh token with the app key and app secret, or supply an access token and replace it before expiry. Grant account information access for testing and content read and write access for transfers. |
+| WebDAV and Nextcloud | Supply the existing HTTPS directory URL, username and application password. Use the actual WebDAV endpoint. The server must allow collection creation, conditional writes and reads. |
+| SFTP over SSH | Supply the host, port, username, password and the server's SHA256 host key fingerprint obtained independently. Choose an existing absolute base directory or leave it blank for the login directory. |
+
+Use a relative prefix of up to eight components containing letters, digits, underscores or hyphens. The default is `usage-documents`. Keep document and restic prefixes separate. Registered B2 jobs and document destinations reject nested or identical prefixes within the same bucket. Use the B2 connector for Backblaze. Document storage has no prune or delete operation. The backup scheduler and retention policies cover restic repositories only.
+
+Storage locations must resolve to public addresses. The app does not follow redirects. An administrator may rename a linked destination, rotate credentials or disable it. Disabling it blocks both external reads and uploads. The local PDF stays available. To change the destination path for future documents, add a new destination. Keep the old account, object names and encryption key available.
+
+Application backups include local originals and confirmed reviews. Restoring one recreates the library locally without replaying transactions, reconnecting destinations or changing provider files. A backup from before format 6 may replace a populated library with an empty one. Review the counts and keep an independent current export. After restoring, make new external copies if required. To preserve exact provider links and credentials, retain a native PostgreSQL dump and the matching `B2_MASTER_KEY_FILE` or `usage.b2.key`, protected separately. Existing remote copies alone cannot rebuild the ledger.
+
+If a provider accepts bytes but verification or the final database transaction fails, the provider may retain an unlinked encrypted object. The application never deletes it. A failed transfer does not report a saved link. Keep the source PDF until the upload succeeds.
 
 ## Set up encrypted Backblaze B2 jobs
 

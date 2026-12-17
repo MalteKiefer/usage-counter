@@ -193,10 +193,13 @@ def test_docs_and_public_boundary(pg_env):
                 if not path.startswith("/api/"):
                     continue
                 required = tokens.action_scope(path, method.upper())
-                assert bool(required) == (not path.startswith(TOKEN_PATH))
+                assert bool(required) == (not path.startswith((TOKEN_PATH, "/api/admin/storage")))
                 if required:
                     assert {"ApiToken": []} in op["security"]
-                    assert op["x-token-scopes"] == ([] if required == "identity" else [required])
+                    expected = [] if required == "identity" else [required]
+                    if path == "/api/documents/{id}/apply":
+                        expected.append("ledger:write")
+                    assert op["x-token-scopes"] == expected
                 if method not in ("get", "head") and path != "/api/me/preferences":
                     assert any(
                         header["name"] == "X-Data-Generation" and header["required"] for header in op["parameters"]
@@ -317,3 +320,115 @@ def test_large_requests_are_checked_before_reserving_upload_capacity(signed, mon
     doc = "/api/meters/1/contract-document"
     assert browser.put(doc, content=b"", headers={"Content-Type": "application/pdf"}).status_code == 404
     assert outcomes == ["/api/restore/preview", doc]
+
+
+DOC_PDF = b"%PDF-1.6\nInvoice\n%%EOF\n"
+DOCS = "/api/meters/1/documents"
+TARGETS = "/api/admin/storage"
+
+
+def send_pdf(client, **kwargs):
+    return client.post(
+        DOCS, files={"file": ("bill.pdf", DOC_PDF, "application/pdf")}, data={"kind": "invoice", **kwargs}
+    )
+
+
+def test_document_permission_boundaries(signed):
+    browser, agent, db = signed
+    path = "/api/documents/" + send_pdf(browser).raise_for_status().json()["id"]
+    issue(browser, agent, "documents:read", bound=2)
+    assert agent.get(path + "/file").status_code == 404
+    issue(browser, agent, "documents:write", bound=1)
+    assert agent.get(path + "/file").status_code == 403
+    body = {"provider": "Utility", "confirmed": True}
+    assert agent.post(path + "/apply", json=body).status_code == 403
+    issue(browser, agent, "documents:read", "documents:write", "ledger:write", bound=1)
+    assert agent.get(path + "/file").content == DOC_PDF
+    assert agent.post(path + "/apply", json=body).status_code == 200
+    assert agent.get(TARGETS).status_code == 403
+    browser.cookies.set(browser.app.state.config.auth.cookie_name, "one")
+    assert browser.get(path + "/file").status_code == 404
+    assert send_pdf(browser).status_code == 404
+    db.execute("UPDATE object_access SET role='manager' WHERE user_id=2")
+    assert browser.get(path + "/file").status_code == 200
+    assert browser.get(TARGETS).status_code == 403
+
+
+def test_storage_vault_verified_copy_and_portable_restore(signed, monkeypatch, caplog):
+    from backend import document_storage
+
+    browser, _, db = signed
+    config = {"username": "user", "endpoint": "https://dav.example.org/home", "password": "synthetic-only"}
+    body = {"provider": "webdav", "name": "Office", "config": config}
+    response = browser.post(TARGETS, json=body)
+    assert response.status_code == 201, response.text
+    item = response.json()
+    key = item["id"]
+    path = TARGETS + "/" + key
+    assert "password" not in item["config"]
+    assert config["password"].encode() not in db.execute("SELECT config FROM storage_targets").fetchone()[0]
+    assert config["password"] not in browser.get(TARGETS).text + response.text + caplog.text
+    assert browser.post(TARGETS, json=body).status_code == 409
+    redacted = body | {"config": item["config"]}
+    redirect = redacted | {"config": item["config"] | {"endpoint": "https://new.example.org"}}
+    assert browser.put(path, json=redirect).status_code == 422
+    assert browser.put(path, json=redacted).status_code == 200
+    store = {}
+
+    def dav(cfg, remote, data, limit):
+        assert cfg["password"] == config["password"]
+        if not remote:
+            return b""
+        if data is not None:
+            assert remote not in store and DOC_PDF not in data and "bill" not in remote
+            store[remote] = data
+        return store[remote]
+
+    monkeypatch.setattr(document_storage, "_webdav", dav)
+    assert browser.post(path + "/test").status_code == 200 and store == {}
+    doc = send_pdf(browser).raise_for_status().json()
+    url = "/api/documents/" + doc["id"]
+    saved = browser.post(url + "/store", json={"storageId": key})
+    assert saved.status_code == 200 and saved.json()["storageName"] == "Office"
+    assert browser.get(url + "/file?source=remote").content == DOC_PDF
+    assert browser.post(url + "/store", json={"storageId": key}).status_code == 409
+    assert send_pdf(browser, storageId=key).status_code == 409
+    assert browser.put(path, json=redacted | {"config": item["config"] | {"prefix": "renamed"}}).status_code == 409
+    assert len(store) == 1
+    obj = next(iter(store))
+    store[obj] = bytes(len(store[obj]))
+    assert browser.get(url + "/file?source=remote").status_code == 502
+    assert browser.get(url + "/file").content == DOC_PDF
+    assert browser.put(path, json=redacted | {"enabled": False}).status_code == 200
+    assert browser.get(DOCS).json()["targets"] == []
+    assert browser.get(url + "/file?source=remote").status_code == 409
+    backup = browser.get("/api/backup")
+    assert key not in backup.text and obj not in backup.text and config["password"] not in backup.text
+    file = backup.json()
+    preview = browser.post("/api/restore/preview", json=file).raise_for_status().json()
+    browser.post(
+        "/api/restore?confirm=replace", json=file, headers={"X-Restore-Preview": preview["previewId"]}
+    ).raise_for_status()
+    assert browser.get(DOCS).json()["documents"][0]["storageId"] is None
+    assert browser.get(url + "/file").content == DOC_PDF
+    assert browser.get(TARGETS).json()["targets"][0]["id"] == key
+
+
+def test_external_readback_failure_never_commits_a_false_link(signed, monkeypatch):
+    from backend import document_storage
+
+    browser, _, db = signed
+    body = {"name": "Archive", "provider": "dropbox", "config": {"accessToken": "fake-token"}}
+    key = browser.post(TARGETS, json=body).raise_for_status().json()["id"]
+    monkeypatch.setattr(document_storage, "_dropbox", lambda *_: b"incorrect")
+    assert send_pdf(browser, storageId=key).status_code == 502
+    assert db.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
+    data = {}
+
+    def dropbox(cfg, path, body, limit):
+        if body:
+            data[path] = body
+        return data[path]
+
+    monkeypatch.setattr(document_storage, "_dropbox", dropbox)
+    assert send_pdf(browser, storageId=key).raise_for_status().json()["storageId"] == key
