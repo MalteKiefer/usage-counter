@@ -130,6 +130,10 @@ The optional [external backup service](BACKUPS.md#external-storage-recovery) exe
 
 Keep each server snapshot private. Archive names, object sizes, identifiers and timestamps are sensitive even when the objects themselves are encrypted. Restore to a new private directory on a trusted host. Verify the outer snapshot, the manifest and the inner repository independently. Recovery requires the original application key for document copies and the original repository passwords for snapshots. A checksum alone does not establish authenticity.
 
+## Runtime security updates
+
+Release 6.1.0 requires Alpine 3.25 packages `sqlite-libs>=3.54.1-r1` in the application image and `krb5-libs>=1.22.4-r0` in the Compose PostgreSQL image. These two fixes are the only exceptions to the seven day update window for this release. Rebuild both images when upgrading from source. If a mirror lacks a required package for your architecture, wait for the signed package before rebuilding.
+
 ## Operational checks
 
 * Confirm the actual listener, HTTPS origin, proxy trust, Google application assignment and named administrators after deployment. The `access.policy` startup event reports counts and a warning for private network mode or unrestricted shared administration. Review grants after replacements. Access history retains old and new roles and a ledger reference for new events. Retention defaults to unlimited. A nonzero `ACCESS_AUDIT_RETENTION_DAYS` deletes older records at startup and daily.

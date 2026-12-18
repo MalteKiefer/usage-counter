@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [6.1.0] 2026-12-17
+## [6.1.0] 2026-12-18
 
 ### Added
 
@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 * PostgreSQL coordinates recovery operations, one time prune approvals and HA request limits. Replicas share authenticated import and restore previews. Docker Compose keeps the embedded scheduler.
 * The OCR worker finishes the current document on termination before handing off the queue.
+
+### Security
+
+* Require patched Alpine libraries for SQLite in the application image (CVE-2026-119586) and Kerberos in the Compose PostgreSQL image (CVE-2026-137717).
 
 ## [6.0.0] 2026-12-17
 
