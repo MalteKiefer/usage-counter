@@ -1,5 +1,6 @@
 """Serialized scheduled and interactive backup operations."""
 
+import hashlib
 import json
 import logging
 from tempfile import TemporaryDirectory
@@ -42,16 +43,23 @@ def _previous(db, job):
     return dict(db.execute("SELECT * FROM b2_status WHERE target=%s", (config.target(job),)).fetchone() or {})
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value).encode()).digest()
+
+
+def _label(job_id):
+    # pg_stat_activity is cluster-visible. Expose neither job names nor user identity.
+    return "usage-counter:" + _digest(job_id).hex()[:32] + ":"
+
+
 class Service:
     def __init__(self, dsn, data_dir, limit, vault):
         self.dsn = dsn
         self.data_dir = data_dir
         self.limit = limit
         self.vault = vault
-        self.active = None
-        self.plans = {}
 
-    def status(self, db):
+    def status(self, db, *, owner=""):
         result = config.jobs(db)
         states = {
             row["target"]: dict(row)
@@ -68,6 +76,7 @@ class Service:
             due = last + interval * HOUR if last is not None else 0
             next_run = max(due, (attempt if attempt is not None else -HOUR) + HOUR)
             error = previous.get("error")
+            label = _label(job["id"])
             job.update(
                 lastSuccess=last,
                 nextRun=(next_run or now) if interval else None,
@@ -75,7 +84,7 @@ class Service:
                 lastAt=previous.get("finished"),
                 lastError=_LEGACY_ERRORS.get(error, error),
                 overdue=bool(interval and (attempt is not None if last is None else now > due + HOUR)),
-                busy=self.active[1] if self.active and self.active[0] == job["id"] else None,
+                busy=owner.removeprefix(label) if owner.startswith(label) else None,
             )
         return result
 
@@ -85,7 +94,12 @@ class Service:
         due = [j for j in jobs if j["nextRun"] is not None and j["nextRun"] <= now]
         if due:
             job = min(due, key=lambda j: j["nextRun"])
-            self.run(db, job, "backup", {})
+
+            def check_session():
+                # Never start an upload or automatic prune after losing the operation lock on failover.
+                require(db.execute("SELECT NOT pg_is_in_recovery()").fetchone()[0], "storage.busy")
+
+            self.run(db, job, "backup", {}, authorize=check_session)
 
     def _repository(self, db, job):
         require(config.valid_prefix(job["prefix"]) and config.JOB_ID.fullmatch(job["id"]), "repository.config")
@@ -106,7 +120,7 @@ class Service:
         job_id = job["id"]
         previous = _previous(db, job)
         success = previous.get("last_success")
-        self.active = (job_id, action)
+        db.execute("SELECT set_config('application_name',%s,false)", (_label(job_id) + action,))
         error = None
         try:
             repository = self._repository(db, job)
@@ -144,21 +158,24 @@ class Service:
             elif action == "prune-preview":
                 ids = repository.prune()
                 preview = uuid4().hex
-                self.plans[job_id] = (preview, reviewer, now_ms() + HOUR // 4, ids)
+                db.execute(
+                    """INSERT INTO backup_prune_previews VALUES (%s,%s,%s,%s,%s)
+                       ON CONFLICT (job_id) DO UPDATE SET preview_hash=excluded.preview_hash,
+                       reviewer_hash=excluded.reviewer_hash, expires_at=excluded.expires_at,
+                       snapshots=excluded.snapshots""",
+                    (job_id, _digest(preview), _digest(reviewer), now_ms() + HOUR // 4, ids),
+                )
                 return {"ids": ids, "previewId": preview}
             elif action == "prune":
-                plan = self.plans.get(job_id)
-                require(
-                    plan
-                    and plan[0] == body.get("previewId")
-                    and reviewer is not None
-                    and plan[1] == reviewer
-                    and now_ms() < plan[2]
-                    and body.get("confirm") == "prune",
-                    "storage.previewChanged",
-                )
-                del self.plans[job_id]
-                repository.prune(plan[3], authorize)
+                require(reviewer is not None and body.get("confirm") == "prune", "storage.previewChanged")
+                # Consume the exact plan before the remote operation, even if the request later fails.
+                plan = db.execute(
+                    """DELETE FROM backup_prune_previews WHERE job_id=%s AND preview_hash=%s
+                       AND reviewer_hash=%s AND expires_at>%s RETURNING snapshots""",
+                    (job_id, _digest(body.get("previewId")), _digest(reviewer), now_ms()),
+                ).fetchone()
+                require(plan, "storage.previewChanged")
+                repository.prune(plan[0], authorize)
             return {"ok": True}
         except ApiError as failure:
             error = failure.code
@@ -167,7 +184,6 @@ class Service:
             error = str(failure) if isinstance(failure, StorageError) else "storage.failed"
             raise
         finally:
-            self.active = None
             if action not in ("list", "prune-preview") or error:
                 at = now_ms()
                 attempt = at if action == "backup" else previous.get("last_attempt")

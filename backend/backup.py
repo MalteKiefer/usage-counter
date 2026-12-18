@@ -6,7 +6,6 @@ import hmac
 import io
 import json
 import re
-import secrets
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -21,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from . import rules
 from .auth import review_principal
 from .core import audit, fail, generation, now_ms, reauthorize, require_admin, rotate_generation, transaction
-from .db import reset_sequences
+from .db import RECOVERY_LOCK, acquire, reset_sequences
 from .document_review import Review as DocumentReview
 from .ledger import (
     LEVEL_COLUMNS,
@@ -41,7 +40,6 @@ router = APIRouter(prefix="/api", tags=["Ledger backup and recovery"])
 FORMAT = "usage-counter-backup"
 VERSION = 6
 MAX_RESTORE_ID = rules.MAX_ID // 2
-PREVIEW_KEY = secrets.token_bytes(32)
 PREVIEW_LIFETIME = 15 * 60_000
 COLUMNS = {
     "objects": "id, name, time_zone",
@@ -435,7 +433,11 @@ def counts(data, *, review=False):
 
 def signature(request, current, digest, expires):
     db = request.state.db
-    key = hmac.new(PREVIEW_KEY, encode([expires, review_principal(request), digest, generation(db)]), "sha256")
+    key = hmac.new(
+        request.app.state.review_key,
+        encode(["restore", expires, review_principal(request), digest, generation(db)]),
+        "sha256",
+    )
     # Omit only the changing export timestamp. The ledger has stable row and field ordering.
     key.update(memoryview(current)[current.index(b',"data":') :])
     grants = 0
@@ -509,8 +511,7 @@ def replace_rows(db, cursor, data):
 
 def restore_action(request, body, digest, preview_id=None, *, replace=False):
     require_admin(request)
-    lock = request.app.state.recovery_lock
-    if not lock.acquire(blocking=False):
+    if not acquire(request.state.db, RECOVERY_LOCK):
         fail(429, "restore.busy")
     db = request.state.db
     try:
@@ -554,8 +555,6 @@ def restore_action(request, body, digest, preview_id=None, *, replace=False):
             return counts(data)
     except psycopg.Error:
         raise Problem("backup.failed") from None
-    finally:
-        lock.release()
 
 
 def download(body, date, label):

@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 6.0.0   | yes       |
+| 6.1.0   | yes       |
+| 6.0.x   | no        |
 | 5.4.x   | no        |
 | 5.3.x   | no        |
 | 5.2.x   | no        |
@@ -15,6 +16,14 @@ Only the latest release receives security fixes.
 | 4.x     | no        |
 
 Before upgrading from SQLite, follow the [migration and recovery guide](BACKUPS.md#upgrade-from-sqlite-43). Keep the original data volume and the credentials needed for recovery in independent secure storage.
+
+## Kubernetes
+
+Use the [Helm installation guide](charts/usage-counter/README.md). The web service binds to loopback without SSO. A public Gateway requires SSO, a named HTTPS listener and explicit trusted proxy CIDRs. Use a dedicated namespace, encryption at rest for Kubernetes Secrets, narrow RBAC and a CNI that enforces NetworkPolicy. Do not mount the Kubernetes API token in workloads. The OCR Pod receives only the private queue and scratch space. Deny its ingress and egress, and test the policy on the actual CNI. Additional allow policies are additive.
+
+The web Pods, elected scheduler and recovery worker must share the original 32 byte vault key. The chart copies the mounted file into a private memory volume with owner permissions. Rotating this key without migrating encrypted data would make existing credentials unreadable. Keep backup destination credentials independent of the encrypted recovery archive. Configure TLS verification on external PostgreSQL and use a direct primary connection. Transaction pooling cannot retain session locks.
+
+Only the internal metrics port exposes aggregate HTTP counters. Do not route that port publicly. In HA mode a database promotion resets short lived rate counters and outstanding prune previews. Request a fresh preview before pruning. The [recovery runbook](BACKUPS.md#kubernetes-recovery) describes what to verify before enabling jobs.
 
 ## Reporting a vulnerability
 
@@ -120,6 +129,10 @@ B2 uses the native restic S3 backend. Other targets expose a single repository t
 The optional [external backup service](BACKUPS.md#external-storage-recovery) executes an operator supplied reader in the running application container. Install only reviewed files in a directory writable exclusively by root. Access to Docker is privileged. Only the outer restic service loads the server B2 credentials. The application opens its own encrypted provider settings and authenticates linked objects in memory. The reader never submits a write to a source repository. Disable a storage target to suspend its transfers. Setting a job interval to zero only disables the application schedule. Monitor the host service for a missing or unstable index, failed sources and unexpected disabled sources. A successful run may skip disabled sources.
 
 Keep each server snapshot private. Archive names, object sizes, identifiers and timestamps are sensitive even when the objects themselves are encrypted. Restore to a new private directory on a trusted host. Verify the outer snapshot, the manifest and the inner repository independently. Recovery requires the original application key for document copies and the original repository passwords for snapshots. A checksum alone does not establish authenticity.
+
+## Runtime security updates
+
+Release 6.1.0 requires Alpine 3.25 packages `sqlite-libs>=3.54.1-r1` in the application image and `krb5-libs>=1.22.4-r0` in the Compose PostgreSQL image. Both images also require `busybox`, `busybox-binsh` and `ssl_client` from BusyBox 1.38.0-r13 or later. These three security fixes are the only exceptions to the seven day update window for this release. Rebuild both images when upgrading from source. If a mirror lacks a required package for your architecture, wait for the signed package before rebuilding.
 
 ## Operational checks
 

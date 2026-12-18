@@ -1,0 +1,8 @@
+.git
+*.tgz
+values.local*.yaml
+values.secret*.yaml
+*.key
+*.pem
+.env*
+secrets/

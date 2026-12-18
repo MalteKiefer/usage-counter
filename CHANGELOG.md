@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.1.0] 2026-12-18
+
+### Added
+
+* Added a versioned Helm chart for replicated web and scheduler services, CloudNativePG or external PostgreSQL, offline OCR, SSO, TLS routing, autoscaling and monitoring.
+* Added encrypted B2 recovery jobs that verify the database dump and configuration and optionally preserve external documents and repository histories.
+* Added Kubernetes integration tests for scheduler handoff, OCR isolation, encrypted recovery, upgrades and switching the primary database across three worker nodes.
+
+### Changed
+
+* PostgreSQL coordinates recovery operations, one time prune approvals and HA request limits. Replicas share authenticated import and restore previews. Docker Compose keeps the embedded scheduler.
+* The OCR worker finishes the current document on termination before handing off the queue.
+
+### Security
+
+* Update BusyBox, its shell and SSL client in both runtime images to address CVE-2026-124747.
+* Require patched Alpine libraries for SQLite in the application image (CVE-2026-119586) and Kerberos in the Compose PostgreSQL image (CVE-2026-137717).
+
 ## [6.0.0] 2026-12-17
 
 ### Changed

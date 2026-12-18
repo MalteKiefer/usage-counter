@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import document_storage as transport
 from . import storage_config
 from .core import audit, fail, reauthorize, require_admin, transaction
+from .db import RECOVERY_LOCK, acquire
 from .storage_config import StorageError
 
 router = APIRouter(prefix="/api/admin/storage", tags=["Storage"])
@@ -186,17 +187,13 @@ def _merge(previous, new, provider):
 @contextmanager
 def storage_operation(request):
     require_admin(request, named=True)
-    lock = request.app.state.recovery_lock
-    if not lock.acquire(blocking=False):
+    if not acquire(request.state.db, RECOVERY_LOCK):
         fail(429, "storage.busy")
-    try:
-        yield request.app.state.storage
-    finally:
-        lock.release()
+    yield request.app.state.storage
 
 
 def _save(request, body, current_id=None):
-    with storage_operation(request) as service, transaction(request.state.db) as db, vault_errors():
+    with storage_operation(request), transaction(request.state.db) as db, vault_errors():
         require_admin(request, named=True)
         name = body.name.strip()
         if not name or not name.isprintable():
@@ -236,7 +233,7 @@ def _save(request, body, current_id=None):
                           prefix=excluded.prefix,config=excluded.config,enabled=excluded.enabled""",
             (id, name, body.provider, config.get("bucketId"), config["prefix"], sealed, body.enabled),
         )
-        service.plans.clear()
+        db.execute("DELETE FROM backup_prune_previews")
         audit(request, "storage.update" if current_id else "storage.create")
         return _public(request, _row(request, id))
 
@@ -271,12 +268,12 @@ def update_storage_target(request: Request, id: Identifier, body: Destination):
 @router.delete("/{id}", response_model=Done)
 def unregister_target(request: Request, id: Identifier):
     """Unregister an unused target locally. Files, repositories and provider accounts stay in place."""
-    with storage_operation(request) as service, transaction(request.state.db) as db:
+    with storage_operation(request), transaction(request.state.db) as db:
         require_admin(request, named=True)
         if _row(request, id)["linked"]:
             fail(409, "storage.inUse")
         db.execute("DELETE FROM storage_targets WHERE id=%s", (id,))
-        service.plans.clear()
+        db.execute("DELETE FROM backup_prune_previews")
         audit(request, "storage.remove")
         return {"ok": True}
 

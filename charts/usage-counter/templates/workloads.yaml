@@ -1,0 +1,193 @@
+{{- $v := .Values }}
+{{- range $role := list "web" "scheduler" "ocr" }}
+{{- $cfg := index $v $role }}
+{{- $web := eq $role "web" }}
+{{- $ocr := eq $role "ocr" }}
+{{- $spool := and $v.ocr.enabled (or $web $ocr) }}
+{{- $component := dict "root" $ "component" $role }}
+{{- if or (not $ocr) $v.ocr.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+  labels:
+    {{- include "uc.labels" $component | nindent 4 }}
+spec:
+  {{- if $ocr }}
+  replicas: 1
+  strategy: {type: Recreate}
+  {{- else }}
+  {{- if not (and $web $v.web.autoscaling.enabled) }}
+  replicas: {{ $cfg.replicas }}
+  {{- end }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "uc.match" $component | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "uc.labels" $component | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") $ | sha256sum }}
+    spec:
+      {{- include "uc.pod" $ | nindent 6 }}
+      terminationGracePeriodSeconds: {{ if $web }}60{{ else }}180{{ end }}
+      {{- if not $ocr }}
+      {{- include "uc.vaultInit" $ | nindent 6 }}
+      topologySpreadConstraints:
+        {{- range $key := list "kubernetes.io/hostname" "topology.kubernetes.io/zone" }}
+        - maxSkew: 1
+          topologyKey: {{ $key }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "uc.match" $component | nindent 14 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ $role }}
+          image: {{ include "uc.image" $ | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          securityContext:
+            {{- include "uc.security" $ | nindent 12 }}
+          resources:
+            {{- toYaml $cfg.resources | nindent 12 }}
+          {{- if not $ocr }}
+          envFrom:
+            - configMapRef: {name: {{ $.Release.Name }}-runtime}
+          {{- end }}
+          env:
+            - {name: XDG_CACHE_HOME, value: /tmp}
+            {{- if $spool }}
+            - {name: OCR_SPOOL_DIR, value: /ocr-spool/jobs}
+            {{- end }}
+            {{- if and $web (eq $v.auth.mode "disabled") }}
+            - {name: HOST, value: "127.0.0.1"}
+            {{- end }}
+            {{- if and $web $v.monitoring.enabled }}
+            - {name: METRICS_PORT, value: "9090"}
+            {{- end }}
+          {{- if $web }}
+          ports:
+            - {name: http, containerPort: 3001}
+            {{- if $v.monitoring.enabled }}
+            - {name: metrics, containerPort: 9090}
+            {{- end }}
+          {{- if eq $v.auth.mode "disabled" }}
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3001/healthz', timeout=5).close()"]
+            timeoutSeconds: 7
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import socket; socket.create_connection(('127.0.0.1',3001),timeout=3).close()"]
+            initialDelaySeconds: 45
+            timeoutSeconds: 5
+            periodSeconds: 15
+          {{- else }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders: [{name: Host, value: localhost}]
+            timeoutSeconds: 6
+            periodSeconds: 5
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 15
+          {{- end }}
+          {{- else }}
+          {{- $module := ternary "backend.ocr_worker" "backend.scheduler" $ocr }}
+          command: ["python", "-m", {{ $module | quote }}]
+          readinessProbe:
+            exec:
+              command: ["python", "-m", {{ $module | quote }}, "--healthcheck"]
+            timeoutSeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["python", "-m", {{ $module | quote }}, "--healthcheck"]
+            initialDelaySeconds: 45
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 5
+          {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+            {{- if not $ocr }}
+            {{- include "uc.mounts" $ | nindent 12 }}
+            {{- end }}
+            {{- if $spool }}
+            - {name: spool, mountPath: /ocr-spool}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: {{ if $ocr }}64Mi{{ else }}1Gi{{ end }}}
+        - name: data
+          {{- if $web }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" $.Release.Name) $v.storage.existingClaim | quote }}
+          {{- else }}
+          emptyDir: {sizeLimit: {{ if $ocr }}1Mi{{ else }}1Gi{{ end }}}
+          {{- end }}
+        {{- if not $ocr }}
+        {{- include "uc.volumes" $ | nindent 8 }}
+        {{- end }}
+        {{- if $spool }}
+        - name: spool
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-spool" $.Release.Name) $v.ocr.existingClaim | quote }}
+        {{- end }}
+{{- if and (not $ocr) (or (gt (int $cfg.replicas) 1) (and $web $v.web.autoscaling.enabled)) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "uc.match" $component | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-web
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "uc.match" (dict "root" . "component" "web") | nindent 4 }}
+  ports:
+    - {name: http, port: 3001, targetPort: http}
+{{- if $v.web.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}-web
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ .Release.Name }}-web}
+  minReplicas: {{ $v.web.autoscaling.min }}
+  maxReplicas: {{ $v.web.autoscaling.max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $v.web.autoscaling.targetCPU }}
+{{- end }}

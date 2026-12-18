@@ -1,6 +1,7 @@
 """Request guards shared by the browser and API. All limits apply before parsing."""
 
 import asyncio
+import hmac
 import ipaddress
 import json
 import logging
@@ -157,6 +158,29 @@ def _check_upload(request, config):
             request.state.db = None
 
 
+def _shared_limit(request, dsn):
+    """Count API and sign-in requests on the primary before reading the body, across all replicas."""
+    bucket, limit, seconds = _bucket(request.scope["path"], request.method)
+    key = hmac.digest(
+        request.app.state.review_key, json.dumps(["limit", request.state.client_ip, bucket]).encode(), "sha256"
+    )
+    with connect(dsn) as db:
+        count, retry = db.execute(
+            """INSERT INTO request_limits VALUES (%s,1,now()+make_interval(secs=>%s))
+               ON CONFLICT (key) DO UPDATE SET
+                 attempts=CASE WHEN request_limits.expires_at<=now() THEN 1
+                               ELSE LEAST(request_limits.attempts+1,%s) END,
+                 expires_at=CASE WHEN request_limits.expires_at<=now() THEN excluded.expires_at
+                                 ELSE request_limits.expires_at END
+               RETURNING attempts, CEIL(EXTRACT(epoch FROM expires_at-now()))::integer""",
+            (key, seconds, limit + 1),
+        ).fetchone()
+    request.state.retry = max(1, retry)
+    request.state.rate = f'"{bucket}";r={max(0, limit - count)};t={request.state.retry}'
+    if count > limit:
+        fail(429, "rate.limit")
+
+
 class Gateway:
     def __init__(self, app, config):
         self.app = app
@@ -261,6 +285,8 @@ class Gateway:
             self._limit(request)
             if not api:
                 return await self.app(scope, receive, guarded)
+            if config.web_ha:
+                await run_in_threadpool(_shared_limit, request, config.database_url)
             _origin(request, config)
             if request.headers.get("content-encoding", "identity").lower() != "identity":
                 fail(415, "request.invalid")

@@ -64,6 +64,30 @@ def connect(dsn):
     return db
 
 
+STARTUP_LOCK = 610001
+RECOVERY_LOCK = 610002
+SCHEDULER_LOCK = 610003
+
+
+def acquire(db, slot, *, wait=False):
+    """Hold until this dedicated session closes, including across transaction boundaries."""
+    if wait:
+        db.execute("SELECT pg_advisory_lock(%s,current_schema()::regnamespace::int)", (slot,))
+        return True
+    return db.execute("SELECT pg_try_advisory_lock(%s,current_schema()::regnamespace::int)", (slot,)).fetchone()[0]
+
+
+def recovery_owner(db):
+    """Session label of the live operation. A disconnected owner's lock vanishes automatically."""
+    row = db.execute(
+        """SELECT a.application_name FROM pg_locks l JOIN pg_stat_activity a USING(pid)
+           WHERE l.locktype='advisory' AND l.granted AND l.database=a.datid AND a.datname=current_database()
+             AND l.classid=%s AND l.objid=current_schema()::regnamespace::oid AND l.objsubid=2""",
+        (RECOVERY_LOCK,),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def initialize(db):
     if db.info.server_version < 160000:
         raise ValueError("PostgreSQL 16 or newer required")

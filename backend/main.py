@@ -4,7 +4,6 @@ import asyncio
 import ipaddress
 import logging
 import os
-import threading
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,12 +32,12 @@ from . import (
     water,
 )
 from .core import ApiError
-from .db import connect, database_url, initialize
+from .db import STARTUP_LOCK, acquire, connect, database_url, initialize
 from .gateway import Gateway, problem
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-VERSION = "6.0.0"
+VERSION = "6.1.0"
 
 
 @dataclass(frozen=True)
@@ -51,6 +50,8 @@ class Config:
     allowed_hosts: set
     trusted_proxy_cidrs: tuple
     auth: auth.Config
+    scheduler_enabled: bool
+    web_ha: bool
 
 
 def settings(env):
@@ -68,6 +69,10 @@ def settings(env):
         raise ValueError("Configure explicit hosts and trusted proxy ranges")
     path = Path(env.get("DATA_DIR") or ROOT / "data").resolve()
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    web_ha = auth.env_flag(env, "WEB_HA_ENABLED")
+    embedded = auth.env_flag(env, "SCHEDULER_ENABLED", default="false" if web_ha else "true")
+    if web_ha and embedded:
+        raise ValueError("WEB_HA_ENABLED requires a separate scheduler")
     return Config(
         database_url(env),
         str(path),
@@ -77,6 +82,8 @@ def settings(env):
         entries("ALLOWED_HOSTS"),
         proxies,
         auth.configure(env),
+        embedded,
+        web_ha,
     )
 
 
@@ -96,7 +103,7 @@ async def lifespan(app):
     tasks = []
     try:
         await run_in_threadpool(auth.initialize, app)
-        if not app.state.testing:
+        if app.state.config.scheduler_enabled and not app.state.testing:
             tasks = [
                 asyncio.create_task(_schedule(app, run, delay))
                 for run, delay in ((auth.tick, 3600), (storage_admin.tick, 60))
@@ -233,8 +240,9 @@ def create_app(env=None):
     config = settings(env)
     app = _application(config)
     app.state.testing = env.get("TESTING") == "true"
-    app.state.recovery_lock = threading.Lock()
     with connect(config.database_url) as db:
+        # Keep schema, optional ledger import and vault migration in one startup sequence.
+        acquire(db, STARTUP_LOCK, wait=True)
         initialize(db)
         if source := env.get("LEGACY_SQLITE_PATH"):
             from .archive import migrate_legacy
@@ -344,7 +352,8 @@ before confirming them. Never retry a stale replacement without a new preview.""
     @app.get("/healthz", include_in_schema=False)
     def health():
         with connect(config.database_url) as probe:
-            probe.execute("SELECT 1 FROM backup_state WHERE id=1")
+            if not probe.execute("SELECT 1 FROM backup_state WHERE id=1 AND NOT pg_is_in_recovery()").fetchone():
+                raise HTTPException(503)
         return {"ok": True}
 
     @app.get("/{path:path}", include_in_schema=False)

@@ -1,0 +1,95 @@
+# Defaults use existing PostgreSQL and a private ClusterIP. No passwords in values.
+image:
+  repository: ghcr.io/maltekiefer/usage-counter
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+web:
+  replicas: 2
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 1Gi}
+  autoscaling:
+    enabled: false
+    min: 2
+    max: 6
+    targetCPU: 70
+scheduler:
+  replicas: 2
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 1Gi}
+database:
+  host: ""
+  port: 5432
+  name: usage
+  user: usage
+  secretName: ""
+  sslMode: require
+  caSecretName: ""
+  # Requires the CloudNativePG operator. The cluster survives a Helm uninstall.
+  cluster:
+    enabled: false
+    instances: 3
+    image: ghcr.io/cloudnative-pg/postgresql:19.0-202612070809-system-trixie@sha256:d8fa1853a8fa8f124d1396b410ab1f94ba5d143dc631ce8b017e32122225e4b3
+    size: 10Gi
+    storageClass: ""
+storage:
+  vaultSecretName: ""
+  existingClaim: ""
+  accessModes: [ReadWriteMany]
+  size: 2Gi
+  storageClass: ""
+ocr:
+  enabled: false
+  existingClaim: ""
+  accessModes: [ReadWriteMany]
+  size: 1Gi
+  storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+backup:
+  enabled: false
+  schedule: "17 * * * *"
+  secretName: ""
+  external: false
+  suspend: false
+  # Only for isolated recovery tests. Production uses a dedicated B2 repository.
+  localClaim: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+allowedHosts: []
+trustedProxyCIDRs: []
+auth:
+  mode: disabled
+  accessMode: shared
+  allowedEmails: []
+  adminEmails: []
+  secretName: ""
+  publicHost: ""
+  samlRotation: false
+  oidc:
+    provider: pocket-id
+    issuer: ""
+    clientID: ""
+    googleDomain: ""
+networkPolicy:
+  enabled: true
+  gatewayNamespace: ""
+gateway:
+  enabled: false
+  # Supply the name and HTTPS listener of an existing Gateway, or create one.
+  name: ""
+  listener: https
+  create: false
+  className: ""
+  clusterIssuer: ""
+monitoring:
+  enabled: false
+  namespace: monitoring
+  podMonitor: false
+  dashboard: false
+  labels: {}

@@ -5,11 +5,13 @@ import logging
 import os
 import re
 import resource
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from threading import Event
 
 from . import document_ocr
 from . import ocr_queue as queue
@@ -133,13 +135,16 @@ def main():
         command(time.monotonic() + 10, helper, "-v")
     if not {"deu", "eng"} <= set(command(time.monotonic() + 10, "tesseract", "--list-langs").split()):
         raise RuntimeError("German and English language data required")
-    while True:
+    # Kubernetes runs this worker as PID 1. Drain the current PDF before leaving the spool.
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    while not stop.is_set():
         try:
             queue.write(root / queue.HEARTBEAT, b"")
             work(root)
         except OSError, ValueError:
             logging.getLogger(__name__).warning("ocr.queue_unavailable")
-        time.sleep(1)
+        stop.wait(1)
 
 
 if __name__ == "__main__":

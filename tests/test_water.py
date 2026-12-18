@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend import archive, water
 from backend.core import ApiError
-from backend.db import connect
+from backend.db import RECOVERY_LOCK, acquire, connect
 from backend.main import create_app
 
 PATH = "/api/water-migration"
@@ -42,7 +42,8 @@ def test_private_water_snapshot_and_correction(client, pg_env):
     assert client.post(PATH, json={"plan": [plan[0] | {"corrected": 720.2}]}).status_code == 409
     assert client.post(PATH, json={"plan": plan * 2}).status_code == 422
     assert client.post(PATH, json={"plan": []}).status_code == 422
-    with client.app.state.recovery_lock:
+    with connect(client.app.state.config.database_url) as blocker:
+        assert acquire(blocker, RECOVERY_LOCK)
         assert client.post(PATH, json={"plan": plan}).status_code == 503
     response = client.post(PATH, json={"plan": plan})
     assert response.status_code == 200, response.text

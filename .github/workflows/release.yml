@@ -60,7 +60,7 @@ jobs:
             echo "The release commit must be in main."
             exit 1
           fi
-          for workflow in ci.yml codeql.yml scorecard.yml; do
+          for workflow in ci.yml codeql.yml scorecard.yml kubernetes.yml; do
             result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
               -f branch=main -f event=push -f head_sha="$commit" --jq '.workflow_runs[0].conclusion')"
             if [[ "$result" != success ]]; then
@@ -153,3 +153,37 @@ jobs:
             fi
           done
           printf 'Image digest: %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package the chart with the verified image digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          bash scripts/kubernetes-ci-tools.sh "$RUNNER_TEMP/chart-tools" helm
+          export PATH="$RUNNER_TEMP/chart-tools:$PATH"
+          echo "$RUNNER_TEMP/chart-tools" >> "$GITHUB_PATH"
+          test "$GITHUB_REF_NAME" = "v$(awk '/^version:/ {print $2}' charts/usage-counter/Chart.yaml)"
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          sed -i "s/^  digest: .*/  digest: $DIGEST/" charts/usage-counter/values.yaml
+          helm lint --strict charts/usage-counter -f charts/usage-counter/values-production.yaml
+          helm package charts/usage-counter -d "$RUNNER_TEMP/charts"
+          helm template uc "$RUNNER_TEMP/charts/usage-counter-${GITHUB_REF_NAME#v}.tgz" > "$RUNNER_TEMP/deploy.yaml"
+          grep -F "$IMAGE@$DIGEST" "$RUNNER_TEMP/deploy.yaml"
+      - name: Publish and verify the OCI chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          registry=oci://ghcr.io/maltekiefer/charts
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "$RUNNER_TEMP/charts/usage-counter-$version.tgz" "$registry"
+          helm pull "$registry/usage-counter" --version "$version" --destination "$RUNNER_TEMP"
+          cmp "$RUNNER_TEMP/charts/usage-counter-$version.tgz" "$RUNNER_TEMP/usage-counter-$version.tgz"
+      - name: Attest the downloadable chart
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/charts/*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helm-chart
+          path: ${{ runner.temp }}/charts/*.tgz
+          if-no-files-found: error

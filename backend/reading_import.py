@@ -5,7 +5,6 @@ import hmac
 import io
 import json
 import re
-import secrets
 from itertools import pairwise
 from typing import Annotated, Literal
 
@@ -22,7 +21,6 @@ router = APIRouter(prefix="/api/objects/{id}/readings", tags=["Reading CSV"])
 MAX_ROWS = 500
 EXPORT_LIMIT = 10 * 1024**2
 FORMULA = re.compile(r"^[\s\ufeff]*['=+@＝＋－＠-]")
-PREVIEW_KEY = secrets.token_bytes(32)
 
 
 class CsvRequest(BaseModel):
@@ -54,7 +52,7 @@ class CsvPreview(BaseModel):
     previewId: str
 
 
-def classify(db, prop, items, wall_now, actor):
+def classify(db, prop, items, wall_now, actor, review_key):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_ROWS:
         raise Problem("csv.rows", max=MAX_ROWS)
     # Fetch only meters of the selected property, so foreign IDs remain indistinguishable from missing ones.
@@ -105,8 +103,8 @@ def classify(db, prop, items, wall_now, actor):
         "rows": statuses,
     }
     # Bind the interpretation of local timestamps as well as the submitted values.
-    review = [actor, prop["id"], zone, generation(db), items, result]
-    result["previewId"] = hmac.digest(PREVIEW_KEY, json.dumps(review, sort_keys=True).encode(), "sha256").hex()
+    review = ["csv", actor, prop["id"], zone, generation(db), items, result]
+    result["previewId"] = hmac.digest(review_key, json.dumps(review, sort_keys=True).encode(), "sha256").hex()
     return result, candidates
 
 
@@ -116,7 +114,7 @@ def csv_action(request, object_id, body, time_zone, merge):
         require_access(request, "object", object_id, "recorder")
         prop = get_property(db, object_id)
         now = rules.reading_wall_now(prop["time_zone"] or time_zone)
-        result, rows = classify(db, prop, body.rows, now, review_principal(request))
+        result, rows = classify(db, prop, body.rows, now, review_principal(request), request.app.state.review_key)
         if merge:
             if not re.fullmatch(r"[a-f0-9]{64}", body.previewId):
                 raise Problem("csv.previewRequired")

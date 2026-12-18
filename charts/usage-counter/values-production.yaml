@@ -1,0 +1,37 @@
+# Example for a cluster with an RWX StorageClass, CloudNativePG, a Gateway
+# controller, cert-manager, Prometheus Operator and a Grafana dashboard sidecar.
+database:
+  cluster:
+    enabled: true
+  sslMode: verify-full
+storage:
+  vaultSecretName: usage-vault
+ocr:
+  enabled: true
+web:
+  autoscaling:
+    enabled: true
+auth:
+  mode: saml
+  accessMode: scoped
+  publicHost: usage.example.com
+  secretName: usage-sso
+  adminEmails: [admin@example.com]
+  allowedEmails: [admin@example.com]
+# Limit this to the actual Gateway proxies.
+trustedProxyCIDRs: ["192.0.2.10/32"]
+networkPolicy:
+  gatewayNamespace: gateway-system
+gateway:
+  enabled: true
+  create: true
+  className: example-gateway
+  clusterIssuer: letsencrypt-production
+backup:
+  enabled: true
+  secretName: usage-b2
+  external: true
+monitoring:
+  enabled: true
+  podMonitor: true
+  dashboard: true

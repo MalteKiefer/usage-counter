@@ -86,8 +86,8 @@ def _compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _flag(env, key):
-    value = env.get(key, "")
+def env_flag(env, key, *, default=""):
+    value = env.get(key, default)
     if value not in ("true", "1", "false", "0", ""):
         raise ValueError(f"{key} must be true or false")
     return value in ("true", "1")
@@ -101,8 +101,8 @@ def _accounts(env, key):
 
 
 def configure(env):
-    oidc_enabled = _flag(env, "OIDC_ENABLED")
-    saml_enabled = _flag(env, "SAML_ENABLED")
+    oidc_enabled = env_flag(env, "OIDC_ENABLED")
+    saml_enabled = env_flag(env, "SAML_ENABLED")
     provider = env.get("OIDC_PROVIDER") or "pocket-id"
     if provider not in ("pocket-id", "google-workspace"):
         raise ValueError("OIDC_PROVIDER must be pocket-id or google-workspace")

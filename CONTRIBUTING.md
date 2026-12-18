@@ -48,6 +48,19 @@ Use synthetic databases and isolated repositories. Keep live storage credentials
 out of tests. Check that a restore preview expires after intervening writes and
 that retention cannot cross job boundaries.
 
+## Kubernetes checks
+
+Keep the chart version, application version and Compose defaults aligned. Run `helm lint --strict charts/usage-counter` and repeat with `-f charts/usage-counter/values-production.yaml`. The two [Kubernetes jobs](.github/workflows/kubernetes.yml) exercise the chart on fresh kind clusters using synthetic data. Use a disposable Docker environment. The scripts do not reuse an existing cluster or remove the test clusters.
+
+```sh
+docker build -t usage-counter:ci .
+docker build -t usage-counter-db:ci ./postgres
+bash scripts/kubernetes-test.sh usage-counter:ci usage-counter-db:ci
+bash scripts/kubernetes-ha.sh usage-counter:ci
+```
+
+The second test needs enough Docker resources for one control plane and three workers. Check the inotify instance limit if kubelets cannot start. The release workflow checks both jobs before publishing the digest pinned chart.
+
 ## Languages, formats and units
 
 - Languages: add `src/i18n/<code>.js` with the same keys as `src/i18n/de.js`, then an entry in `LANGUAGES` in `src/lib/locale.js`. The test in `src/i18n.test.js` fails until the keys match.

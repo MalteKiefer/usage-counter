@@ -394,3 +394,13 @@ def test_configuration_and_discovery_fail_closed(pg_env, provider, tmp_path):
         TestClient(create_app({**pg_env, **CONFIG})),
     ):
         pass
+
+
+def test_workspace_login_across_different_web_replicas(client, provider, pg_env):
+    params = provider.start(client)
+    with TestClient(create_app({**pg_env, **CONFIG}), base_url=APP, follow_redirects=False) as replica:
+        replica.cookies.update(client.cookies)
+        callback = replica.get("/auth/callback", params=params)
+        assert callback.status_code == 302 and callback.headers["location"] == "/"
+        use_session(client, callback.cookies[SESSION])
+        assert client.get("/api/session").json()["user"]["email"] == ADMIN

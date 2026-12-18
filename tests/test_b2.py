@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend import auth, b2_provider, backup_jobs, storage_admin, storage_config
 from backend.core import generation, now_ms
-from backend.db import connect
+from backend.db import RECOVERY_LOCK, acquire, connect
 from backend.main import create_app
 from backend.storage_config import StorageError
 
@@ -272,7 +272,8 @@ def test_pruning_requires_fresh_plan_exact_ids_actor_and_usable_lock(api, monkey
 
     monkeypatch.setattr(backup_jobs.Restic, "prune", prune)
     route = ROOT + "/jobs/house/"
-    with client.app.state.recovery_lock:
+    with connect(client.app.state.config.database_url) as blocker:
+        assert acquire(blocker, RECOVERY_LOCK)
         assert client.post(route + "prune-preview").status_code == 429
     result = client.post(route + "prune-preview").json()
     assert result["ids"] == ids
@@ -447,3 +448,49 @@ def test_private_document_bucket_and_backup_prefixes_are_independent(api):
     conflict = target | {"name": "Other", "config": config | {"prefix": "backups/docs"}}
     assert client.post(url, json=conflict).status_code == 409
     assert client.get(url).json()["targets"][0]["id"] == created.json()["id"]
+
+
+def test_remote_plan_crosses_replicas_and_scheduled_operations_exclude_manual_runs(api, pg_env, monkeypatch):
+    first, db, _ = api
+    create_entries(first, interval=1)
+    route = ROOT + "/jobs/house/"
+    peer = TestClient(create_app(signed_env(pg_env)), base_url="http://localhost")
+    peer.cookies.update(first.cookies)
+    peer.headers.update({"Origin": "http://localhost", "X-Data-Generation": generation(db)})
+    ids = ["a" * 64]
+    calls = []
+
+    def prune(self, expected=None, authorize=None):
+        if expected is not None:
+            assert expected == ids
+            authorize()
+            calls.append(expected)
+        return ids
+
+    def backup(self, directory):
+        state = peer.get(ROOT + "/jobs").raise_for_status().json()
+        assert state["busy"] and state["jobs"][0]["busy"] == "backup"
+        assert peer.post(route + "backup").status_code == 429
+        storage_admin.tick(peer.app)
+        calls.append("backup")
+        return "f" * 64
+
+    monkeypatch.setattr(backup_jobs.Restic, "prune", prune)
+    monkeypatch.setattr(backup_jobs.Restic, "backup", backup)
+    monkeypatch.setattr(backup_jobs.Restic, "check", lambda self: None)
+    monkeypatch.setattr(backup_jobs.Restic, "list", lambda self: [{"id": "f" * 64}])
+    try:
+        storage_admin.tick(first.app)
+        assert calls == ["backup"]
+        assert not peer.get(ROOT + "/jobs").json()["busy"]
+        plan = first.post(route + "prune-preview").raise_for_status().json()
+        payload = {"previewId": plan["previewId"], "confirm": "prune"}
+        assert peer.post(route + "prune", json=payload).status_code == 200
+        assert first.post(route + "prune", json=payload).status_code == 409
+        assert calls == ["backup", ids]
+        plan = first.post(route + "prune-preview").raise_for_status().json()
+        first.put(ROOT + "/jobs/house", json={"keepLast": 9}).raise_for_status()
+        payload["previewId"] = plan["previewId"]
+        assert peer.post(route + "prune", json=payload).status_code == 409
+    finally:
+        peer.close()
