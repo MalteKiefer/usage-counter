@@ -30,7 +30,8 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 WORKDIR /app
 # Run only distribution packages from the pinned Alpine release branch.
 # hadolint ignore=DL3018
-RUN apk add --no-cache 'sqlite-libs>=3.54.1-r1' postgresql19-client restic tzdata font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng \
+RUN apk add --no-cache 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' \
+    'sqlite-libs>=3.54.1-r1' postgresql19-client restic tzdata font-liberation poppler-utils tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-eng \
  && rm -rf /usr/local/lib/python3.15/site-packages/pip* /usr/local/lib/python3.15/ensurepip /usr/local/bin/pip* \
  && mkdir -p /data /ocr-spool \
  && chown 1000:1000 /data /ocr-spool \

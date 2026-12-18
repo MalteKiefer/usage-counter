@@ -132,7 +132,7 @@ Keep each server snapshot private. Archive names, object sizes, identifiers and 
 
 ## Runtime security updates
 
-Release 6.1.0 requires Alpine 3.25 packages `sqlite-libs>=3.54.1-r1` in the application image and `krb5-libs>=1.22.4-r0` in the Compose PostgreSQL image. These two fixes are the only exceptions to the seven day update window for this release. Rebuild both images when upgrading from source. If a mirror lacks a required package for your architecture, wait for the signed package before rebuilding.
+Release 6.1.0 requires Alpine 3.25 packages `sqlite-libs>=3.54.1-r1` in the application image and `krb5-libs>=1.22.4-r0` in the Compose PostgreSQL image. Both images also require `busybox`, `busybox-binsh` and `ssl_client` from BusyBox 1.38.0-r13 or later. These three security fixes are the only exceptions to the seven day update window for this release. Rebuild both images when upgrading from source. If a mirror lacks a required package for your architecture, wait for the signed package before rebuilding.
 
 ## Operational checks
 

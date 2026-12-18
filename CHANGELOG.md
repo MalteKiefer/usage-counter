@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
+* Update BusyBox, its shell and SSL client in both runtime images to address CVE-2026-124747.
 * Require patched Alpine libraries for SQLite in the application image (CVE-2026-119586) and Kerberos in the Compose PostgreSQL image (CVE-2026-137717).
 
 ## [6.0.0] 2026-12-17
