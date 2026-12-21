@@ -201,10 +201,10 @@ Prepare the namespace, credentials and storage classes as described in the [inst
 
 ```sh
 helm upgrade --install usage-counter oci://ghcr.io/maltekiefer/charts/usage-counter \
-  --version 6.1.1 --namespace usage-counter --values values.local.yaml --wait --timeout 15m
+  --version 6.1.2 --namespace usage-counter --values values.local.yaml --wait --timeout 15m
 ```
 
-The [signed release files](https://github.com/MalteKiefer/usage-counter/releases/tag/v6.1.1) also include the same packaged chart for installation without registry access.
+The [signed release files](https://github.com/MalteKiefer/usage-counter/releases/tag/v6.1.2) also include the same packaged chart for installation without registry access.
 
 ### Upgrade from SQLite
 
@@ -392,7 +392,7 @@ Invalid values stop the server at start-up with a message that names the variabl
 | `OIDC_ENABLED` | `false` | `true` turns on sign-in with Pocket-ID or Google Workspace, see below |
 | `SAML_ENABLED` | `false` | `true` turns on SAML sign-in with Google Workspace, see below |
 | `SESSION_DAYS` | `7` | How long a sign-in stays valid, 1 to 30 days |
-| `USAGE_COUNTER_VERSION` | `6.1.1` | Image tag used by Docker Compose |
+| `USAGE_COUNTER_VERSION` | `6.1.2` | Image tag used by Docker Compose |
 
 ### Secrets from files
 
