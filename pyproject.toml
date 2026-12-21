@@ -3,7 +3,7 @@ name = "usage-counter"
 version = "6.1.1"
 requires-python = ">=3.15,<3.16"
 dependencies = [
-  "fastapi>=0.121,<1",
+  "fastapi>=0.168.0,<1",
   "uvicorn>=0.38,<1",
   "cryptography>=46",
   "httpx2>=2.18.1,<3",
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9", "ruff>=0.14"]
+dev = ["pytest>=9", "ruff>=0.17.7"]
 
 [tool.uv]
 package = false
