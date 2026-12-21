@@ -37,7 +37,7 @@ from .gateway import Gateway, problem
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-VERSION = "6.1.0"
+VERSION = "6.1.1"
 
 
 @dataclass(frozen=True)

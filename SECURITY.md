@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 6.1.0   | yes       |
+| 6.1.1   | yes       |
+| 6.1.0   | no        |
 | 6.0.x   | no        |
 | 5.4.x   | no        |
 | 5.3.x   | no        |
@@ -136,6 +137,7 @@ Release 6.1.0 requires Alpine 3.25 packages `sqlite-libs>=3.54.1-r1` in the appl
 
 ## Operational checks
 
+* After switching meters, verify that the drawing, detail link and reading form refer to the selected meter and that unsaved values from the previous meter are absent.
 * Confirm the actual listener, HTTPS origin, proxy trust, Google application assignment and named administrators after deployment. The `access.policy` startup event reports counts and a warning for private network mode or unrestricted shared administration. Review grants after replacements. Access history retains old and new roles and a ledger reference for new events. Retention defaults to unlimited. A nonzero `ACCESS_AUDIT_RETENTION_DAYS` deletes older records at startup and daily.
 * Monitor failed logins by provider, phase and reason. Correlate early SAML errors via `X-Login-Reference`. Alert on `auth.signing_keys_expiring` and `auth.signing_keys_unavailable` at startup and hourly. Rotate certificates before the last usable key expires. Keep callback bodies, cookies, query strings and user addresses out of logs.
 * Alert on failed `backup.operation` and `backup.job` events, missed jobs and failed checks. Limit access and retention for operational logs independently. Check the OCR worker with `python -m backend.ocr_worker --healthcheck`. Investigate stale heartbeats, queue age and repeated failures. Monitor `prices.refresh` for stale periods and feed failures.

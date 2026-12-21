@@ -384,9 +384,9 @@ export default function MeterView({
   return (
     <div className="dashboard dashboard-meters">
       {pageHeader}
-      <PlanHeader key={meter.id} meter={meter} meters={meters} onSelectMeter={onSelectMeter} onDetail={onDetail} />
+      <PlanHeader key={`plan:${meter.id}`} meter={meter} meters={meters} onSelectMeter={onSelectMeter} onDetail={onDetail} />
       {tank ? (
-        <div key={meter.id} className={canRecord ? 'dashboard-entry-split' : 'dashboard-entry-form'}>
+        <div key={`entry:${meter.id}`} className={canRecord ? 'dashboard-entry-split' : 'dashboard-entry-form'}>
           {canRecord && <EntryCard tabs={entryTabs} meterName={meter.name} initialTab={entryTab} onSelectEntry={onSelectEntry} />}
           <TankCard
             wood={wood}

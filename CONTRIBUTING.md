@@ -39,6 +39,8 @@ calculation changes in `src/lib/*.test.js`. For navigation or form changes, also
 affected flow in a browser. Use sample data and mock identity providers for local authentication
 tests. Check every new delegated operation in Swagger and add tests for its scope, owner permissions, property boundary and input errors. Keep the token scope policy in `backend/tokens.py` aligned with the documented operations. Database tests create a unique schema per case and drop only that schema on exit.
 
+For meter navigation, open `/tests/meter-switch.html` on the local Vite server. The test uses sample readings and should display `Passed` after switching from heating oil to electricity and returning to the dashboard.
+
 For [energy balances](README.md#electricity-and-heat-balances), test shared and mismatched observation times, zero and missing exports, multiple meters of one kind and incomplete tariff coverage. Check that pump electricity is counted once. Exercise batch entry, keyboard navigation, interval playback and reduced motion in the browser.
 
 For image or storage changes, run `docker build -t usage-counter:ci .` and

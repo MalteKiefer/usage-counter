@@ -2,8 +2,8 @@ apiVersion: v2
 name: usage-counter
 type: application
 description: Usage Counter web, scheduler, offline OCR and encrypted recovery
-version: 6.1.0
-appVersion: "6.1.0"
+version: 6.1.1
+appVersion: "6.1.1"
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/MalteKiefer/usage-counter
 sources:

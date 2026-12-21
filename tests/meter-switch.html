@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Meter switch regression</title>
+<output>Running</output>
+<main></main>
+<script type="module">
+  import { createElement } from 'react';
+  import { flushSync } from 'react-dom';
+  import { createRoot } from 'react-dom/client';
+  import MeterView from '../src/views/MeterView.jsx';
+
+  const oil = { id: 1, name: 'Heating oil', kind: 'oil', tank_size: 3000 };
+  const power = { id: 2, name: 'Electricity', kind: 'power' };
+  const range = { label: 'range.all', days: null };
+  const props = {
+    meters: [oil, power], range, ranges: [range], timeZone: 'Europe/Berlin',
+    refills: [], tankLevels: [], readings: [], actions: {},
+  };
+  const main = document.querySelector('main');
+  const root = createRoot(main);
+  const result = document.querySelector('output');
+
+  // Keep the same root across navigation so React has to retire the previous scene.
+  function show(meter, page = 'meters') {
+    flushSync(() => root.render(createElement(MeterView, { ...props, meter, page })));
+    const drawings = main.querySelectorAll('.house-map .drawing');
+    if (drawings.length !== 1 || drawings[0].getAttribute('src') !== `/scenes/${meter.kind}.webp`
+        || main.querySelectorAll('.map-open').length !== 1) {
+      result.textContent = `Failed on ${page} for ${meter.name}: ${drawings.length} drawings`;
+      throw new Error(result.textContent);
+    }
+  }
+
+  show(oil);
+  props.readings = [{ id: 1, meter_id: oil.id, read_at: '2026-12-01T10:00Z', meter: 2500, tank_level: 1250 }];
+  show(oil);
+  show(power);
+  show(power, 'overview');
+  root.unmount();
+  result.textContent = 'Passed';
+</script>
+</html>

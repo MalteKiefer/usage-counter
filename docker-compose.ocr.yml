@@ -6,7 +6,7 @@ services:
       - ocr-spool:/ocr-spool
 
   ocr:
-    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-6.1.0}}
+    image: ${USAGE_COUNTER_IMAGE:-ghcr.io/maltekiefer/usage-counter:${USAGE_COUNTER_VERSION:-6.1.1}}
     command: ["python", "-m", "backend.ocr_worker"]
     restart: unless-stopped
     depends_on:
