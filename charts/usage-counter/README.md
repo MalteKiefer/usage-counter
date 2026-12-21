@@ -44,7 +44,7 @@ Install from the OCI registry or use the signed archive attached to the GitHub r
 
 ```sh
 helm upgrade --install usage-counter oci://ghcr.io/maltekiefer/charts/usage-counter \
-  --namespace usage-counter --version 6.1.1 --values values.local.yaml --wait --timeout 15m
+  --namespace usage-counter --version 6.1.2 --values values.local.yaml --wait --timeout 15m
 kubectl -n usage-counter get deployment,service,pvc,cronjob
 kubectl -n usage-counter port-forward service/usage-counter-web 8080:3001
 ```
@@ -59,7 +59,7 @@ Open http://127.0.0.1:8080 through the port forward. Without sign in, the API bi
 4. The default two web replicas spread across nodes and zones where possible. Enable `web.autoscaling.enabled` with a working resource metrics API. Pod disruption budgets protect at least one replica on voluntary disruptions. Two schedulers elect one active process in PostgreSQL. A standby checks for leadership every five seconds. Never run the Compose scheduler against the same database during a cutover.
 5. Enable `ocr.enabled` with an enforcing CNI and test that the worker cannot connect to PostgreSQL. A single worker handles the queue. Updates finish the active document before replacing it. Job processing can pause during rescheduling. The queue is sensitive temporary data.
 6. Enable `monitoring.enabled` to expose aggregate request counts only on internal port 9090. Configure `monitoring.namespace`, enable `monitoring.podMonitor` with Prometheus Operator and set `monitoring.labels` to match its selector. The optional Grafana dashboard needs a ConfigMap sidecar watching `grafana_dashboard=1`, a default Prometheus data source and kube-state-metrics. Alert on missing replicas, failing jobs and stale backups.
-7. Follow the [Kubernetes recovery guide](https://github.com/MalteKiefer/usage-counter/blob/v6.1.1/BACKUPS.md#kubernetes-recovery) for B2. Retain the chart, versioned nonsecret values and access to the recovery repository outside this cluster.
+7. Follow the [Kubernetes recovery guide](https://github.com/MalteKiefer/usage-counter/blob/v6.1.2/BACKUPS.md#kubernetes-recovery) for B2. Retain the chart, versioned nonsecret values and access to the recovery repository outside this cluster.
 
 ## Moving from Docker Compose
 

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.1.2] 2026-12-21
+
+### Changed
+
+* Updated FastAPI to 0.168.0 and set the minimum versions of PyJWT and psycopg to the versions already in use, 2.15.1 and 3.3.10.
+* Updated the development tools to Ruff 0.17.7, ESLint 10.17.0 and Vite 8.4.3.
+
 ## [6.1.1] 2026-12-21
 
 ### Fixed
