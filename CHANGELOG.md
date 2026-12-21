@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+* Switching from a tank or fuel store to another meter now removes the previous house drawing and its controls, including when returning to the dashboard.
+
 ## [6.1.0] 2026-12-18
 
 ### Added
