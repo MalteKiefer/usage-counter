@@ -245,6 +245,29 @@ def test_spool_must_be_private_and_cannot_be_a_link(tmp_path):
         queue.enqueue(root / ("a" * 64 + "-power"), PDF)
     assert root.stat().st_mode & 0o777 == 0o750
     assert not list(root.iterdir())
+    setgid = tmp_path / "setgid"
+    setgid.mkdir(mode=0o700)
+    setgid.chmod(0o2700)
+    assert queue.prepare(setgid) == setgid.resolve()
+    setgid.chmod(0o2750)
+    with pytest.raises(ValueError, match="private"):
+        queue.prepare(setgid)
+
+
+def test_queue_evicts_oldest_completed_job_when_spool_is_full(tmp_path):
+    spool = queue.prepare(tmp_path / "full")
+    now = time.time()
+    for n in range(64):
+        job = spool / f"{n:064x}-power"
+        job.mkdir(mode=0o700)
+        result = job / "result.json"
+        queue.write(result, b'{"state":"ready","suggestions":{}}')
+        os.utime(result, (now - 1000 + n, now - 1000 + n))
+    fresh = spool / f"{64:064x}-power"
+    assert queue.enqueue(fresh, PDF) == {"state": "pending"}
+    assert not (spool / f"{0:064x}-power").exists()
+    assert (spool / f"{1:064x}-power").exists()
+    assert fresh.exists()
 
 
 def test_invalid_or_expired_proposal_cannot_authorize_saving(client):

@@ -170,3 +170,86 @@ def test_legacy_and_library_uploads_share_the_capacity_budget(pg_env):
         )
         assert response.status_code == 413
         assert client.get("/api/backup").status_code == 200
+
+
+def test_remote_download_reauthorizes_against_fresh_state(pg_env, tmp_path, monkeypatch):
+    from backend import document_storage as transport
+    from backend.db import connect
+
+    key = tmp_path / "vault.key"
+    key.write_bytes(b"k" * 32)
+    key.chmod(0o600)
+    env = pg_env | {
+        "STORAGE_MASTER_KEY_FILE": str(key),
+        "OIDC_ENABLED": "true",
+        "OIDC_ISSUER_URL": "http://localhost:9999",
+        "OIDC_CLIENT_ID": "test-client",
+        "OIDC_CLIENT_SECRET": "test-secret",
+        "OIDC_REDIRECT_URL": "http://localhost/auth/callback",
+        "OIDC_ALLOWED_EMAILS": "admin@example.org",
+        "AUTH_ADMIN_EMAILS": "admin@example.org",
+    }
+    monkeypatch.setattr("backend.oidc.discover", lambda cfg: {"issuer": cfg.issuer})
+    store = {}
+    monkeypatch.setattr(transport, "put", lambda cfg, k, data: store.__setitem__(k, data))
+    with TestClient(create_app(env), base_url="http://localhost") as client:
+        with connect(env["DATABASE_URL"]) as db:
+            uid = db.execute(
+                "INSERT INTO users(issuer,sub,email,name) VALUES (%s,'sub','admin@example.org','Admin') RETURNING id",
+                ("http://localhost:9999",),
+            ).fetchone()[0]
+            from backend import auth
+
+            token = "session-token-value"
+            db.execute(
+                "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (%s,%s,%s)",
+                (auth.session_hash(client.app.state.config.auth, token), uid, auth.now_ms() + 600_000),
+            )
+        client.cookies.set(client.app.state.config.auth.cookie_name, token)
+        client.headers["Origin"] = "http://localhost"
+        client.headers["X-Data-Generation"] = client.get("/api/objects").headers["X-Data-Generation"]
+        client.post("/api/objects", json={"name": "Test"}).raise_for_status()
+        client.post("/api/objects/1/meters", json={"kind": "power", "name": "Power"}).raise_for_status()
+        target_id = (
+            client.post(
+                "/api/admin/storage",
+                json={
+                    "name": "Dropbox",
+                    "provider": "dropbox",
+                    "config": {"accessToken": "synthetic-token", "prefix": "docs"},
+                },
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        doc_path = uploaded(client, storageId=target_id)
+
+        def revoke_mid_download(cfg, k, limit):
+            with connect(env["DATABASE_URL"]) as db:
+                db.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
+            return store[k]
+
+        monkeypatch.setattr(transport, "get", revoke_mid_download)
+        assert client.get(doc_path + "/file?source=remote").status_code == 401
+
+
+def test_concurrent_library_uploads_share_three_slot_pool(client, monkeypatch):
+    import threading
+
+    from backend import contracts
+
+    entered = threading.Barrier(2, timeout=5)
+    original = contracts.is_pdf
+
+    def slow_check(pdf):
+        entered.wait()
+        return original(pdf)
+
+    monkeypatch.setattr(contracts, "is_pdf", slow_check)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(upload, client, pdf=PDF.replace(b"new", b"one"), filename="one.pdf"),
+            pool.submit(upload, client, pdf=PDF.replace(b"new", b"two"), filename="two.pdf"),
+        ]
+        statuses = sorted(f.result().status_code for f in futures)
+    assert statuses == [201, 201]

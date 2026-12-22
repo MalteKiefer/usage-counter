@@ -219,3 +219,9 @@ def test_reject_ambiguous_containers_and_invalid_sources(monkeypatch):
     for arg in ("--version", "docs-" + "a" * 32 + "/other", "job-key"):
         with pytest.raises(ValueError):
             external_service.stream("a" * 12, arg)
+
+
+def test_vault_path_does_not_require_data_dir_when_key_file_is_set():
+    assert storage_config.vault_path({"STORAGE_MASTER_KEY_FILE": "/vault/vault-key"}) == "/vault/vault-key"
+    with pytest.raises(ValueError):
+        storage_config.vault_path({}, "")

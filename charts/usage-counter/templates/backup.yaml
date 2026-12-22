@@ -25,7 +25,7 @@ spec:
         spec:
           restartPolicy: Never
           {{- include "uc.pod" . | nindent 10 }}
-          {{- include "uc.vaultInit" . | nindent 10 }}
+          {{- include "uc.vaultInit" (dict "root" . "waitReplica" false) | nindent 10 }}
           containers:
             - name: backup
               image: {{ include "uc.image" . | quote }}

@@ -171,8 +171,8 @@ export default function MeterForm({ meter, meters = [], gardenMeters, readings, 
           {meter.kind === 'water' && <small className="muted">{t('form.waterDecimals')}</small>}
           {meter.kind === 'water' && Number.isFinite(valueNum) &&
             <small className="muted">{t('form.waterWillSave', { value: formatWaterInput(valueNum) })}</small>}
-          {(meter.kind === 'water' || energy) &&
-            <ReadingPreview preview={preview} timeZone={timeZone} t={t} unit={unit} water={!energy} />}
+          {!hasTank &&
+            <ReadingPreview preview={preview} timeZone={timeZone} t={t} unit={unit} water={meter.kind === 'water'} />}
         </QuantityField>
         {additional.map((other) => {
           const text = otherValues[other.id] ?? '';

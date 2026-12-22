@@ -25,7 +25,7 @@ def staging_file(directory, *, existing=False):
         not directory.is_absolute()
         or not stat.S_ISDIR(info.st_mode)
         or info.st_uid != os.geteuid()
-        or stat.S_IMODE(info.st_mode) != 0o700
+        or (stat.S_IMODE(info.st_mode) & ~stat.S_ISGID) != 0o700
     ):
         raise StorageError("repository.snapshot")
     path = directory / "usage.db"

@@ -89,7 +89,9 @@ export default function FlowToolbar({ meters, meter, flowView, onFlow, onSelectM
     { id: 'water', icon: 'Droplet', label: t('kind.water'), meter: meters.find((m) => m.kind === 'water' && !m.sub_of) },
   ].filter((v) => v.meter);
   const choices = main ? [main, ...views, ...items] : items;
-  const selected = flowView ? main : items.find((item) => item.id === meter.id);
+  const selected =
+    (flowView ? choices.find((item) => item.id === flowView) ?? main : items.find((item) => item.id === meter.id)) ??
+    choices[0];
   function choose(item) {
     if (typeof item.id === 'number') onSelectMeter(item.id);
     else if (item.id === 'water' || !energy) onSelectMeter(item.meter.id);

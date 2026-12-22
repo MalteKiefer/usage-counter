@@ -28,6 +28,16 @@ logger = logging.getLogger("usage.auth")
 SAML_PROVIDER = "google-workspace-saml"
 SAML_LOGIN_COOKIE = "__Host-usage_saml_login"
 OIDC_TTL = 600
+CLOCK_SKEW_MS = 30_000
+
+
+def issuer_aliases(config):
+    """Return the configured issuer and, for root OIDC issuers, its trailing-slash alias."""
+    if not config.saml and urlsplit(config.issuer).path in ("", "/"):
+        root = config.issuer.removesuffix("/")
+        other = root + "/" if config.issuer == root else root
+        return (config.issuer, other)
+    return (config.issuer,)
 
 
 class Preferences(BaseModel):
@@ -312,15 +322,10 @@ def load_user(request):
     """,
         (session_hash(config, token), now_ms()),
     ).fetchone()
-    if not row or row["email"] not in config.allowed_emails:
+    if not row or row["email"].lower() not in config.allowed_emails:
         return None
-    if row["issuer"] != config.issuer:
-        # A browser URL serializer can add a slash at the root of the issuer.
-        if config.saml or urlsplit(config.issuer).path not in ("", "/"):
-            return None
-        root = config.issuer.removesuffix("/")
-        if row["issuer"] not in (root, root + "/"):
-            return None
+    if row["issuer"] not in issuer_aliases(config):
+        return None
     return dict(row)
 
 
@@ -424,7 +429,7 @@ def logout(request: Request):
     config = _enabled(request)
     token = _cookie(request, config.cookie_name)
     if token:
-        with transaction(request.state.db):
+        with transaction(request.state.db, check_auth=False):
             request.state.db.execute("DELETE FROM sessions WHERE token_hash=%s", (session_hash(config, token),))
     response = Response(status_code=204)
     _set(response, config, "")
@@ -453,7 +458,7 @@ def login(request: Request):
             ttl = OIDC_TTL
             nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
             location = oidc.authorize(config, request.app.state.discovery, state, nonce, verifier)
-        with transaction(request.state.db):
+        with transaction(request.state.db, check_auth=False):
             db = request.state.db
             db.execute("DELETE FROM login_states WHERE created_at < %s", (now - ttl * 1000,))
             db.execute(
@@ -486,11 +491,12 @@ def _take(request, config, state, ttl):
         or not secrets.compare_digest(browser_state, state)
     ):
         return None
-    with transaction(request.state.db):
+    with transaction(request.state.db, check_auth=False):
         row = request.state.db.execute(
             "DELETE FROM login_states WHERE state=%s RETURNING *", (_state_key(config, state),)
         ).fetchone()
-    if not row or not now_ms() - ttl * 1000 < row["created_at"] <= now_ms():
+    now = now_ms()
+    if not row or not now - ttl * 1000 < row["created_at"] <= now + CLOCK_SKEW_MS:
         return False
     return row
 
@@ -502,22 +508,43 @@ def _start(request, config, login_record, *, sub, email, name, picture=None):
     token = secrets.token_urlsafe(32)
     previous = _cookie(request, config.cookie_name)
     lifetime = config.session_days * 86400
-    with transaction(db):
+    aliases = list(issuer_aliases(config))
+    with transaction(db, check_auth=False):
         disabled = db.execute(
             """SELECT 1 FROM disabled_accounts d JOIN users u ON u.id=d.user_id
-                               WHERE u.issuer=%s AND u.sub=%s""",
-            (config.issuer, sub),
+                               WHERE u.issuer=ANY(%s) AND u.sub=%s""",
+            (aliases, sub),
         ).fetchone()
         if disabled:
             return _failure(config, "account_disabled", "authorization", True)
-        user_id = db.execute(
-            """
-            INSERT INTO users (issuer, sub, email, name, picture) VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT(issuer, sub) DO UPDATE SET email=excluded.email, name=excluded.name,
-                picture=COALESCE(excluded.picture, users.picture) RETURNING id
-        """,
-            (config.issuer, sub, email, name, picture),
-        ).fetchone()[0]
+        existing = db.execute(
+            """SELECT id, issuer FROM users WHERE issuer=ANY(%s) AND sub=%s
+               ORDER BY (issuer=%s) DESC, id ASC LIMIT 1""",
+            (aliases, sub, config.issuer),
+        ).fetchone()
+        if existing:
+            user_id = existing["id"]
+            if existing["issuer"] != config.issuer:
+                db.execute(
+                    """UPDATE users SET issuer=%s, email=%s, name=%s,
+                       picture=COALESCE(%s, picture) WHERE id=%s""",
+                    (config.issuer, email, name, picture, user_id),
+                )
+            else:
+                db.execute(
+                    """UPDATE users SET email=%s, name=%s,
+                       picture=COALESCE(%s, picture) WHERE id=%s""",
+                    (email, name, picture, user_id),
+                )
+        else:
+            user_id = db.execute(
+                """
+                INSERT INTO users (issuer, sub, email, name, picture) VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT(issuer, sub) DO UPDATE SET email=excluded.email, name=excluded.name,
+                    picture=COALESCE(excluded.picture, users.picture) RETURNING id
+            """,
+                (config.issuer, sub, email, name, picture),
+            ).fetchone()[0]
         now = now_ms()
         db.execute(
             "DELETE FROM sessions WHERE expires_at<=%s OR token_hash IN (%s, %s)",

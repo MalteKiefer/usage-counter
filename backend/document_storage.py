@@ -97,7 +97,10 @@ def _endpoint(value, allow_path):
         and not any(char in value for char in "\\?#")
         and (port is None or port == 443 or port >= 1024)
     )
-    _host(hostname)
+    host = _host(hostname)
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != 443:
+        netloc = f"{netloc}:{port}"
     path = url.path.removesuffix("/")
     _require(not path or allow_path)
     parts = [unquote(part) for part in path.split("/")[1:]]
@@ -107,7 +110,7 @@ def _endpoint(value, allow_path):
             for part in parts
         )
     )
-    return f"https://{url.netloc.lower()}" + "".join("/" + quote(part, safe="@") for part in parts)
+    return f"https://{netloc}" + "".join("/" + quote(part, safe="@") for part in parts)
 
 
 def validate_config(config):

@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, StrictBool
 
+from .auth import issuer_aliases
 from .core import audit, fail, now_ms, require_admin, transaction
 from .rules import MAX_ID, valid_id
 
@@ -84,9 +85,9 @@ def _account(request, user_id):
     if valid_id(user_id):
         row = request.state.db.execute(
             """
-            SELECT id,email FROM users WHERE id=%s AND issuer=%s
+            SELECT id,email FROM users WHERE id=%s AND issuer=ANY(%s)
         """,
-            (user_id, request.state.user["issuer"]),
+            (user_id, list(issuer_aliases(request.app.state.config.auth))),
         ).fetchone()
         if row:
             return row
@@ -105,7 +106,7 @@ def access(request: Request, before: str | None = None):
     ):
         fail(400, "id.invalid")
     db = request.state.db
-    issuer = request.state.user["issuer"]
+    issuers = list(issuer_aliases(config))
     users = []
     for row in db.execute(
         """
@@ -113,11 +114,11 @@ def access(request: Request, before: str | None = None):
             (SELECT count(*) FROM api_tokens t WHERE t.user_id=u.id AND t.revoked_at IS NULL
              AND t.expires_at>%s) AS "activeTokens"
         FROM users u LEFT JOIN disabled_accounts d ON u.id = d.user_id
-        WHERE u.issuer = %s ORDER BY u.email, u.id
+        WHERE u.issuer = ANY(%s) ORDER BY u.email, u.id
     """,
-        (now_ms(), issuer),
+        (now_ms(), issuers),
     ):
-        named = row["email"] in config.admin_emails
+        named = row["email"].lower() in config.admin_emails
         users.append(
             {
                 **dict(row),
@@ -143,9 +144,9 @@ def access(request: Request, before: str | None = None):
             for row in db.execute(
                 """
             SELECT a.object_id, a.user_id, a.role FROM object_access a JOIN users u ON a.user_id=u.id
-            WHERE u.issuer=%s ORDER BY a.object_id, a.user_id
+            WHERE u.issuer=ANY(%s) ORDER BY a.object_id, a.user_id
         """,
-                (issuer,),
+                (issuers,),
             )
         ]
     return {
@@ -247,7 +248,7 @@ def disable_account(request: Request, user_id: int, body: DisabledRequest):
     with transaction(db):
         account = _account(request, user_id)
         if disabled:
-            if user_id == request.state.user["id"] or account["email"] in config.admin_emails:
+            if user_id == request.state.user["id"] or account["email"].lower() in config.admin_emails:
                 fail(409, "auth.configuredAdmin")
             db.execute("INSERT INTO disabled_accounts(user_id) VALUES (%s) ON CONFLICT DO NOTHING", (user_id,))
             db.execute("DELETE FROM sessions WHERE user_id=%s", (user_id,))

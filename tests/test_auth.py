@@ -404,3 +404,69 @@ def test_workspace_login_across_different_web_replicas(client, provider, pg_env)
         assert callback.status_code == 302 and callback.headers["location"] == "/"
         use_session(client, callback.cookies[SESSION])
         assert client.get("/api/session").json()["user"]["email"] == ADMIN
+
+
+def test_trailing_slash_migrated_issuer_preserves_identity_and_enforces_disable(client, provider, pg_env):
+    provider.login(client, ADMIN)
+    provider.login(client, MEMBER)
+    with connect(pg_env["DATABASE_URL"]) as db:
+        member_id = db.execute("SELECT id FROM users WHERE email=%s", (MEMBER,)).fetchone()[0]
+        db.execute(
+            "UPDATE users SET issuer=%s, email=%s WHERE id=%s",
+            (oidc.GOOGLE_ISSUER + "/", MEMBER.upper(), member_id),
+        )
+        db.execute("INSERT INTO disabled_accounts(user_id) VALUES (%s)", (member_id,))
+    client.cookies.clear()
+    denied = client.get("/auth/callback", params=provider.start(client, MEMBER))
+    assert denied.status_code == 303 and "login=denied" in denied.headers["location"]
+    with connect(pg_env["DATABASE_URL"]) as db:
+        assert db.execute("SELECT count(*) FROM users WHERE lower(email)=%s", (MEMBER,)).fetchone()[0] == 1
+        db.execute("DELETE FROM disabled_accounts WHERE user_id=%s", (member_id,))
+        db.execute("UPDATE users SET email=%s WHERE email=%s", (ADMIN.upper(), ADMIN))
+    client.cookies.clear()
+    provider.login(client, MEMBER)
+    with connect(pg_env["DATABASE_URL"]) as db:
+        row = db.execute("SELECT id, issuer FROM users WHERE lower(email)=%s", (MEMBER,)).fetchone()
+        assert row["id"] == member_id and row["issuer"] == oidc.GOOGLE_ISSUER
+    client.cookies.clear()
+    provider.login(client, ADMIN)
+    access = client.get("/api/admin/access").json()
+    assert len(access["users"]) == 2
+    assert next(u for u in access["users"] if u["email"].lower() == ADMIN)["canDisable"] is False
+
+
+def test_logout_callback_and_clock_skew_resilience(client, provider, pg_env):
+    provider.login(client, ADMIN)
+    params = provider.start(client, MEMBER)
+    with connect(pg_env["DATABASE_URL"]) as db:
+        # Revoke the prior session while login is in flight and simulate slight HA clock skew.
+        db.execute("DELETE FROM sessions")
+        db.execute("UPDATE login_states SET created_at=%s", (auth.now_ms() + 10_000,))
+    callback = client.get("/auth/callback", params=params)
+    assert callback.status_code == 302 and callback.headers["location"] == "/"
+    with connect(pg_env["DATABASE_URL"]) as db:
+        db.execute("DELETE FROM sessions")
+    logout = client.post("/auth/logout", headers={"Origin": APP})
+    assert logout.status_code == 204 and f"{SESSION}=;" in logout.headers["set-cookie"]
+
+
+def test_multiple_forwarded_headers_use_rightmost_proxy_hop():
+    import ipaddress
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    from backend.gateway import _client
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/session",
+        "headers": [
+            (b"x-forwarded-for", b"198.51.100.99"),
+            (b"x-forwarded-for", b"203.0.113.7"),
+        ],
+        "client": ("10.0.0.5", 43210),
+    }
+    cfg = SimpleNamespace(trusted_proxy_cidrs=[ipaddress.ip_network("10.0.0.0/8")])
+    assert _client(Request(scope), cfg) == "203.0.113.7"

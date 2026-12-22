@@ -395,3 +395,27 @@ def test_sftp_host_key_pin_before_authentication_and_exclusive_write(sftp_server
     symlinks.add("./usage-documents")
     with pytest.raises(ApiError):
         storage.get(config, KEY, len(DATA))
+
+
+def test_endpoint_canonicalization_overlap_aliases_and_sftp_merge():
+    from backend import storage_config, storage_targets
+
+    assert storage._endpoint("https://s3.example.test:0443", False) == "https://s3.example.test"
+    assert storage._endpoint("https://[2606:4700:4700::0001]/dav", True) == "https://[2606:4700:4700::1]/dav"
+    aws_implicit = storage_config._location("s3", {"bucket": "demo"}, "docs")
+    aws_explicit = storage_config._location(
+        "s3", {"bucket": "demo", "endpoint": "https://s3.eu-central-1.amazonaws.com"}, "docs/sub"
+    )
+    with pytest.raises(storage_config.StorageError, match="storage.overlap"):
+        storage_config._disjoint(aws_implicit, aws_explicit)
+    v6_a = storage_config._location("webdav", {"endpoint": "https://[2606:4700:4700::1]/dav"}, "docs")
+    v6_b = storage_config._location("webdav", {"endpoint": "https://[2606:4700:4700::0001]/dav"}, "docs/sub")
+    with pytest.raises(storage_config.StorageError, match="storage.overlap"):
+        storage_config._disjoint(v6_a, v6_b)
+    previous = storage.validate_config(SFTP)
+    merged = storage_targets._merge(
+        previous,
+        {"host": SFTP["host"], "hostKey": SFTP["hostKey"], "username": SFTP["username"], "prefix": "other"},
+        "sftp",
+    )
+    assert merged["password"] == SFTP["password"]

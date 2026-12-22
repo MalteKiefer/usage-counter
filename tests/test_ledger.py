@@ -332,3 +332,18 @@ def test_csv_preview_merge_and_formula_escaping(client):
         == "csv.conflicts"
     )
     assert len(client.get("/api/objects/1/readings").json()) == 2
+
+
+def test_csv_preview_flags_all_rows_below_running_maximum(client):
+    oid = client.post("/api/objects", json={"name": "Haus"}).json()["id"]
+    mid = client.post(f"/api/objects/{oid}/meters", json={"kind": "power", "name": "Strom"}).json()["id"]
+    rows = [
+        {"meter_id": mid, "read_at": "2026-01-01T10:00", "meter": 200, "note": ""},
+        {"meter_id": mid, "read_at": "2026-01-02T10:00", "meter": 100, "note": ""},
+        {"meter_id": mid, "read_at": "2026-01-03T10:00", "meter": 150, "note": ""},
+    ]
+    report = (
+        client.post(f"/api/objects/{oid}/readings/import/preview", json={"rows": rows}).raise_for_status().json()
+    )
+    assert report["added"] == 1 and report["conflicts"] == 2
+    assert [row["status"] for row in report["rows"]] == ["new", "conflict", "conflict"]
