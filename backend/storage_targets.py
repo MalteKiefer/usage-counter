@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import document_storage as transport
 from . import storage_config
-from .core import audit, fail, reauthorize, require_admin, transaction
+from .core import audit, end_read_view, fail, reauthorize, require_admin, transaction
 from .db import RECOVERY_LOCK, acquire
 from .storage_config import StorageError
 
@@ -174,8 +174,15 @@ def _merge(previous, new, provider):
             return new
         if new.keys() & {"appKey", "appSecret", "refreshToken"}:
             return new
+
     # A host or host key change must never redirect an old credential to a new recipient.
-    if any(previous.get(k) != new.get(k) for k in ("endpoint", "host", "port", "hostKey", "region", "username")):
+    def _field(mapping, key):
+        return mapping.get(key, 22) if provider == "sftp" and key == "port" else mapping.get(key)
+
+    if any(
+        _field(previous, k) != _field(new, k)
+        for k in ("endpoint", "host", "port", "hostKey", "region", "username")
+    ):
         return new
     if "accessKeyId" in new or "secretAccessKey" in new:
         if not {"accessKeyId", "secretAccessKey"} <= new.keys():
@@ -342,6 +349,7 @@ def remote_pdf(request, doc):
     if not doc["storage_id"]:
         fail(404, "document.missing")
     row, config = _destination(request, doc["storage_id"])
+    end_read_view(request)
     encrypted = transport.get(config, doc["remote_key"], doc["size"] + 28)
     check_target(request, doc["storage_id"], row["config"])
     if len(encrypted) != doc["size"] + 28:

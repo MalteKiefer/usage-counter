@@ -71,6 +71,16 @@ class ResticTests(unittest.TestCase):
             with self.assertRaisesRegex(StorageError, "repository.snapshot"):
                 client.restore("a" * 64, "/unused")
 
+    def test_staging_accepts_setgid_directory(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "stage"
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o2700)
+            self.assertEqual(restic.staging_file(directory), directory / "usage.db")
+            directory.chmod(0o2750)
+            with self.assertRaisesRegex(StorageError, "repository.snapshot"):
+                restic.staging_file(directory)
+
     @unittest.skipUnless(shutil.which("restic"), "native restic is checked in the runtime image")
     def test_encrypted_repository(self):
         with TemporaryDirectory() as root:

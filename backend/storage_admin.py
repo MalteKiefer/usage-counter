@@ -14,7 +14,7 @@ from .auth import review_principal
 from .b2_provider import Provider as Backblaze
 from .backup import Archive
 from .backup_jobs import Service
-from .core import ApiError, audit, fail, now_ms, reauthorize, require_admin, transaction
+from .core import ApiError, audit, end_read_view, fail, now_ms, reauthorize, require_admin, transaction
 from .db import RECOVERY_LOCK, acquire, connect, recovery_owner
 from .storage_config import StorageError, require, text
 from .storage_targets import Done, Identifier, TargetInfo, storage_operation
@@ -201,6 +201,7 @@ def _changed(request, action):
 def _provider(db, service, account_id):
     values = service.vault.account(db, account_id)
     region = db.execute("SELECT region FROM b2_accounts WHERE id=%s", (account_id,)).fetchone()[0]
+    end_read_view(getattr(db, "request", None))
     return Backblaze(*values, expected_region=region)
 
 

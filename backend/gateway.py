@@ -15,6 +15,7 @@ import psycopg
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from . import auth, tokens
@@ -48,7 +49,10 @@ def _client(request, config):
         return raw
     try:
         current = ipaddress.ip_address(raw)
-        for part in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+        if not forwarded:
+            return raw
+        for part in reversed(forwarded.split(",")):
             if not any(current in network for network in config.trusted_proxy_cidrs):
                 break
             current = ipaddress.ip_address(part.strip())
@@ -63,7 +67,7 @@ def _size(path, method, config):
     if method == "PUT" and re.fullmatch(r"/api/meters/[0-9]{1,16}/contract-document", path):
         return min(2 * 1024 * 1024, config.backup_limit // 2)
     if method == "POST" and re.fullmatch(r"/api/meters/[0-9]{1,16}/documents", path):
-        return 2 * 1024**2 + 8192
+        return min(2 * 1024**2, config.backup_limit // 2) + 8192
     if "/readings/import" in path:
         return 512 * 1024
     if path == "/api/water-migration":
@@ -306,7 +310,8 @@ class Gateway:
             if maximum > 1024 * 1024:
                 if config.auth.enabled:
                     await run_in_threadpool(_check_upload, request, config)
-                if self.large >= 3 or (maximum > 2 * 1024 * 1024 and self.large):
+                exclusive = path in {"/api/restore", "/api/restore/preview"}
+                if self.large >= 3 or (exclusive and self.large):
                     fail(429, "restore.busy")
                 self.large += 1
                 large = True
@@ -336,6 +341,8 @@ class Gateway:
                 return {"type": "http.request", "body": content, "more_body": False}
 
             await self.app(scope, replay, guarded)
+        except ClientDisconnect:
+            return
         except Exception as exc:
             if started:
                 raise

@@ -223,6 +223,8 @@ body:has(.settings-page[open]) {
 }
 .settings-panel .primary { background: #22262e; border-color: transparent; }
 .settings-panel .primary:hover:not(:disabled) { background: #3a404a; }
+.settings-panel .primary.danger-primary { background: var(--danger); border-color: var(--danger); color: white; }
+.settings-panel .primary.danger-primary:hover:not(:disabled) { background: var(--danger); filter: brightness(0.9); }
 .settings-row { min-height: var(--row-size); padding: 9px 0; }
 .settings-row + .settings-row { border-top: 1px solid var(--border); }
 .settings-heading { min-height: 32px; margin-bottom: 5px; }
@@ -335,22 +337,6 @@ body:has(.settings-page[open]) {
   .appearance-actions { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 
-.water-migration-offer,
-.water-migration-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.water-migration-offer {
-  justify-content: space-between;
-}
-
-.water-migration-offer p {
-  margin: 0.25rem 0 0;
-}
-
 .water-migration {
   display: grid;
   gap: 12px;
@@ -374,4 +360,13 @@ body:has(.settings-page[open]) {
   display: flex;
   align-items: center;
   gap: 0.55rem;
+}
+
+.water-migration-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--accent);
 }

@@ -20,8 +20,9 @@ export default function MeterOverview(props) {
   const { meter, stock, intervals, hasGarden, units, timeZone, detail } = props;
   const t = useT();
   const levels = tankTrend(stock?.levels ?? [], timeZone);
-  const [mode, setMode] = useState(!intervals.length && levels.length ? 'tank' : 'usage');
-  const tank = mode === 'tank' && levels.length > 0;
+  const hasLevels = levels.some(({ level }) => level != null);
+  const [mode, setMode] = useState(!intervals.length && hasLevels ? 'tank' : 'usage');
+  const tank = mode === 'tank' && hasLevels;
   const split = mode === 'split' && hasGarden;
   const label = flowLabel(meter.kind);
   const chart = {
@@ -40,12 +41,12 @@ export default function MeterOverview(props) {
   return <MeterSheet {...props} {...{ chart, playback, selection, shown }}>
     {!detail && chart.data.length > 0 && <Suspense fallback={<p role="status">{t('app.loading')}</p>}>
       <PlaybackChart {...{ chart, playback, timeZone }} meterUnit={units.unit}>
-        {(hasGarden || (levels.length > 0 && intervals.length > 0)) &&
+        {(hasGarden || (hasLevels && intervals.length > 0)) &&
           <select className="flow-chart-mode" value={chart.id} aria-label={t('trend.choice')}
             onChange={(e) => { playback.reset(); setMode(e.target.value); }}>
             <option value="usage">{t(label)}</option>
             {hasGarden && <option value="split">{t('trend.split')}</option>}
-            {levels.length > 0 && <option value="tank">{t(chart.wood ? 'stock.title' : 'trend.tank')}</option>}
+            {hasLevels && <option value="tank">{t(chart.wood ? 'stock.title' : 'trend.tank')}</option>}
           </select>}
       </PlaybackChart>
     </Suspense>}

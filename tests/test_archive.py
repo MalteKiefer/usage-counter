@@ -250,3 +250,30 @@ def test_legacy_columns_can_be_absent_and_source_remains_unchanged(pg_env, legac
         assert db.execute("SELECT currency FROM refills").fetchall() == [(None,)]
         assert db.execute("SELECT ledger FROM access_audit").fetchall() == [(None,)]
     assert legacy.read_bytes() == before
+
+
+def test_dry_run_rolls_back_fresh_schema_and_checks_b2_tables(pg_env, legacy, other_schema):
+    preview = archive.import_archive(other_schema, legacy, apply=False)
+    assert preview["readings"] == 2
+    with connect(other_schema) as db:
+        assert db.execute("SELECT to_regclass('objects')").fetchone()[0] is None
+    with connect(pg_env["DATABASE_URL"]) as db:
+        from backend.db import initialize
+
+        initialize(db)
+        db.execute("INSERT INTO b2_meta VALUES ('key', %s)", (b"marker",))
+    with pytest.raises(ValueError, match="empty"):
+        archive.import_archive(pg_env["DATABASE_URL"], legacy, apply=True)
+
+
+def test_archive_roundtrips_double_escaped_recovery_payload(pg_env, legacy, tmp_path, monkeypatch):
+    dsn = pg_env["DATABASE_URL"]
+    archive.import_archive(dsn, legacy, apply=True)
+    with connect(dsn) as db:
+        escaped_heavy = json.dumps({"note": '"' * 3000})
+        db.execute("UPDATE backup_state SET recovery=%s WHERE id=1", (escaped_heavy,))
+    monkeypatch.setattr(archive, "MAX_LEDGER", len(escaped_heavy) + 500)
+    directory = tmp_path / "staging"
+    directory.mkdir(mode=0o700)
+    snapshot = archive.create_snapshot(dsn, directory)
+    assert snapshot.exists()

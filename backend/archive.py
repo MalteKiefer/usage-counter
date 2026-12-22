@@ -18,7 +18,7 @@ import psycopg
 from psycopg import sql
 
 from . import backup
-from .core import ApiError, transaction
+from .core import ApiError
 from .db import connect, database_url, initialize, reset_sequences
 
 MAGIC = b"Usage Counter archive 1\n"
@@ -56,8 +56,9 @@ def _records(file, limit):
         if _line(file, 64) != name.encode() + b"\n":
             raise ValueError("Unexpected archive section")
         checksum.update(name.encode() + b"\n")
+        row_limit = min(MAX_ARCHIVE, 2 * MAX_LEDGER + 1024) if name == "backup_state" else MAX_LEDGER
         while True:
-            line = _line(file, MAX_LEDGER)
+            line = _line(file, row_limit)
             checksum.update(line)
             if line == b"\n":
                 break
@@ -201,49 +202,72 @@ def import_archive(dsn, path, apply=False):
         records = _records(file, MAX_LEDGER)
         _, raw = next(records)
         data = backup.parse_backup(json.loads(raw))
-        initialize(db)
-        with transaction(db), db.cursor() as cursor:
-            for name in (
-                *backup.COLUMNS,
-                *TABLES,
-                "api_tokens",
-                "contract_documents",
-                "documents",
-                "storage_targets",
-                "installation_import",
-                "sessions",
-                "login_states",
-            ):
-                if name == "backup_state":
-                    if db.execute("SELECT 1 FROM backup_state WHERE recovery IS NOT NULL").fetchone():
-                        raise ValueError("Target contains a recovery copy")
-                elif db.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(name))).fetchone():
-                    raise ValueError("Target must be empty")
-            backup.replace_rows(db, cursor, data)
-            counts = {key: len(rows) for key, rows in data.items()}
-            inserts = {
-                name: sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
-                    sql.Identifier(name),
-                    sql.SQL(",").join(map(sql.Identifier, fields)),
-                    sql.SQL(",").join(sql.Placeholder() for _ in fields),
-                )
-                for name, fields in TABLES.items()
-            }
-            for name, values in records:
-                if name == "backup_state":
-                    if values[0] != 1 or counts.get(name):
-                        raise ValueError("Invalid recovery metadata")
-                    db.execute("UPDATE backup_state SET recovery=%s,recovered_at=%s WHERE id=1", values[1:])
-                else:
-                    cursor.execute(inserts[name], values)
-                counts[name] = counts.get(name, 0) + 1
-            db.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            reset_sequences(db)
-            db.execute("UPDATE backup_state SET generation=%s WHERE id=1", (str(uuid4()),))
-            db.execute("INSERT INTO installation_import DEFAULT VALUES")
+        if db.info.server_version < 160000:
+            raise ValueError("PostgreSQL 16 or newer required")
+        if apply:
+            initialize(db)
+        db.execute("BEGIN")
+        try:
             if not apply:
+                db.execute("SELECT pg_advisory_xact_lock(794641602501)")
+                db.execute(Path(__file__).with_name("schema.sql").read_text())
+                db.execute(
+                    "INSERT INTO backup_state(id,generation) VALUES (1,%s) ON CONFLICT DO NOTHING", (str(uuid4()),)
+                )
+            db.execute("SELECT generation FROM backup_state WHERE id=1 FOR UPDATE")
+            with db.cursor() as cursor:
+                for name in (
+                    *backup.COLUMNS,
+                    *TABLES,
+                    "api_tokens",
+                    "contract_documents",
+                    "documents",
+                    "storage_targets",
+                    "b2_meta",
+                    "b2_accounts",
+                    "b2_buckets",
+                    "b2_jobs",
+                    "backup_prune_previews",
+                    "request_limits",
+                    "installation_import",
+                    "sessions",
+                    "login_states",
+                ):
+                    if name == "backup_state":
+                        if db.execute("SELECT 1 FROM backup_state WHERE recovery IS NOT NULL").fetchone():
+                            raise ValueError("Target contains a recovery copy")
+                    elif db.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(name))).fetchone():
+                        raise ValueError("Target must be empty")
+                backup.replace_rows(db, cursor, data)
+                counts = {key: len(rows) for key, rows in data.items()}
+                inserts = {
+                    name: sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+                        sql.Identifier(name),
+                        sql.SQL(",").join(map(sql.Identifier, fields)),
+                        sql.SQL(",").join(sql.Placeholder() for _ in fields),
+                    )
+                    for name, fields in TABLES.items()
+                }
+                for name, values in records:
+                    if name == "backup_state":
+                        if values[0] != 1 or counts.get(name):
+                            raise ValueError("Invalid recovery metadata")
+                        db.execute("UPDATE backup_state SET recovery=%s,recovered_at=%s WHERE id=1", values[1:])
+                    else:
+                        cursor.execute(inserts[name], values)
+                    counts[name] = counts.get(name, 0) + 1
+                db.execute("SET CONSTRAINTS ALL IMMEDIATE")
+                reset_sequences(db)
+                db.execute("UPDATE backup_state SET generation=%s WHERE id=1", (str(uuid4()),))
+                db.execute("INSERT INTO installation_import DEFAULT VALUES")
+            if apply:
+                db.commit()
+            else:
                 db.rollback()
             return counts
+        except BaseException:
+            db.rollback()
+            raise
 
 
 def migrate_legacy(db, dsn, source):

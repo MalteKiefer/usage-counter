@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from typing import NoReturn
 from uuid import uuid4
 
+import psycopg
+
 
 class ApiError(Exception):
     def __init__(self, status, code, **params):
@@ -49,9 +51,19 @@ def check_generation(request):
         fail(409, "data.stale")
 
 
+def end_read_view(request):
+    """Release a GET/HEAD REPEATABLE READ snapshot before slow I/O or post-I/O freshness checks."""
+    if request is None or request.method not in {"GET", "HEAD"}:
+        return
+    db = getattr(request.state, "db", None)
+    if db is not None and db.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS:
+        db.rollback()
+
+
 def reauthorize(request):
     from . import auth, tokens
 
+    end_read_view(request)
     if request.state.user:
         if request.state.token:
             user = tokens.authenticate(request, touch=False)
@@ -60,18 +72,24 @@ def reauthorize(request):
         if not user or user["id"] != request.state.user["id"]:
             fail(401, "auth.required")
         request.state.user = user
+    if (
+        request.method in {"GET", "HEAD"}
+        and getattr(request.state, "generation", None)
+        and generation(request.state.db) != request.state.generation
+    ):
+        fail(409, "data.stale")
     check_generation(request)
     for check in getattr(request.state, "permissions", ()):
         _check_access(request, *check)
 
 
 @contextmanager
-def transaction(db):
+def transaction(db, *, check_auth=True):
     db.execute("BEGIN")
     try:
         db.execute("SELECT generation FROM backup_state WHERE id=1 FOR UPDATE")
         # A long upload or a queued writer may have outlived its grants.
-        if getattr(db, "request", None) is not None:
+        if check_auth and getattr(db, "request", None) is not None:
             reauthorize(db.request)
         yield db
         db.commit()

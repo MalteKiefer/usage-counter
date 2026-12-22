@@ -205,6 +205,22 @@ label > select {
   background: #fff3f1;
 }
 
+.water-migration-offer,
+.water-migration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.water-migration-offer {
+  justify-content: space-between;
+}
+
+.water-migration-offer p {
+  margin: 0.25rem 0 0;
+}
+
 .card {
   min-width: 0;
   padding: clamp(16px, 3vw, 26px);
@@ -445,13 +461,13 @@ tbody tr:hover {
   margin-block-start: 1.2rem;
 }
 
-.modal-actions .danger-primary {
+.danger-primary {
   background: var(--danger);
   border: 1px solid var(--danger);
   color: white;
 }
 
-.modal-actions .danger-primary:hover {
+.danger-primary:hover:not(:disabled) {
   filter: brightness(0.9);
 }
 

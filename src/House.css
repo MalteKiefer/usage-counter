@@ -8,18 +8,6 @@
   color: var(--text);
 }
 
-.app-shell[data-medium="gas"], .app-shell[data-medium="oil"] {
-  --accent: #bd4404;
-  --accent-hover: #923302;
-  --accent-soft: #fff3e8;
-}
-.app-shell[data-medium="power"] { --accent: #8b5500; --accent-hover: #603b00; }
-.app-shell[data-medium="pellets"], .app-shell[data-medium="firewood"] {
-  --accent: #93511e;
-  --accent-hover: #683811;
-  --accent-soft: #ffefd9;
-}
-
 .masthead { border-bottom: 1px solid var(--border); }
 .masthead-inner, .app-main, .app-footer {
   width: min(100%, 1540px);
@@ -239,9 +227,15 @@ button.account-avatar:hover { background: #cadbf9; }
   --accent: #a4edf4;
   --accent-hover: #d3fbfe;
   --accent-soft: #174850;
+  --danger: #ff9aa2;
   --flame: #fce2a3;
   --level-line: #b6dadd;
   color-scheme: dark;
+}
+.in-room .banner.error,
+.in-room .preview.invalid {
+  background: #3b1920;
+  border-color: #8c3d49;
 }
 .in-room .masthead img { filter: brightness(0) invert(1); }
 .in-room .primary, .in-room .trend-display button[aria-pressed="true"] { color: var(--bg); }

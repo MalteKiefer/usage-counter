@@ -50,7 +50,7 @@ const anzeigerColumn = (tankUnit, wood) => ({
   label: wood ? 'stock.title' : 'col.gauge',
   num: true,
   value: (r) => r.tank_level,
-  render: (r) => (r.tank_level != null ? `ca. ${fmt(r.tank_level, 3)} ${tankUnit}` : '—'),
+  render: (r, t) => (r.tank_level != null ? t('ledger.approx', { value: `${fmt(r.tank_level, 3)} ${tankUnit}` }) : '—'),
 });
 
 function priceColumn(key, label, amount) {
@@ -84,7 +84,7 @@ const refillColumns = (tankUnit, meterUnit, tankSize, timeZone, wood) => [
 
 const gaugeColumns = (tankUnit, timeZone, wood) => [
   { key: 'date', label: 'col.date', value: (r) => chronologyKey(r.read_at, timeZone), render: (r) => fmtDateTime(r.read_at, timeZone) },
-  { key: 'level', label: wood ? 'stock.title' : 'col.level', num: true, value: (r) => r.level, render: (r) => `ca. ${fmt(r.level, 3)} ${tankUnit}` },
+  { key: 'level', label: wood ? 'stock.title' : 'col.level', num: true, value: (r) => r.level, render: (r, t) => t('ledger.approx', { value: `${fmt(r.level, 3)} ${tankUnit}` }) },
   { key: 'note', label: 'col.note', muted: true, value: (r) => r.note, render: (r) => r.note },
 ];
 

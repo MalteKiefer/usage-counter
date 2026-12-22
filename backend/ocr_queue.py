@@ -47,7 +47,11 @@ def prepare(path):
         raise ValueError("OCR_SPOOL_DIR must be absolute")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = root.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or (stat.S_IMODE(info.st_mode) & ~stat.S_ISGID) != 0o700
+    ):
         raise ValueError("OCR_SPOOL_DIR must be a private directory with mode 0700")
     return root.resolve()
 
@@ -181,8 +185,15 @@ def enqueue(job, pdf):
     existing = status(job)
     if existing["state"] in {"ready", "pending"}:
         return existing
-    if sum(not done for _, _, done in queued) >= 6 or len(queued) >= 64 and existing["state"] == "idle":
+    if sum(not done for _, _, done in queued) >= 6:
         return None
+    if existing["state"] == "idle" and len(queued) >= 64:
+        completed = sorted((entry for entry in queued if entry[2]), key=lambda entry: entry[0])
+        evict = len(queued) - 63
+        if len(completed) < evict:
+            return None
+        for _, stale, _ in completed[:evict]:
+            shutil.rmtree(stale, ignore_errors=True)
     if existing["state"] == "failed":
         shutil.rmtree(job)
     job.mkdir(mode=0o700)

@@ -5,7 +5,6 @@ import hmac
 import io
 import json
 import re
-from itertools import pairwise
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request, Response
@@ -92,10 +91,15 @@ def classify(db, prop, items, wall_now, actor, review_key):
         except Problem as error:
             statuses.append({"row": index, "status": "conflict", "error": error.report()})
     candidates.sort()
-    for previous, current in pairwise(candidates):
-        if previous[0] == current[0] and current[4] < previous[4]:
-            error = Problem("reading.belowPrevious", previous=previous[4])
-            statuses[current[2] - 1].update(status="conflict", error=error.report())
+    highest = {}
+    for current in candidates:
+        meter_id, _, row_index, _, value, _ = current
+        previous = highest.get(meter_id)
+        if previous is not None and value < previous:
+            error = Problem("reading.belowPrevious", previous=previous)
+            statuses[row_index - 1].update(status="conflict", error=error.report())
+        else:
+            highest[meter_id] = value
     result = {
         "added": sum(row["status"] == "new" for row in statuses),
         "unchanged": sum(row["status"] == "unchanged" for row in statuses),

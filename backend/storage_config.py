@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -91,12 +92,14 @@ def read_private(path, limit, *, owner_only=False):
         return value
 
 
-def vault_path(env, data_dir):
+def vault_path(env, data_dir=""):
     """The original filename and encryption context must survive upgrades."""
     path = env.get("STORAGE_MASTER_KEY_FILE")
     legacy = env.get("B2_MASTER_KEY_FILE")
     if path and legacy and path != legacy:
         raise ValueError("Conflicting storage key paths")
+    if not path and not legacy and not data_dir:
+        raise ValueError("STORAGE_MASTER_KEY_FILE or DATA_DIR is required")
     selected = path or legacy or os.path.join(data_dir, "usage.b2.key")
     if not os.path.isabs(selected):
         raise ValueError("STORAGE_MASTER_KEY_FILE must be an absolute path")
@@ -204,16 +207,36 @@ def add_bucket(db, account_id, name, label):
     return bucket_id
 
 
+def _canonical_host(host):
+    value = (host or "").lower()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return value
+
+
+def _s3_endpoint(config):
+    endpoint = config.get("endpoint")
+    if not endpoint:
+        return "aws"
+    url = urlsplit(endpoint)
+    host = _canonical_host(url.hostname)
+    port = url.port or 443
+    if port == 443 and (host == "s3.amazonaws.com" or re.fullmatch(r"s3[.-][a-z0-9.-]+\.amazonaws\.com", host)):
+        return "aws"
+    return (host, port)
+
+
 def _location(provider, config, prefix):
     """Match nested paths across aliases as well as jobs on the same destination."""
     base = ""
     if provider == "b2":
         group = (provider, config["bucket"])
     elif provider == "s3":
-        group = (provider, config.get("endpoint", "aws").removesuffix(":443"), config["bucket"])
+        group = (provider, _s3_endpoint(config), config["bucket"])
     elif provider == "webdav":
         url = urlsplit(config["endpoint"])
-        group = (provider, url.hostname, url.port or 443)
+        group = (provider, _canonical_host(url.hostname), url.port or 443)
         base = unquote(url.path)
     elif provider == "sftp":
         group = (provider, config["host"], config["port"])

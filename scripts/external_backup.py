@@ -217,7 +217,7 @@ def export(db, vault, source, out):
 
 
 def main():
-    key = storage_config.vault_path(os.environ, os.environ["DATA_DIR"])
+    key = storage_config.vault_path(os.environ, os.environ.get("DATA_DIR", ""))
     with closing(connect(database_url(os.environ))) as db:
         db.execute("SET default_transaction_read_only TO on")
         export(db, storage_config.Vault(key), sys.argv[1], sys.stdout.buffer)

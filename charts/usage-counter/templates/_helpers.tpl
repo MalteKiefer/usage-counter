@@ -49,12 +49,20 @@ imagePullSecrets: {{ toJson . }}
 {{- end -}}
 
 {{- define "uc.vaultInit" -}}
+{{- $root := . -}}
+{{- $waitReplica := true -}}
+{{- if hasKey . "root" -}}
+{{- $root = .root -}}
+{{- if hasKey . "waitReplica" -}}
+{{- $waitReplica = .waitReplica -}}
+{{- end -}}
+{{- end -}}
 initContainers:
   - name: prepare-vault
-    image: {{ include "uc.image" . | quote }}
-    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    image: {{ include "uc.image" $root | quote }}
+    imagePullPolicy: {{ $root.Values.image.pullPolicy }}
     securityContext:
-      {{- include "uc.security" . | nindent 6 }}
+      {{- include "uc.security" $root | nindent 6 }}
     command:
       - python
       - -c
@@ -71,7 +79,7 @@ initContainers:
             try:
                 with psycopg.connect(database_url(os.environ), connect_timeout=4, autocommit=True) as db:
                     ready = db.execute("SELECT NOT pg_is_in_recovery()").fetchone()[0]
-                    {{- if .Values.database.cluster.enabled }}
+                    {{- if and $root.Values.database.cluster.enabled $waitReplica }}
                     # A required synchronous commit must have a replica before migrations.
                     ready = ready and db.execute("SELECT EXISTS(SELECT FROM pg_stat_replication)").fetchone()[0]
                     {{- end }}
@@ -83,7 +91,7 @@ initContainers:
         else:
             raise SystemExit("Waiting for writable PostgreSQL timed out")
     envFrom:
-      - configMapRef: {name: {{ .Release.Name }}-runtime}
+      - configMapRef: {name: {{ $root.Release.Name }}-runtime}
     volumeMounts:
       - {name: vault-source, mountPath: /input, readOnly: true}
       - {name: recovery, mountPath: /recovery, readOnly: true}
