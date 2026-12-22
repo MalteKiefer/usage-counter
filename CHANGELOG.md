@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.1.3] 2026-12-22
+
+### Security
+
+* Release `REPEATABLE READ` snapshots before remote I/O and during `reauthorize()` on `GET` endpoints so mid-request session or token revocations, role removals, generation rotations and storage target edits take effect immediately.
+* Match migrated root OIDC issuer trailing-slash aliases and compare email addresses case-insensitively across sign-in, disablement and access administration so disabled accounts cannot bypass sign-in or split identities.
+* Join all `X-Forwarded-For` headers when resolving the client address behind trusted proxies.
+
+### Fixed
+
+* Accept `setgid` (`0o2700`) directories inherited from Kubernetes `fsGroup` in the OCR spool and Restic staging checks, and allow the read-only Helm backup CronJob to run without requiring an active streaming replica.
+* Evict the oldest completed OCR spool entries once all 64 slots are filled while keeping the six-job pending concurrency limit.
+* Keep concurrent document library uploads in the shared upload pool instead of rejecting them as busy restores, handle client disconnects cleanly without 500 errors, allow auth lifecycle transactions when a prior session expired, and tolerate minor clock skew across HA replicas.
+* Canonicalize IPv6 and default `:443` endpoints plus AWS S3 aliases in storage overlap checks, preserve saved SFTP passwords when omitting the default port on edits, allow double-escaped `backup_state.recovery` lines in archives, roll back fresh dry-run archive imports cleanly, report all CSV import rows below the running maximum, and allow `scripts/external_backup.py` to run with `STORAGE_MASTER_KEY_FILE` without `DATA_DIR`.
+* Added the missing `err.auth.origin` translation, localized approximate gauge values in history tables, fixed active view labels in the energy toolbar, gated oil tank chart mode on non-null levels, enabled live reading preview for natural gas meters, and fixed water-migration banner/checkbox styles, destructive settings button styling and dark-room error contrast.
+
 ## [6.1.2] 2026-12-21
 
 ### Changed

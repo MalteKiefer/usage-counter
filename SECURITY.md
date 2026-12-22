@@ -6,7 +6,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | ------- | --------- |
-| 6.1.2   | yes       |
+| 6.1.3   | yes       |
+| 6.1.2   | no        |
 | 6.1.1   | no        |
 | 6.1.0   | no        |
 | 6.0.x   | no        |
